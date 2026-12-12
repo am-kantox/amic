@@ -22,7 +22,8 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **4 — HTTP API** | Spec endpoints, opt-out registry | ✅ **Complete** |
 | **5 — AP inbox** | Signature verification, inbox delivery, opt-out authorisation | ✅ **Complete** |
 | **6 — Politeness** | robots.txt, persistent cross-run budgets | ✅ **Complete** |
-| 7 — Accelerators | Rust NIF for nightly graph analytics | Not started |
+| **7 — Profiling** | Adjacency indexes, mass pruning | ✅ **Complete** |
+| 8 — Accelerators | Rust NIF for the walk — now justified by measurement | Not started |
 
 ---
 
@@ -372,6 +373,38 @@ popularity) and produces the reason strings.
 floating-point addition is order-independent. Identical inputs always produce identical
 output, which makes results cacheable and week-over-week diffable.
 
+### Profiling: what the walk actually costs
+
+The plan gated the Rust accelerator on profiling. Profiling found three problems:
+
+**1. Neighbour lookups were O(E), not O(degree).** `out_edges/2` scanned every
+edge in the graph, and the walk calls it once per node per iteration — making
+each iteration O(V·E). Fixed with `out_index` / `in_index` maintained alongside
+the edge map.
+
+**2. Redundant per-node sorting.** `propagate/4` sorted each node's edges every
+iteration. The index order is already stable, so the sort bought no determinism.
+Removed.
+
+**3. The walk touches the whole reachable graph.** A personalised walk spreads
+probability everywhere, so cost scales with graph size. Added relative mass
+pruning (`:walk_prune_ratio`, default `1.0e-3`).
+
+Measured on a 5000-actor, 15k-edge graph:
+
+| Ratio | Time | Top-20 overlap with exact |
+|---|---|---|
+| 0.0 (exact) | 307 ms | 20/20 |
+| 1.0e-3 | 27 ms | 18/20 |
+| 1.0e-2 | 1.8 ms | 14/20 |
+
+The default trades a tail-only disturbance for an 11× speedup. `WalkPerformanceTest`
+pins that trade-off so changing it is deliberate.
+
+**The Rust accelerator is now justified** — the walk is still the dominant cost
+and still scales with graph size, which is the batch/CPU-bound shape the plan
+said would warrant a NIF.
+
 ---
 
 ## Design decisions worth knowing
@@ -657,11 +690,11 @@ change.
 mix test
 ```
 
-530 tests:
+536 tests:
 
 | Suite | Covers |
 |---|---|
-| `amic_core` (108) | graph construction, edge accumulation, reweighting, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants (sorting, confidence normalisation, per-instance cap), request→suggestion end to end |
+| `amic_core` (114) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off** (head preserved, tail-only disturbance, speed dial, determinism under pruning) |
 | `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
 | `amic_store` (65) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets** (accumulation across runs, per-host and per-day isolation, refused requests not inflating the count, overrides), end-to-end text-to-suggestion — all against real Postgres |

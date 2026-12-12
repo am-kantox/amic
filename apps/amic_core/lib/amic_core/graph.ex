@@ -65,11 +65,15 @@ defmodule AmicCore.Graph do
 
   defstruct actors: %{},
             edges: %{},
+            out_index: %{},
+            in_index: %{},
             layer_weights: %{social: 1.0, semantic: 0.6, interaction: 0.8}
 
   @type t :: %__MODULE__{
           actors: %{binary() => Actor.t()},
           edges: %{{binary(), binary()} => Edge.t()},
+          out_index: %{binary() => [{binary(), float()}]},
+          in_index: %{binary() => [binary()]},
           layer_weights: %{atom() => float()}
         }
 
@@ -92,6 +96,11 @@ defmodule AmicCore.Graph do
 
   Duplicate calls accumulate, so a user who both follows and replies to someone
   gets a stronger edge than one who merely follows.
+
+  Adjacency indexes are updated alongside the edge map, so neighbour lookups are
+  O(degree) rather than O(edges). The ranking walk calls `out_edges/2` once per
+  node per iteration; without the index that is O(V·E) per iteration, which is
+  quadratic in the edge count and dominates everything else.
   """
   @spec add_edge(t(), binary(), binary(), atom(), float()) :: t()
   def add_edge(%__MODULE__{} = g, from, to, layer, weight \\ 1.0)
@@ -107,7 +116,31 @@ defmodule AmicCore.Graph do
     layers = Map.update(edge.layers, layer, weight, &(&1 + weight))
     weight = total_weight(layers, g.layer_weights)
 
-    %{g | edges: Map.put(g.edges, key, %{edge | layers: layers, weight: weight})}
+    g
+    |> put_in([Access.key(:edges), key], %{edge | layers: layers, weight: weight})
+    |> index_edge(from, to, weight, edge.layers == %{})
+  end
+
+  # A brand-new edge is appended to both indexes; an existing edge only needs
+  # its weight refreshed in the out-index.
+  defp index_edge(g, from, to, weight, is_new) do
+    out = Map.get(g.out_index, from, [])
+
+    out =
+      if is_new do
+        [{to, weight} | out]
+      else
+        List.keyreplace(out, to, 0, {to, weight})
+      end
+
+    in_index =
+      if is_new do
+        Map.update(g.in_index, to, [from], &[from | &1])
+      else
+        g.in_index
+      end
+
+    %{g | out_index: Map.put(g.out_index, from, out), in_index: in_index}
   end
 
   defp total_weight(layers, layer_weights) do
@@ -126,7 +159,11 @@ defmodule AmicCore.Graph do
   def put_edge(%__MODULE__{} = g, from, to, layers) do
     weight = total_weight(layers, g.layer_weights)
     edge = %Edge{from: from, to: to, layers: layers, weight: weight}
-    %{g | edges: Map.put(g.edges, {from, to}, edge)}
+    is_new = not Map.has_key?(g.edges, {from, to})
+
+    g
+    |> put_in([Access.key(:edges), {from, to}], edge)
+    |> index_edge(from, to, weight, is_new)
   end
 
   @doc "Recompute all edge weights after changing `layer_weights`."
@@ -137,25 +174,31 @@ defmodule AmicCore.Graph do
         {key, %{edge | weight: total_weight(edge.layers, g.layer_weights)}}
       end)
 
-    %{g | edges: edges}
+    # The out-index caches weights, so it must be rebuilt too.
+    out_index =
+      Enum.reduce(edges, %{}, fn {{from, to}, edge}, acc ->
+        Map.update(acc, from, [{to, edge.weight}], &[{to, edge.weight} | &1])
+      end)
+
+    %{g | edges: edges, out_index: out_index}
   end
 
   @doc "All actors `actor` points at."
   @spec out_neighbours(t(), binary()) :: [binary()]
   def out_neighbours(%__MODULE__{} = g, actor) do
-    for {{^actor, to}, _edge} <- g.edges, do: to
+    for {to, _weight} <- Map.get(g.out_index, actor, []), do: to
   end
 
   @doc "All actors pointing at `actor`."
   @spec in_neighbours(t(), binary()) :: [binary()]
   def in_neighbours(%__MODULE__{} = g, actor) do
-    for {{from, ^actor}, _edge} <- g.edges, do: from
+    Map.get(g.in_index, actor, [])
   end
 
   @doc "Weighted out-edges for `actor` as `[{to, weight}]`."
   @spec out_edges(t(), binary()) :: [{binary(), float()}]
   def out_edges(%__MODULE__{} = g, actor) do
-    for {{^actor, to}, edge} <- g.edges, do: {to, edge.weight}
+    Map.get(g.out_index, actor, [])
   end
 
   @doc """

@@ -160,9 +160,13 @@ defmodule AmicCore.Rank.Walk do
     # makes nearer actors outrank distant ones.
     damping = 1.0 - restart
 
+    # Deliberately unsorted: floating-point addition is not associative, so the
+    # accumulation order must be stable, and Erlang's map iteration order is
+    # stable for a given map value within a VM. Sorting here would cost
+    # O(n log n) per iteration for no additional determinism -- the final
+    # ranking is sorted by score anyway.
     propagated =
       current
-      |> Enum.sort_by(fn {actor, _} -> actor end)
       |> Enum.reduce(%{}, fn {actor, mass}, acc -> propagate(graph, actor, mass, acc) end)
       |> Map.new(fn {actor, mass} -> {actor, damping * mass} end)
 
@@ -170,6 +174,36 @@ defmodule AmicCore.Rank.Walk do
     Enum.reduce(seed_vector, propagated, fn {actor, w}, acc ->
       Map.update(acc, actor, restart * w, &(&1 + restart * w))
     end)
+    |> prune(prune_threshold())
+  end
+
+  # Drop negligible mass.
+  #
+  # A personalised walk spreads probability over every reachable node, so the
+  # vector grows to the whole graph and each iteration costs O(V + E). Most of
+  # that mass is far below anything that could reach the top N results, and
+  # carrying it is what makes the walk scale with graph size rather than with
+  # the neighbourhood that actually matters.
+  #
+  # The cutoff is *relative* to the largest value in the vector, not absolute:
+  # total mass is normalised to roughly 1 across the whole graph, so an absolute
+  # threshold would either prune nothing on a large graph or everything on a
+  # small one.
+  defp prune(vector, ratio) when ratio <= 0.0, do: vector
+
+  defp prune(vector, ratio) do
+    case Enum.max_by(vector, fn {_actor, mass} -> mass end, fn -> nil end) do
+      nil ->
+        vector
+
+      {_actor, max} ->
+        cutoff = max * ratio
+        Map.filter(vector, fn {_actor, mass} -> mass >= cutoff end)
+    end
+  end
+
+  defp prune_threshold do
+    Application.get_env(:amic_core, :walk_prune_ratio, 1.0e-3)
   end
 
   defp propagate(graph, actor, mass, acc) do
@@ -183,9 +217,10 @@ defmodule AmicCore.Rank.Walk do
         if total <= 0.0 do
           acc
         else
-          edges
-          |> Enum.sort_by(fn {to, _w} -> to end)
-          |> Enum.reduce(acc, fn {to, w}, inner ->
+          # No per-node sort: the out-index order is fixed for a given graph, so
+          # the accumulation order is already deterministic. Sorting here cost
+          # O(deg log deg) per node per iteration and dominated the walk.
+          Enum.reduce(edges, acc, fn {to, w}, inner ->
             Map.update(inner, to, mass * w / total, &(&1 + mass * w / total))
           end)
         end

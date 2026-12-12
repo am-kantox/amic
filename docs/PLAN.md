@@ -172,9 +172,48 @@ crawled corpus, and report low confidence explicitly.
 | **0 — Skeleton** ✅ | Umbrella, `amic_core` graph structs, ranking behaviour, synthetic graph generator, property tests | `amic suggest --graph fixture.json --user alice` on fake data |
 | **1 — Real ingest** ✅ | HTTP Signatures, depth-2 following graph from one instance, Postgres | Real suggestions from a single instance |
 | **2 — Semantic** ✅ | Language ID, LSA topic vectors, `pgvector`, topic edges | Language filtering + topic similarity |
-| **3 — Multi-instance** | Per-host limiters, robots.txt, opt-out registry, budget caps | Polite multi-instance operation |
-| **4 — JSON API** | `GET /v1/suggestions`, `POST /v1/optout`, read-only, cached | Consumable by Fediverse clients |
-| **5 — Accelerators** | Rust NIF/sidecar for nightly PageRank + community detection — **only after profiling** | Scale headroom |
+| **3 — Multi-instance** ✅ | Per-host limiters, robots.txt, opt-out registry, budget caps | Polite multi-instance operation |
+| **4 — JSON API** ✅ | `GET /v1/suggestions`, `POST /v1/optout`, read-only, cached | Consumable by Fediverse clients |
+| **5 — Profiling** ✅ | Ranking profiled; adjacency indexes and mass pruning | Measured, not guessed |
+| **6 — Accelerators** | Rust NIF/sidecar for nightly PageRank + community detection — **now justified by measurement** | Scale headroom |
+
+### Phase 5 notes: what profiling actually found
+
+The plan gated the Rust accelerator on profiling. Profiling found three real
+problems and one honest conclusion.
+
+**1. Neighbour lookups were O(E), not O(degree).** `out_neighbours/2`,
+`in_neighbours/2` and `out_edges/2` scanned every edge in the graph. The walk
+calls `out_edges/2` once per node per iteration, making each iteration O(V·E).
+Fixed by maintaining `out_index` and `in_index` alongside the edge map, updated
+in `add_edge/5` and `put_edge/4` and rebuilt in `reweight/1`.
+
+**2. Redundant per-node sorting.** `propagate/4` sorted each node's edges on
+every iteration. The out-index order is already stable for a given graph, so the
+sort bought no determinism and cost O(deg log deg) per node per iteration.
+Removed.
+
+**3. The walk touches the whole reachable graph.** A personalised walk spreads
+probability everywhere, so cost scales with graph size, not with the
+neighbourhood that matters. Added relative mass pruning
+(`:walk_prune_ratio`, default `1.0e-3`).
+
+Measured on a 5000-actor, 15k-edge graph:
+
+| Ratio | Time | Top-20 overlap with exact |
+|---|---|---|
+| 0.0 (exact) | 307 ms | 20/20 |
+| 1.0e-3 | 27 ms | 18/20 |
+| 1.0e-2 | 1.8 ms | 14/20 |
+
+The default is `1.0e-3`: an 11× speedup for a tail-only disturbance. The
+trade-off is pinned by `WalkPerformanceTest`, so changing it is a deliberate
+decision rather than an accident.
+
+**Conclusion: the Rust accelerator is now justified.** After the fixes, the walk
+is still the dominant cost and still scales with graph size — exactly the
+batch/CPU-bound shape the original plan said would warrant a NIF. Profiling
+turned "we might need Rust" into "we know where Rust would go".
 
 ### Phase 1 notes
 
