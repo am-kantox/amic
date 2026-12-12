@@ -115,11 +115,16 @@ defmodule AmicCrawl.Crawler do
 
   # robots.txt is advisory for ActivityPub in the letter of the protocol, but an
   # operator who wrote "do not crawl me" has expressed a wish. Honour it.
+  #
+  # A declared Crawl-delay is applied to the rate limiter here, which is the
+  # only place that knows both the host and its robots.txt answer. Parsing a
+  # delay and not applying it would look like compliance without being it.
   defp permitted?(_url, %{robots: :ignore}), do: true
 
   defp permitted?(url, ctx) do
     case Robots.check(url, ctx.robots_opts) do
-      {:ok, %{allowed: allowed}} ->
+      {:ok, %{allowed: allowed} = result} ->
+        apply_crawl_delay(Frontier.host_of(url), result, ctx)
         allowed
 
       {:error, reason} ->
@@ -129,6 +134,16 @@ defmodule AmicCrawl.Crawler do
         false
     end
   end
+
+  defp apply_crawl_delay(_host, %{crawl_delay: nil}, _ctx), do: :ok
+
+  defp apply_crawl_delay(host, %{crawl_delay: delay}, ctx) when delay > 0 do
+    # Crawl-delay is in seconds per request; the limiter works in requests per
+    # second.
+    RateLimiter.set_rate(host, 1.0 / delay, server: ctx.limiter)
+  end
+
+  defp apply_crawl_delay(_host, _result, _ctx), do: :ok
 
   # The in-memory frontier caps requests within one run; this caps them across
   # runs, so a scheduled crawl cannot reset its allowance every hour.

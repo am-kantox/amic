@@ -287,6 +287,67 @@ defmodule AmicCrawl.CrawlerTest do
       # permission from.
       assert result.actors == 0
     end
+
+    test "applies a declared Crawl-delay to the rate limiter" do
+      drain_mailbox()
+      RateLimiter.reset(server: :crawl_limiter)
+
+      # 5 seconds between requests means 0.2 requests per second.
+      robots = fn _url -> {:ok, "User-agent: *\nCrawl-delay: 5"} end
+
+      {:ok, _} =
+        Crawler.crawl("https://a.example/alice",
+          client: FakeClient,
+          store: FakeStore,
+          rate_limiter: :crawl_limiter,
+          budget: :ignore,
+          robots_opts: [http_client: robots],
+          max_depth: 1
+        )
+
+      assert_in_delta RateLimiter.rate_for("a.example", server: :crawl_limiter), 0.2, 1.0e-9
+    end
+
+    test "leaves the rate alone when no Crawl-delay is declared" do
+      drain_mailbox()
+      RateLimiter.reset(server: :crawl_limiter)
+
+      robots = fn _url -> {:ok, "User-agent: *\nDisallow: /nothing"} end
+
+      {:ok, _} =
+        Crawler.crawl("https://a.example/alice",
+          client: FakeClient,
+          store: FakeStore,
+          rate_limiter: :crawl_limiter,
+          budget: :ignore,
+          robots_opts: [http_client: robots],
+          max_depth: 1
+        )
+
+      # The limiter keeps whatever rate it started with; robots did not change it.
+      assert RateLimiter.rate_for("a.example", server: :crawl_limiter) == 1000.0
+    end
+
+    test "a Crawl-delay host is throttled to one request" do
+      drain_mailbox()
+      RateLimiter.reset(server: :crawl_limiter)
+
+      robots = fn _url -> {:ok, "User-agent: *\nCrawl-delay: 10"} end
+
+      {:ok, result} =
+        Crawler.crawl("https://a.example/alice",
+          client: SingleHostClient,
+          store: FakeStore,
+          rate_limiter: :crawl_limiter,
+          budget: :ignore,
+          robots_opts: [http_client: robots],
+          max_depth: 2
+        )
+
+      # The seed consumes the single token; the following fetch is deferred
+      # rather than bursting, which is what a Crawl-delay asks for.
+      assert result.stopped == :rate_limited
+    end
   end
 
   describe "persistent budget enforcement" do

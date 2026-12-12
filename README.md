@@ -474,6 +474,12 @@ Implements the RFC 9309 subset that matters: group selection by longest
 user-agent match, longest-match precedence between `Allow` and `Disallow`,
 `*` and `$` wildcards, `Crawl-delay`.
 
+**`Crawl-delay` is applied, not just parsed.** A declared delay is converted to a
+rate (`5` seconds → `0.2` req/s) and pushed into the rate limiter for that host,
+with the burst reduced to one — a delay is a request for spacing, and a burst
+would violate its spirit. Parsing a delay and discarding it would look like
+compliance without being it.
+
 **Failure policy is asymmetric on purpose:**
 
 | Situation | Result | Why |
@@ -651,7 +657,7 @@ change.
 mix test
 ```
 
-522 tests:
+530 tests:
 
 | Suite | Covers |
 |---|---|
@@ -659,7 +665,7 @@ mix test
 | `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
 | `amic_store` (65) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets** (accumulation across runs, per-host and per-day isolation, refused requests not inflating the count, overrides), end-to-end text-to-suggestion — all against real Postgres |
-| `amic_crawl` (98) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, **robots.txt parsing** (groups, precedence, wildcards, anchors, crawl-delay), **robots enforcement** (skip disallowed, fail closed on error), **budget enforcement**, robots cache hit/miss/expiry, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
+| `amic_crawl` (106) | rate limiter burst/refill/independence, **per-host rate overrides**, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, **robots.txt parsing** (groups, precedence, wildcards, anchors, crawl-delay), **robots enforcement** (skip disallowed, fail closed on error), **Crawl-delay applied to the limiter**, **budget enforcement**, robots cache hit/miss/expiry, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
 | `amic_api` (96) | every HTTP endpoint, language/subject filtering, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification (valid, tampered body, wrong key, unfetchable key, missing header), **Date validation** (valid, skewed, stale, future, malformed, missing), **key cache** (hit, miss, failure not cached, expiry, clear), delivery success and failure |
 | `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
 

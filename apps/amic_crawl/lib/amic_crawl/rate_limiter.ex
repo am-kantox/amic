@@ -16,6 +16,13 @@ defmodule AmicCrawl.RateLimiter do
   Buckets refill continuously (token bucket, not fixed window), so a burst after
   idle time is allowed but sustained hammering is not.
 
+  ## Per-host rates
+
+  A host may declare a slower rate than the default — `robots.txt`'s
+  `Crawl-delay` is the usual reason. `set_rate/3` overrides a single host
+  without touching the others, and the override survives bucket resets for that
+  host so a re-crawl does not silently forget what the host asked for.
+
   ## Defaults
 
   One request per second per host with a burst of three. These are deliberately
@@ -47,7 +54,33 @@ defmodule AmicCrawl.RateLimiter do
     GenServer.call(server, {:acquire, host}, 5_000)
   end
 
-  @doc "Reset all buckets. Intended for tests."
+  @doc """
+  Set the request rate for one host, in requests per second.
+
+  Used to apply `robots.txt`'s `Crawl-delay`: a delay of 5 seconds becomes a rate
+  of 0.2 requests per second. The burst is reduced to one so a `Crawl-delay` host
+  never receives a burst — a delay is a request for spacing, and a burst of three
+  immediately after idle time would violate its spirit.
+
+  A rate that is not slower than the current one is still applied, because the
+  host may have changed its mind in either direction.
+  """
+  @spec set_rate(host(), float(), keyword()) :: :ok
+  def set_rate(host, rate, opts \\ []) when is_number(rate) and rate > 0 do
+    server = Keyword.get(opts, :server, __MODULE__)
+    GenServer.call(server, {:set_rate, host, rate})
+  end
+
+  @doc """
+  The effective rate for a host, in requests per second.
+  """
+  @spec rate_for(host(), keyword()) :: float()
+  def rate_for(host, opts \\ []) do
+    server = Keyword.get(opts, :server, __MODULE__)
+    GenServer.call(server, {:rate_for, host})
+  end
+
+  @doc "Reset all buckets and per-host overrides. Intended for tests."
   @spec reset(keyword()) :: :ok
   def reset(opts \\ []) do
     server = Keyword.get(opts, :server, __MODULE__)
@@ -59,6 +92,7 @@ defmodule AmicCrawl.RateLimiter do
     {:ok,
      %{
        buckets: %{},
+       host_rates: %{},
        rate: Keyword.get(opts, :rate, @default_rate),
        burst: Keyword.get(opts, :burst, @default_burst),
        clock: Keyword.get(opts, :clock, &now_ms/0)
@@ -68,30 +102,52 @@ defmodule AmicCrawl.RateLimiter do
   @impl true
   def handle_call({:acquire, host}, _from, state) do
     now = state.clock.()
-    bucket = Map.get(state.buckets, host, new_bucket(state, now))
-    bucket = refill(bucket, now, state)
+    rate = effective_rate(state, host)
+    burst = effective_burst(state, host)
+    bucket = Map.get(state.buckets, host, new_bucket(burst, now))
+    bucket = refill(bucket, now, rate, burst)
 
     if bucket.tokens >= 1.0 do
       bucket = %{bucket | tokens: bucket.tokens - 1.0}
       {:reply, :ok, put_in(state.buckets[host], bucket)}
     else
       deficit = 1.0 - bucket.tokens
-      retry_after = ceil(deficit / state.rate * 1000)
+      retry_after = ceil(deficit / rate * 1000)
       {:reply, {:error, :rate_limited, retry_after}, put_in(state.buckets[host], bucket)}
     end
   end
 
+  def handle_call({:set_rate, host, rate}, _from, state) do
+    state = put_in(state.host_rates[host], rate)
+
+    # Drop the bucket so the new rate takes effect immediately rather than
+    # leaving a full bucket from the old, faster rate.
+    {:reply, :ok, %{state | buckets: Map.delete(state.buckets, host)}}
+  end
+
+  def handle_call({:rate_for, host}, _from, state) do
+    {:reply, effective_rate(state, host), state}
+  end
+
   def handle_call(:reset, _from, state) do
-    {:reply, :ok, %{state | buckets: %{}}}
+    {:reply, :ok, %{state | buckets: %{}, host_rates: %{}}}
   end
 
-  defp new_bucket(state, now) do
-    %{tokens: state.burst * 1.0, updated_at: now}
+  defp effective_rate(state, host), do: Map.get(state.host_rates, host, state.rate)
+
+  # A host with a declared rate gets a burst of one: a delay is a request for
+  # spacing, and a burst would violate its spirit.
+  defp effective_burst(state, host) do
+    if Map.has_key?(state.host_rates, host), do: 1, else: state.burst
   end
 
-  defp refill(bucket, now, state) do
+  defp new_bucket(burst, now) do
+    %{tokens: burst * 1.0, updated_at: now}
+  end
+
+  defp refill(bucket, now, rate, burst) do
     elapsed_s = max(now - bucket.updated_at, 0) / 1000
-    tokens = min(state.burst * 1.0, bucket.tokens + elapsed_s * state.rate)
+    tokens = min(burst * 1.0, bucket.tokens + elapsed_s * rate)
     %{bucket | tokens: tokens, updated_at: now}
   end
 
