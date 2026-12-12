@@ -19,8 +19,8 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **1 — Real ingest** | HTTP Signatures, depth-2 crawl, Postgres | ✅ **Complete** |
 | **2 — Semantic** | Language ID, LSA topic vectors, topic edges | ✅ **Complete** |
 | **3 — Specification** | FEP-7e9f, explicit request model, LLM plug | ✅ **Complete** |
-| 4 — Multi-instance | Per-host limiters, robots.txt, opt-out registry | Not started |
-| 5 — JSON API | `GET /v1/suggestions`, `POST /v1/optout` | Not started |
+| **4 — HTTP API** | Spec endpoints, opt-out registry | ✅ **Complete** |
+| 5 — Multi-instance | robots.txt, cross-run budget caps | Not started |
 | 6 — Accelerators | Rust NIF for nightly graph analytics | Not started |
 
 ---
@@ -33,8 +33,9 @@ amic/
 │   ├── amic_core/         # pure domain: graph, ranking, scoring, request/suggestion
 │   ├── amic_nlp/          # language ID, topic vectors, profiles, LLM adapters
 │   ├── amic_activitypub/  # AP client + HTTP Signatures
-│   ├── amic_store/        # Ecto schemas, Postgres, graph loader
+│   ├── amic_store/        # Ecto schemas, Postgres, graph loader, opt-out registry
 │   ├── amic_crawl/        # frontier, rate limiter, crawler, Oban workers
+│   ├── amic_api/          # Plug router serving FEP-7e9f over HTTP
 │   └── amic_cli/          # escript
 ├── docs/
 │   ├── PLAN.md
@@ -139,6 +140,69 @@ determinism contract forbids.
 
 `AmicNlp.Subjects` groups known terms locally by lexicon and only hands the
 unknown remainder to the LLM — so the common case costs no tokens.
+
+---
+
+## The HTTP API (`amic_api`)
+
+Serves the spec over plain HTTP. Start it with `mix run --no-halt` (port 4000 by
+default, `AMIC_PORT` to override).
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Liveness |
+| `GET /actor` | The `amic:Aggregator` document |
+| `POST /v1/suggestions` | Body: `amic:SuggestionRequest` → `amic:SuggestionCollection` |
+| `POST /v1/optout` | Body: `{"actor": "<ap_id>"}` → `202 Accepted` |
+| `GET /v1/optout/:ap_id` | Whether an actor has opted out |
+
+```bash
+curl -X POST http://localhost:4000/v1/suggestions \
+  -H 'content-type: application/json' \
+  -d '{"type":"amic:SuggestionRequest",
+       "personOfInterest":"https://a.example/alice",
+       "languages":["ca"]}'
+```
+
+```json
+{
+  "type": "amic:SuggestionCollection",
+  "personOfInterest": "https://a.example/alice",
+  "attributedTo": "https://amic.example/actor",
+  "totalItems": 1,
+  "orderedItems": [
+    {
+      "type": "amic:Suggestion",
+      "suggestion": "https://b.example/bob",
+      "confidence": 0.0,
+      "reason": ["connected through people you follow"]
+    }
+  ]
+}
+```
+
+**Why plain HTTP as well as ActivityPub.** The FEP defines inbox delivery as the
+REQUIRED path; this is the OPTIONAL `amic:queryEndpoint` the spec allows an
+aggregator to advertise. Most clients that would consume suggestions are web
+apps, not ActivityPub servers, and requiring them to implement HTTP Signatures
+and inbox delivery to read a list of names is a barrier with no security
+benefit — the data is public.
+
+### Opt-out registry (`AmicStore.OptOut`)
+
+A first-class table, not a flag on `actors`, because:
+
+- an actor may opt out before we have ever crawled them, so there may be no
+  `actors` row to flag;
+- the registry must survive a re-crawl that rewrites the actor row;
+- "was this actor crawled?" and "may we suggest this actor?" are different
+  questions.
+
+`GraphLoader` marks opted-out actors from the registry when building the graph,
+so `Graph.suggestable?/2` remains the single place exclusion is enforced at query
+time. Verified end to end: opting out `bob` over HTTP removes him from the next
+suggestion response immediately.
+
 
 
 ---
@@ -425,15 +489,16 @@ change.
 mix test
 ```
 
-350 tests:
+391 tests:
 
 | Suite | Covers |
 |---|---|
 | `amic_core` (108) | graph construction, edge accumulation, reweighting, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants (sorting, confidence normalisation, per-instance cap), request→suggestion end to end |
 | `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
-| `amic_store` (38) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, end-to-end text-to-suggestion — all against real Postgres |
+| `amic_store` (51) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, end-to-end text-to-suggestion — all against real Postgres |
 | `amic_crawl` (49) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
+| `amic_api` (28) | every endpoint, language/subject filtering over HTTP, opt-out round trip, all error paths (invalid JSON, missing/unknown type, unknown actor) |
 | `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
 
 Tests that touch the database run against `amic_test` inside a sandbox transaction.

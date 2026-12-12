@@ -1,0 +1,175 @@
+defmodule AmicApi.Router do
+  @moduledoc """
+  HTTP surface for FEP-7e9f.
+
+  Exposes the specification's request model over plain HTTP, so clients that are
+  not ActivityPub-aware can still ask for suggestions:
+
+      GET  /health
+      GET  /actor                     the amic:Aggregator document
+      POST /v1/suggestions            body: amic:SuggestionRequest
+      POST /v1/optout                 body: {"actor": "<ap_id>"}
+      GET  /v1/optout/:ap_id          whether an actor has opted out
+
+  ## Why plain HTTP as well as ActivityPub
+
+  The FEP defines inbox delivery as the REQUIRED path. This HTTP surface is the
+  OPTIONAL query endpoint the spec allows an aggregator to advertise via
+  `amic:queryEndpoint`. It exists because most clients that would consume
+  suggestions are web apps, not ActivityPub servers, and asking them to
+  implement HTTP Signatures and inbox delivery to read a list of names is a
+  barrier with no security benefit — the data is public.
+
+  ## Error handling
+
+  Every error returns a JSON body with an `error` key and an appropriate status.
+  Malformed JSON is `400`, an unknown person of interest is `404`, and an
+  unexpected failure is `500`. The router never crashes on bad input.
+  """
+
+  use Plug.Router
+
+  require Logger
+
+  alias AmicCore.{Request, Suggestion}
+  alias AmicApi.Suggestions
+
+  plug(:match)
+  plug(:put_json_content_type)
+  plug(:dispatch)
+
+  @doc """
+  The aggregator actor id, used as `attributedTo` on responses.
+  """
+  @spec aggregator_id() :: String.t()
+  def aggregator_id do
+    Application.get_env(:amic_api, :aggregator_id, "https://amic.example/actor")
+  end
+
+  defp put_json_content_type(conn, _opts) do
+    Plug.Conn.put_resp_content_type(conn, "application/activity+json")
+  end
+
+  get "/health" do
+    send_json(conn, 200, %{"status" => "ok", "service" => "amic"})
+  end
+
+  get "/actor" do
+    send_json(conn, 200, actor_document())
+  end
+
+  post "/v1/suggestions" do
+    with {:ok, body, conn} <- read_body(conn),
+         {:ok, decoded} <- decode(body),
+         {:ok, request} <- Request.from_map(decoded),
+         {:ok, collection} <- Suggestions.for_request(request, aggregator: aggregator_id()) do
+      send_json(conn, 200, Suggestion.to_map(collection))
+    else
+      {:error, :invalid_json} ->
+        send_error(conn, 400, "invalid_json", "Request body is not valid JSON.")
+
+      {:error, :missing_type} ->
+        send_error(conn, 400, "missing_type", "Body must be an amic:SuggestionRequest.")
+
+      {:error, {:unexpected_type, type}} ->
+        send_error(conn, 400, "unexpected_type", "Expected amic:SuggestionRequest, got #{type}.")
+
+      {:error, :missing_person_of_interest} ->
+        send_error(conn, 400, "missing_person_of_interest", "personOfInterest is required.")
+
+      {:error, :invalid_person_of_interest} ->
+        send_error(conn, 400, "invalid_person_of_interest", "personOfInterest must be a string.")
+
+      {:error, :person_of_interest_not_found} ->
+        send_error(conn, 404, "not_found", "That actor is not in the index.")
+
+      {:error, {:unknown_seed, _}} ->
+        send_error(conn, 404, "not_found", "That actor is not in the index.")
+
+      {:error, reason} ->
+        Logger.error("amic: suggestion request failed: #{inspect(reason)}")
+        send_error(conn, 500, "internal_error", "Could not generate suggestions.")
+    end
+  end
+
+  post "/v1/optout" do
+    with {:ok, body, conn} <- read_body(conn),
+         {:ok, decoded} <- decode(body),
+         {:ok, actor} <- fetch_actor(decoded),
+         :ok <- Suggestions.opt_out(actor) do
+      send_json(conn, 202, %{"status" => "accepted", "actor" => actor})
+    else
+      {:error, :invalid_json} ->
+        send_error(conn, 400, "invalid_json", "Request body is not valid JSON.")
+
+      {:error, :missing_actor} ->
+        send_error(conn, 400, "missing_actor", "Body must contain an \"actor\" id.")
+
+      {:error, reason} ->
+        Logger.error("amic: opt-out failed: #{inspect(reason)}")
+        send_error(conn, 500, "internal_error", "Could not record the opt-out.")
+    end
+  end
+
+  get "/v1/optout/:ap_id" do
+    ap_id = URI.decode(ap_id)
+
+    send_json(conn, 200, %{
+      "actor" => ap_id,
+      "optedOut" => Suggestions.opted_out?(ap_id)
+    })
+  end
+
+  match _ do
+    send_error(conn, 404, "not_found", "No such endpoint.")
+  end
+
+  # --- helpers --------------------------------------------------------------
+
+  defp fetch_actor(%{"actor" => actor}) when is_binary(actor) and actor != "", do: {:ok, actor}
+  defp fetch_actor(_), do: {:error, :missing_actor}
+
+  defp decode(body) do
+    case Jason.decode(body) do
+      {:ok, decoded} when is_map(decoded) -> {:ok, decoded}
+      {:ok, _} -> {:error, :invalid_json}
+      {:error, _} -> {:error, :invalid_json}
+    end
+  end
+
+  defp send_json(conn, status, body) do
+    conn
+    |> Plug.Conn.send_resp(status, Jason.encode!(body))
+  end
+
+  defp send_error(conn, status, code, message) do
+    send_json(conn, status, %{"error" => code, "message" => message})
+  end
+
+  @doc """
+  The `amic:Aggregator` actor document defined by FEP-7e9f.
+  """
+  @spec actor_document() :: map()
+  def actor_document do
+    id = aggregator_id()
+
+    %{
+      "@context" => [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/fep/7e9f"
+      ],
+      "id" => id,
+      "type" => "amic:Aggregator",
+      "preferredUsername" => "amic",
+      "name" => "Amic",
+      "summary" => "<p>Federated subscription suggestions.</p>",
+      "inbox" => id <> "/inbox",
+      "outbox" => id <> "/outbox",
+      "followers" => id <> "/followers",
+      "amic:queryEndpoint" => id <> "/v1/suggestions",
+      "amic:supportedLanguages" => AmicNlp.Language.languages(),
+      "amic:supportedSubjects" => AmicNlp.Topic.topics(),
+      "amic:vocabularyRevision" => 1
+    }
+  end
+end

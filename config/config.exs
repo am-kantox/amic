@@ -27,4 +27,12 @@ config :amic_crawl, Oban,
 
 config :logger, level: :info
 
+config :amic_api,
+  port: String.to_integer(System.get_env("AMIC_PORT", "4000")),
+  aggregator_id: System.get_env("AMIC_ACTOR_ID", "https://amic.example/actor"),
+  start_server: true
+
+# The LLM is optional; the default adapter is a no-op.
+config :amic_nlp, :llm, AmicNlp.Llm.Null
+
 import_config "#{config_env()}.exs"

@@ -18,3 +18,7 @@ config :amic_crawl, Oban,
   queues: false,
   plugins: false,
   testing: :manual
+
+# Tests exercise the router with Plug.Test; binding a port would make the suite
+# depend on a free port and slow it down.
+config :amic_api, start_server: false

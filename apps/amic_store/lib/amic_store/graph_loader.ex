@@ -44,6 +44,7 @@ defmodule AmicStore.GraphLoader do
     follows = Repo.all(Follow)
     id_to_ap = Map.new(actors, fn a -> {a.id, a.ap_id} end)
     topics = load_topics(actors, opts)
+    opted_out = opted_out_set()
 
     graph =
       Enum.reduce(actors, Graph.new(), fn actor, acc ->
@@ -53,7 +54,7 @@ defmodule AmicStore.GraphLoader do
           langs: actor.langs || [],
           topics: Map.get(topics, actor.id, %{}),
           discoverable: actor.discoverable,
-          opted_out: actor.opted_out,
+          opted_out: actor.opted_out or MapSet.member?(opted_out, actor.ap_id),
           active?: actor.active
         })
       end)
@@ -61,6 +62,12 @@ defmodule AmicStore.GraphLoader do
     graph
     |> add_follow_edges(follows, id_to_ap)
     |> add_semantic_edges(actors, topics, opts)
+  end
+
+  # The opt-out registry is authoritative: an actor whose row predates the
+  # opt-out must still be excluded.
+  defp opted_out_set do
+    AmicStore.OptOut.all() |> MapSet.new()
   end
 
   defp add_follow_edges(graph, follows, id_to_ap) do
@@ -228,6 +235,7 @@ defmodule AmicStore.GraphLoader do
 
   defp build(actors, follows, topics, opts) do
     id_to_ap = Map.new(actors, fn a -> {a.id, a.ap_id} end)
+    opted_out = opted_out_set()
 
     graph =
       Enum.reduce(actors, Graph.new(), fn actor, acc ->
@@ -237,7 +245,7 @@ defmodule AmicStore.GraphLoader do
           langs: actor.langs || [],
           topics: Map.get(topics, actor.id, %{}),
           discoverable: actor.discoverable,
-          opted_out: actor.opted_out,
+          opted_out: actor.opted_out or MapSet.member?(opted_out, actor.ap_id),
           active?: actor.active
         })
       end)

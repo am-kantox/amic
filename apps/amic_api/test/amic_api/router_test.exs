@@ -1,0 +1,328 @@
+defmodule AmicApi.RouterTest do
+  @moduledoc """
+  Router tests using `Plug.Test`, so no port is bound.
+
+  These exercise the FEP-7e9f HTTP surface end to end: request parsing, the
+  suggestion pipeline against a real (sandboxed) database, and every error path.
+  """
+  use AmicStore.DataCase, async: false
+
+  import Plug.Test
+
+  alias AmicStore.{Actor, Follow, OptOut, Repo}
+
+  @alice "https://a.example/alice"
+  @bob "https://b.example/bob"
+  @carol "https://c.example/carol"
+
+  @opts AmicApi.Router.init([])
+
+  defp insert_actor(ap_id, attrs) do
+    {:ok, actor} =
+      Repo.insert(
+        Actor.changeset(%Actor{}, Map.merge(%{ap_id: ap_id, host: URI.parse(ap_id).host}, attrs))
+      )
+
+    actor
+  end
+
+  defp follow(from, to) do
+    {:ok, _} =
+      Repo.insert(Follow.changeset(%Follow{}, %{follower_id: from.id, followee_id: to.id}))
+  end
+
+  defp post_json(path, body) do
+    conn(:post, path, Jason.encode!(body))
+    |> Plug.Conn.put_req_header("content-type", "application/json")
+    |> AmicApi.Router.call(@opts)
+  end
+
+  defp get_json(path) do
+    conn(:get, path) |> AmicApi.Router.call(@opts)
+  end
+
+  defp body(conn), do: Jason.decode!(conn.resp_body)
+
+  defp seed_graph do
+    alice = insert_actor(@alice, %{langs: ["ca"]})
+    bob = insert_actor(@bob, %{langs: ["ca"]})
+    carol = insert_actor(@carol, %{langs: ["en"]})
+    follow(alice, bob)
+    follow(alice, carol)
+    {alice, bob, carol}
+  end
+
+  describe "GET /health" do
+    test "returns ok" do
+      conn = get_json("/health")
+      assert conn.status == 200
+      assert body(conn)["status"] == "ok"
+    end
+  end
+
+  describe "GET /actor" do
+    test "returns an amic:Aggregator document" do
+      conn = get_json("/actor")
+      doc = body(conn)
+
+      assert conn.status == 200
+      assert doc["type"] == "amic:Aggregator"
+      assert doc["id"] == AmicApi.Router.aggregator_id()
+    end
+
+    test "advertises the query endpoint" do
+      doc = get_json("/actor") |> body()
+      assert doc["amic:queryEndpoint"] =~ "/v1/suggestions"
+    end
+
+    test "advertises supported languages and subjects" do
+      doc = get_json("/actor") |> body()
+      assert is_list(doc["amic:supportedLanguages"])
+      assert "ca" in doc["amic:supportedLanguages"]
+      assert is_list(doc["amic:supportedSubjects"])
+    end
+
+    test "is valid JSON-LD with both contexts" do
+      doc = get_json("/actor") |> body()
+      assert "https://www.w3.org/ns/activitystreams" in doc["@context"]
+      assert "https://w3id.org/fep/7e9f" in doc["@context"]
+    end
+  end
+
+  describe "POST /v1/suggestions" do
+    test "returns a suggestion collection for a known actor" do
+      seed_graph()
+
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => @alice
+        })
+
+      assert conn.status == 200
+      doc = body(conn)
+      assert doc["type"] == "amic:SuggestionCollection"
+      assert doc["personOfInterest"] == @alice
+      assert doc["totalItems"] == length(doc["orderedItems"])
+    end
+
+    test "never suggests the person of interest" do
+      seed_graph()
+
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => @alice
+        })
+
+      refute Enum.any?(body(conn)["orderedItems"], &(&1["suggestion"] == @alice))
+    end
+
+    test "filters by language" do
+      seed_graph()
+
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => @alice,
+          "languages" => ["ca"]
+        })
+
+      suggestions = Enum.map(body(conn)["orderedItems"], & &1["suggestion"])
+      assert @bob in suggestions
+      refute @carol in suggestions
+    end
+
+    test "every suggestion carries a non-empty reason" do
+      seed_graph()
+
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => @alice
+        })
+
+      Enum.each(body(conn)["orderedItems"], fn item ->
+        assert is_list(item["reason"])
+        assert item["reason"] != []
+      end)
+    end
+
+    test "confidence is within 0.0..1.0" do
+      seed_graph()
+
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => @alice
+        })
+
+      Enum.each(body(conn)["orderedItems"], fn item ->
+        assert item["confidence"] >= 0.0
+        assert item["confidence"] <= 1.0
+      end)
+    end
+
+    test "honours the limit" do
+      seed_graph()
+
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => @alice,
+          "limit" => 1
+        })
+
+      assert length(body(conn)["orderedItems"]) <= 1
+    end
+
+    test "returns an empty collection when nothing matches" do
+      seed_graph()
+
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => @alice,
+          "languages" => ["xx"]
+        })
+
+      assert conn.status == 200
+      assert body(conn)["totalItems"] == 0
+      assert body(conn)["orderedItems"] == []
+    end
+
+    test "excludes opted-out actors" do
+      {_alice, _bob, _carol} = seed_graph()
+      :ok = OptOut.register(@bob)
+
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => @alice
+        })
+
+      refute Enum.any?(body(conn)["orderedItems"], &(&1["suggestion"] == @bob))
+    end
+
+    test "sets attributedTo to the aggregator" do
+      seed_graph()
+
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => @alice
+        })
+
+      assert body(conn)["attributedTo"] == AmicApi.Router.aggregator_id()
+    end
+  end
+
+  describe "POST /v1/suggestions error paths" do
+    test "400 for invalid JSON" do
+      conn =
+        conn(:post, "/v1/suggestions", "{not json")
+        |> Plug.Conn.put_req_header("content-type", "application/json")
+        |> AmicApi.Router.call(@opts)
+
+      assert conn.status == 400
+      assert body(conn)["error"] == "invalid_json"
+    end
+
+    test "400 for a missing type" do
+      conn = post_json("/v1/suggestions", %{"personOfInterest" => @alice})
+      assert conn.status == 400
+      assert body(conn)["error"] == "missing_type"
+    end
+
+    test "400 for an unexpected type" do
+      conn = post_json("/v1/suggestions", %{"type" => "Note"})
+      assert conn.status == 400
+      assert body(conn)["error"] == "unexpected_type"
+    end
+
+    test "400 for a missing person of interest" do
+      conn = post_json("/v1/suggestions", %{"type" => "amic:SuggestionRequest"})
+      assert conn.status == 400
+      assert body(conn)["error"] == "missing_person_of_interest"
+    end
+
+    test "404 for an unknown person of interest" do
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => "https://nope.example/x"
+        })
+
+      assert conn.status == 404
+      assert body(conn)["error"] == "not_found"
+    end
+
+    test "400 for a JSON array rather than an object" do
+      conn =
+        conn(:post, "/v1/suggestions", "[1,2,3]")
+        |> Plug.Conn.put_req_header("content-type", "application/json")
+        |> AmicApi.Router.call(@opts)
+
+      assert conn.status == 400
+    end
+  end
+
+  describe "POST /v1/optout" do
+    test "records an opt-out" do
+      conn = post_json("/v1/optout", %{"actor" => @bob})
+
+      assert conn.status == 202
+      assert body(conn)["actor"] == @bob
+      assert OptOut.opted_out?(@bob)
+    end
+
+    test "is idempotent" do
+      assert post_json("/v1/optout", %{"actor" => @bob}).status == 202
+      assert post_json("/v1/optout", %{"actor" => @bob}).status == 202
+    end
+
+    test "400 when actor is missing" do
+      conn = post_json("/v1/optout", %{})
+      assert conn.status == 400
+      assert body(conn)["error"] == "missing_actor"
+    end
+
+    test "400 when actor is empty" do
+      conn = post_json("/v1/optout", %{"actor" => ""})
+      assert conn.status == 400
+    end
+
+    test "400 for invalid JSON" do
+      conn =
+        conn(:post, "/v1/optout", "nope")
+        |> Plug.Conn.put_req_header("content-type", "application/json")
+        |> AmicApi.Router.call(@opts)
+
+      assert conn.status == 400
+    end
+  end
+
+  describe "GET /v1/optout/:ap_id" do
+    test "reports false for an actor that has not opted out" do
+      conn = get_json("/v1/optout/" <> URI.encode_www_form(@bob))
+
+      assert conn.status == 200
+      assert body(conn)["optedOut"] == false
+    end
+
+    test "reports true after an opt-out" do
+      :ok = OptOut.register(@bob)
+      conn = get_json("/v1/optout/" <> URI.encode_www_form(@bob))
+
+      assert body(conn)["optedOut"] == true
+    end
+  end
+
+  describe "unknown routes" do
+    test "404 with a JSON error" do
+      conn = get_json("/nope")
+      assert conn.status == 404
+      assert body(conn)["error"] == "not_found"
+    end
+  end
+end
