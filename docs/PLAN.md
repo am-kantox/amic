@@ -171,11 +171,33 @@ crawled corpus, and report low confidence explicitly.
 |---|---|---|
 | **0 — Skeleton** ✅ | Umbrella, `amic_core` graph structs, ranking behaviour, synthetic graph generator, property tests | `amic suggest --graph fixture.json --user alice` on fake data |
 | **1 — Real ingest** ✅ | HTTP Signatures, depth-2 following graph from one instance, Postgres | Real suggestions from a single instance |
-| **2 — Semantic** ✅ | Language ID, LSA topic vectors, `pgvector`, topic edges | Language filtering + topic similarity |
-| **3 — Multi-instance** ✅ | Per-host limiters, robots.txt, opt-out registry, budget caps | Polite multi-instance operation |
-| **4 — JSON API** ✅ | `GET /v1/suggestions`, `POST /v1/optout`, read-only, cached | Consumable by Fediverse clients |
-| **5 — Profiling** ✅ | Ranking profiled; adjacency indexes and mass pruning | Measured, not guessed |
-| **6 — Accelerators** | Rust NIF/sidecar for nightly PageRank + community detection — **now justified by measurement** | Scale headroom |
+| **2 — Semantic** ✅ | Language ID, topic vectors, semantic edges | Language filtering + topic similarity |
+| **3 — Specification** ✅ | FEP-7e9f, request model, LLM plug | Interoperable wire format |
+| **4 — HTTP API** ✅ | Spec endpoints, opt-out registry | Consumable by Fediverse clients |
+| **5 — AP inbox** ✅ | Signature verification, inbox delivery, opt-out authorisation | The spec's REQUIRED delivery path |
+| **6 — Politeness** ✅ | robots.txt (with `Crawl-delay` applied), persistent daily budgets | Polite multi-instance operation |
+| **7 — Profiling** ✅ | Ranking profiled; adjacency indexes and mass pruning | Measured, not guessed |
+| **8 — Rust NIF** ✅ | Walk implemented in Rust; measured and **not** enabled by default | The accelerator, correctly sized |
+| **9 — Observability** ✅ | Budget visibility, CI benchmarks | Operable and regression-guarded |
+| 10 — Rust graph store | Build once in Rust, query many times | **Postponed** until scale demands |
+
+### What is *not* done
+
+The phase table above covers the plan's spine. Several items from §8 (Ideas
+worth building) were never started, and one §9 risk is still open:
+
+| Item | Status |
+|---|---|
+| Bridge / echo-chamber-breaking suggestions (§8.2) | **Not built** — the plan called this a candidate headline feature |
+| Reciprocity-aware suggestions (§8.3) | **Not built** — highest-conversion suggestion type |
+| "Why not" negative explanations (§8.1) | **Not built** |
+| Instance health as a ranking input (§8.4) | **Not built** |
+| `amic explain alice bob` path search (§8.8) | Partial — `explain` shows a direct edge only, not shortest paths |
+| Federated Amic (§8.7) | Out of scope (v2+) |
+| Live multi-instance crawl | **Never run** — all crawler tests use fakes. §9's "test 3 real instances early" was only done for signature acceptance, not for a real crawl |
+| `pgvector` column | Deliberately not used; sparse `actor_topics` instead (see Phase 2) |
+
+
 
 ### Phase 5 notes: what profiling actually found
 
