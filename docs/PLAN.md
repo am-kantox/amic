@@ -169,12 +169,35 @@ crawled corpus, and report low confidence explicitly.
 
 | Phase | Scope | Deliverable |
 |---|---|---|
-| **0 — Skeleton** | Umbrella, `amic_core` graph structs, ranking behaviour, synthetic graph generator, property tests | `amic suggest --graph fixture.json --user alice` on fake data |
-| **1 — Real ingest** | HTTP Signatures, depth-2 following graph from one instance, Postgres | Real suggestions from a single instance |
+| **0 — Skeleton** ✅ | Umbrella, `amic_core` graph structs, ranking behaviour, synthetic graph generator, property tests | `amic suggest --graph fixture.json --user alice` on fake data |
+| **1 — Real ingest** ✅ | HTTP Signatures, depth-2 following graph from one instance, Postgres | Real suggestions from a single instance |
 | **2 — Semantic** | Language ID, LSA topic vectors, `pgvector`, topic edges | Language filtering + topic similarity |
 | **3 — Multi-instance** | Per-host limiters, robots.txt, opt-out registry, budget caps | Polite multi-instance operation |
 | **4 — JSON API** | `GET /v1/suggestions`, `POST /v1/optout`, read-only, cached | Consumable by Fediverse clients |
 | **5 — Accelerators** | Rust NIF/sidecar for nightly PageRank + community detection — **only after profiling** | Scale headroom |
+
+### Phase 1 notes
+
+Delivered as `amic_activitypub`, `amic_store`, and `amic_crawl`, with `crawl` and
+`db-suggest` verbs added to the CLI.
+
+The HTTP Signatures spike (the plan's riskiest item) was done first and is covered by
+cryptographic round-trip tests rather than string comparisons.
+
+Two defects found during Phase 1, both by tests:
+
+1. **`verify/4` mishandled the `(request-target)` pseudo-header.** It passed the parsed
+   header list straight into the header-map lookup, so verification failed with
+   `{:missing_header, "(request-target)"}` instead of validating. Fixed by stripping the
+   pseudo-header before lookup.
+2. **The crawler spent a request on `following` at `max_depth`.** `visit/5` fetched and
+   persisted the collection even when the frontier would refuse to enqueue anything,
+   wasting a request and violating the depth budget. Fixed by short-circuiting at
+   `depth >= max_depth`.
+
+A third issue was a design flaw rather than a bug: the crawler was hard-wired to
+`AmicStore.Repo`, making traversal untestable without a database. Persistence is now
+behind the `AmicCrawl.Store` behaviour, mirroring the injected client.
 
 ---
 

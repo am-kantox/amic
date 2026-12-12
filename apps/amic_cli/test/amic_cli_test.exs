@@ -48,6 +48,16 @@ defmodule AmicCliTest do
       assert {:error, msg} = AmicCli.run(["explain", "--graph", "x.json", "--to", "b"])
       assert String.contains?(msg, "--from")
     end
+
+    test "crawl without --seed returns an error" do
+      assert {:error, msg} = AmicCli.run(["crawl"])
+      assert String.contains?(msg, "--seed")
+    end
+
+    test "db-suggest without --user returns an error" do
+      assert {:error, msg} = AmicCli.run(["db-suggest"])
+      assert String.contains?(msg, "--user")
+    end
   end
 
   describe "suggest" do

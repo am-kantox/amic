@@ -27,6 +27,8 @@ defmodule AmicCli.MixProject do
   defp deps do
     [
       {:amic_core, in_umbrella: true},
+      {:amic_store, in_umbrella: true},
+      {:amic_crawl, in_umbrella: true},
       {:jason, "~> 1.4"}
     ]
   end

@@ -2,12 +2,17 @@ defmodule AmicCli do
   @moduledoc """
   Command-line interface for Amic.
 
-  Phase 0 ships two verbs that operate on a graph fixture:
+  Verbs:
 
-      amic suggest --graph fixture.json --user actor1
-      amic explain --graph fixture.json --from actor1 --to actor2
+      amic suggest     --graph FILE --user ID [--limit N] [--langs ca,en]
+      amic explain     --graph FILE --from ID --to ID
+      amic generate    --out FILE [--actors N] [--seed N]
+      amic crawl       --seed URL [--depth N] [--max-actors N]
+      amic db-suggest  --user AP_ID [--limit N] [--langs ca,en]
 
-  Later phases add `amic crawl` (Phase 1) without changing these two.
+  `suggest`, `explain` and `generate` work on a JSON fixture and need no
+  database. `crawl` and `db-suggest` require Postgres (see
+  `config/config.exs`).
   """
 
   alias AmicCore.{Graph, Score, Synthetic}
@@ -39,17 +44,25 @@ defmodule AmicCli do
   def run(["suggest" | rest]), do: suggest(rest)
   def run(["explain" | rest]), do: explain(rest)
   def run(["generate" | rest]), do: generate(rest)
+  def run(["crawl" | rest]), do: crawl(rest)
+  def run(["db-suggest" | rest]), do: db_suggest(rest)
   def run([]), do: {:error, usage()}
   def run([other | _]), do: {:error, "unknown command #{inspect(other)}\n\n" <> usage()}
 
   defp usage do
     """
     Usage:
-      amic suggest  --graph FILE --user ID [--limit N] [--langs ca,en]
-      amic explain  --graph FILE --from ID --to ID
-      amic generate --out FILE [--actors N] [--seed N]
+      amic suggest     --graph FILE --user ID [--limit N] [--langs ca,en]
+      amic explain     --graph FILE --from ID --to ID
+      amic generate    --out FILE [--actors N] [--seed N]
+      amic crawl       --seed URL [--depth N] [--max-actors N]
+      amic db-suggest  --user AP_ID [--limit N] [--langs ca,en]
+
+    `crawl` and `db-suggest` require Postgres (see config/config.exs).
     """
   end
+
+  # --- verbs ----------------------------------------------------------------
 
   defp suggest(argv) do
     with {:ok, opts} <- parse(argv),
@@ -102,15 +115,69 @@ defmodule AmicCli do
       actors = opts |> Map.get("actors", "50") |> String.to_integer()
       seed = opts |> Map.get("seed", "42") |> String.to_integer()
 
-      graph =
-        Synthetic.build(actors: actors, seed: seed)
-        |> Synthetic.to_map()
+      graph = Synthetic.build(actors: actors, seed: seed)
 
-      File.write!(out, Jason.encode!(graph, pretty: true))
-      IO.puts("Wrote #{Graph.size(Synthetic.build(actors: actors, seed: seed))} actors to #{out}")
+      graph
+      |> Synthetic.to_map()
+      |> Jason.encode!(pretty: true)
+      |> then(&File.write!(out, &1))
+
+      IO.puts("Wrote #{Graph.size(graph)} actors to #{out}")
       :ok
     end
   end
+
+  defp db_suggest(argv) do
+    with {:ok, opts} <- parse(argv),
+         {:ok, user} <- fetch(opts, "user") do
+      limit = opts |> Map.get("limit", "20") |> String.to_integer()
+      langs = opts |> Map.get("langs", "") |> split_langs()
+
+      case AmicStore.GraphLoader.load_neighbourhood(user, 2) do
+        {:error, :not_found} ->
+          {:error, "no actor #{user} in the store - run `amic crawl` first"}
+
+        {:ok, graph} ->
+          case Walk.rank(graph, user, limit: 200, langs: langs) do
+            {:error, reason} ->
+              {:error, inspect(reason)}
+
+            {:ok, candidates} ->
+              results = Score.rerank(graph, user, candidates, limit: limit)
+              print_suggestions(user, results)
+              :ok
+          end
+      end
+    end
+  end
+
+  defp crawl(argv) do
+    with {:ok, opts} <- parse(argv),
+         {:ok, seed} <- fetch(opts, "seed") do
+      max_depth = opts |> Map.get("depth", "2") |> String.to_integer()
+      max_actors = opts |> Map.get("max-actors", "500") |> String.to_integer()
+
+      IO.puts("Crawling from #{seed} (depth #{max_depth}, max #{max_actors} actors)...")
+
+      case AmicCrawl.Crawler.crawl(seed, max_depth: max_depth, max_actors: max_actors) do
+        {:ok, result} ->
+          IO.puts("\nCrawl #{result.stopped}.")
+          IO.puts("  actors persisted:  #{result.actors}")
+          IO.puts("  follows persisted: #{result.follows}")
+
+          if result.deferred != [] do
+            IO.puts("  deferred (rate limited): #{length(result.deferred)}")
+          end
+
+          :ok
+
+        {:error, reason} ->
+          {:error, "crawl failed: #{inspect(reason)}"}
+      end
+    end
+  end
+
+  # --- output ---------------------------------------------------------------
 
   defp print_suggestions(user, results) do
     if results == [] do
@@ -127,6 +194,8 @@ defmodule AmicCli do
     end
   end
 
+  # --- helpers --------------------------------------------------------------
+
   defp split_langs(""), do: []
   defp split_langs(s), do: s |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
 
@@ -138,8 +207,6 @@ defmodule AmicCli do
       {:error, reason} -> {:error, "could not load #{path}: #{inspect(reason)}"}
     end
   end
-
-  # --- minimal flag parsing --------------------------------------------------
 
   defp parse(argv) do
     {:ok, do_parse(argv, %{})}

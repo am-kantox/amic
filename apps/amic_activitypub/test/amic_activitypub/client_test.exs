@@ -1,0 +1,150 @@
+defmodule AmicActivitypub.ClientTest do
+  use ExUnit.Case, async: true
+
+  alias AmicActivitypub.Client
+
+  describe "normalise_actor/1" do
+    test "extracts the common fields" do
+      doc = %{
+        "id" => "https://a.example/users/alice",
+        "preferredUsername" => "alice",
+        "name" => "Alice",
+        "inbox" => "https://a.example/users/alice/inbox",
+        "following" => "https://a.example/users/alice/following",
+        "followers" => "https://a.example/users/alice/followers"
+      }
+
+      actor = Client.normalise_actor(doc)
+      assert actor.id == "https://a.example/users/alice"
+      assert actor.preferred_username == "alice"
+      assert actor.name == "Alice"
+      assert actor.following == "https://a.example/users/alice/following"
+    end
+
+    test "handles collection objects rather than bare URLs" do
+      doc = %{
+        "id" => "https://a.example/users/alice",
+        "following" => %{"id" => "https://a.example/users/alice/following"}
+      }
+
+      assert Client.normalise_actor(doc).following == "https://a.example/users/alice/following"
+    end
+
+    test "extracts the public key PEM" do
+      doc = %{
+        "id" => "https://a.example/alice",
+        "publicKey" => %{"id" => "https://a.example/alice#main-key", "publicKeyPem" => "PEM"}
+      }
+
+      assert Client.normalise_actor(doc).public_key_pem == "PEM"
+    end
+
+    test "extracts languages from attachments" do
+      doc = %{
+        "id" => "https://a.example/alice",
+        "attachment" => [%{"name" => "Languages", "value" => "ca, en"}]
+      }
+
+      assert Client.normalise_actor(doc).langs == ["ca", "en"]
+    end
+
+    test "defaults discoverable to true" do
+      assert Client.normalise_actor(%{"id" => "x"}).discoverable == true
+    end
+
+    test "degrades gracefully on a minimal document" do
+      actor = Client.normalise_actor(%{"id" => "https://a.example/alice"})
+      assert actor.preferred_username == nil
+      assert actor.following == nil
+      assert actor.langs == []
+    end
+  end
+
+  describe "fetch_actor/2 with an injected http client" do
+    test "returns a normalised actor" do
+      fake = fn _url, _headers, _opts ->
+        {:ok, %{"id" => "https://a.example/alice", "preferredUsername" => "alice"}}
+      end
+
+      assert {:ok, actor} = Client.fetch_actor("https://a.example/alice", http_client: fake)
+      assert actor.preferred_username == "alice"
+    end
+
+    test "propagates http errors" do
+      fake = fn _url, _headers, _opts -> {:error, {:http_status, 403}} end
+
+      assert {:error, {:http_status, 403}} =
+               Client.fetch_actor("https://a.example/alice", http_client: fake)
+    end
+
+    test "rejects invalid json" do
+      fake = fn _url, _headers, _opts -> {:ok, "not json"} end
+
+      assert {:error, {:invalid_json, _}} =
+               Client.fetch_actor("https://a.example/alice", http_client: fake)
+    end
+  end
+
+  describe "fetch_collection/2" do
+    test "reads inline orderedItems" do
+      fake = fn _url, _headers, _opts ->
+        {:ok, %{"orderedItems" => ["https://a.example/bob", "https://a.example/carol"]}}
+      end
+
+      assert {:ok, items} =
+               Client.fetch_collection("https://a.example/alice/following", http_client: fake)
+
+      assert items == ["https://a.example/bob", "https://a.example/carol"]
+    end
+
+    test "reads object items" do
+      fake = fn _url, _headers, _opts ->
+        {:ok, %{"orderedItems" => [%{"id" => "https://a.example/bob"}]}}
+      end
+
+      assert {:ok, ["https://a.example/bob"]} =
+               Client.fetch_collection("https://a.example/x", http_client: fake)
+    end
+
+    test "follows the first page when items are not inline" do
+      fake = fn
+        "https://a.example/alice/following", _h, _o ->
+          {:ok, %{"first" => "https://a.example/alice/following?page=1"}}
+
+        "https://a.example/alice/following?page=1", _h, _o ->
+          {:ok, %{"orderedItems" => ["https://a.example/bob"]}}
+      end
+
+      assert {:ok, ["https://a.example/bob"]} =
+               Client.fetch_collection("https://a.example/alice/following", http_client: fake)
+    end
+
+    test "returns an empty list for an unrecognised shape" do
+      fake = fn _url, _headers, _opts -> {:ok, %{"type" => "Collection"}} end
+
+      assert {:ok, []} = Client.fetch_collection("https://a.example/x", http_client: fake)
+    end
+
+    test "propagates errors" do
+      fake = fn _url, _headers, _opts -> {:error, {:http_status, 500}} end
+
+      assert {:error, {:http_status, 500}} =
+               Client.fetch_collection("https://a.example/x", http_client: fake)
+    end
+  end
+
+  describe "http_date/1" do
+    test "formats as RFC 1123" do
+      dt = ~U[2026-12-12 06:58:00Z]
+      assert Client.http_date(dt) == "Sat, 12 Dec 2026 06:58:00 GMT"
+    end
+  end
+
+  describe "default_user_agent/0" do
+    test "identifies Amic and offers an opt-out path" do
+      ua = Client.default_user_agent()
+      assert ua =~ "Amic"
+      assert ua =~ "opt-out"
+    end
+  end
+end

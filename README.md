@@ -16,7 +16,7 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | Phase | Scope | State |
 |---|---|---|
 | **0 — Skeleton** | Graph, ranking engine, scoring, synthetic fixtures, CLI | ✅ **Complete** |
-| 1 — Real ingest | HTTP Signatures, depth-2 crawl, Postgres | Not started |
+| **1 — Real ingest** | HTTP Signatures, depth-2 crawl, Postgres | ✅ **Complete** |
 | 2 — Semantic | Language ID, LSA topic vectors, `pgvector` | Not started |
 | 3 — Multi-instance | Per-host limiters, robots.txt, opt-out registry | Not started |
 | 4 — JSON API | `GET /v1/suggestions`, `POST /v1/optout` | Not started |
@@ -29,8 +29,11 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 ```
 amic/
 ├── apps/
-│   ├── amic_core/   # pure domain: graph, ranking, scoring. No I/O.
-│   └── amic_cli/    # escript: suggest, explain, generate
+│   ├── amic_core/         # pure domain: graph, ranking, scoring. No I/O.
+│   ├── amic_activitypub/  # AP client + HTTP Signatures
+│   ├── amic_store/        # Ecto schemas, Postgres, graph loader
+│   ├── amic_crawl/        # frontier, rate limiter, crawler, store behaviour
+│   └── amic_cli/          # escript
 └── docs/PLAN.md
 ```
 
@@ -46,14 +49,17 @@ for a Rust NIF later without touching anything else.
 cd apps/amic_cli
 mix escript.build
 
-# Build a synthetic fixture (Phase 0 has no crawler yet)
+# Fixture-only verbs (no database needed)
 ./amic_cli generate --out /tmp/graph.json --actors 50 --seed 42
+./amic_cli suggest  --graph /tmp/graph.json --user actor1 --limit 10
+./amic_cli explain  --graph /tmp/graph.json --from actor1 --to actor7
 
-# Rank subscription suggestions for one actor
-./amic_cli suggest --graph /tmp/graph.json --user actor1 --limit 10
-
-# Inspect why two actors are connected
-./amic_cli explain --graph /tmp/graph.json --from actor1 --to actor7
+# Database-backed verbs (require Postgres)
+cd ../..
+mix ecto.create && mix ecto.migrate
+cd apps/amic_cli
+./amic_cli crawl      --seed https://mastodon.example/users/alice --depth 2
+./amic_cli db-suggest --user https://mastodon.example/users/alice --limit 10
 ```
 
 Example output:
@@ -114,12 +120,73 @@ output, which makes results cacheable and week-over-week diffable.
 
 ---
 
+## Phase 1: crawling politely
+
+### HTTP Signatures (`AmicActivitypub.Signature`)
+
+Instances return `403` for unsigned requests, so signing is the default path. Requests
+are signed with `(request-target)`, `host`, `date`, and `digest` using RSA-SHA256.
+`verify/4` is the mirror image, used for inbound requests and by the test suite — so the
+signing string construction is asserted against real cryptographic verification rather
+than a string comparison.
+
+### Per-host rate limiting (`AmicCrawl.RateLimiter`)
+
+One `GenServer` holding a token bucket per host. Continuous refill, so a burst after idle
+time is allowed but sustained hammering is not. Defaults are deliberately conservative:
+one request per second per host with a burst of three.
+
+This is the component that makes Amic a good citizen rather than a scraper, and it is the
+main reason Elixir is the right language here.
+
+### Frontier (`AmicCrawl.Frontier`)
+
+Pure, depth-bounded BFS. Budgets are hard stops, not suggestions: `:max_depth`,
+`:max_actors`, `:max_requests_per_host`. When a budget is exhausted the frontier reports
+`:exhausted` rather than silently truncating. URLs on hosts that have hit their ceiling
+are skipped, not consumed, so a later pass can pick them up.
+
+### Crawler (`AmicCrawl.Crawler`)
+
+Both collaborators are injected — `:client` (fetching) and `:store` (persistence) — so
+traversal, budget, and politeness logic is tested without a network or a database.
+
+**Rate limiting never blocks.** When a host is busy the crawler records the URL and stops
+the pass, returning `stopped: :rate_limited` with the deferred URLs. Parking a worker on
+a slow instance would starve every other instance.
+
+Two behaviours worth noting, both found by tests:
+
+- The crawler does **not** spend a request on an actor's `following` collection when the
+  frontier would refuse to enqueue anything from it (`depth >= max_depth`).
+- A `:rate_limited` result from the collection fetch **propagates** as the pass result
+  rather than being swallowed, so the caller can reschedule instead of seeing a false
+  `:exhausted`.
+
+### Storage (`AmicStore`)
+
+Postgres via Ecto. `actors` and `follows` tables; follows stored directed so the
+"who follows them but not you" signal remains computable. `AmicStore.GraphLoader` is the
+seam that keeps `amic_core` free of Ecto: it reads rows, projects them into plain structs,
+and hands the result to the ranking engine.
+
+`load_neighbourhood/2` walks out N hops in both directions, so the ranking sees co-follows
+(which need inbound edges) as well as subscriptions.
+
+---
+
 ## Tests
 
 ```bash
 mix test
 ```
 
-59 tests covering graph construction, edge accumulation and reweighting, walk
-convergence and determinism, opt-out and language filtering, feature computation,
-synthetic fixture round-tripping, and CLI argument handling.
+115 tests:
+
+| Suite | Covers |
+|---|---|
+| `amic_core` (46) | graph construction, edge accumulation, reweighting, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping |
+| `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
+| `amic_crawl` (25) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience |
+| `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
+
