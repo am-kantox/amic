@@ -29,6 +29,7 @@ defmodule Mix.Tasks.Amic.BuildNif do
   use Mix.Task
 
   @crate_dir "native/amic_walk"
+  @core_dir "native/amic_walk_core"
   @priv_dir "apps/amic_core/priv/native"
   @lib_name "amic_walk"
 
@@ -44,10 +45,24 @@ defmodule Mix.Tasks.Amic.BuildNif do
       """)
     end
 
+    test_core()
     build()
     copy()
     recompile()
     verify()
+  end
+
+  # The algorithm crate is a plain rlib with no NIF dependency, so its tests can
+  # link and run standalone. The NIF crate cannot be tested that way: Rustler
+  # resolves enif_* symbols from the BEAM at load time.
+  defp test_core do
+    Mix.shell().info("Testing #{@core_dir}...")
+
+    {output, status} = System.cmd("cargo", ["test"], cd: @core_dir, stderr_to_stdout: true)
+
+    if status != 0 do
+      Mix.raise("cargo test failed:\n#{output}")
+    end
   end
 
   defp build do

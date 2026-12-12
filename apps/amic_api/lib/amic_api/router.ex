@@ -216,6 +216,38 @@ defmodule AmicApi.Router do
     })
   end
 
+  # Budget visibility: how much of each host's daily allowance is left. Read-only
+  # and unauthenticated — it reveals nothing about users, only about our own
+  # politeness, and an operator who wants to audit that should not need a key.
+  get "/v1/budgets" do
+    rows = AmicStore.CrawlBudget.report()
+
+    send_json(conn, 200, %{
+      "day" => AmicStore.CrawlBudget.today() |> Date.to_iso8601(),
+      "hosts" => Enum.map(rows, &budget_row/1)
+    })
+  end
+
+  get "/v1/budgets/:host" do
+    host = URI.decode(host)
+
+    send_json(
+      conn,
+      200,
+      host |> AmicStore.CrawlBudget.status() |> budget_row()
+    )
+  end
+
+  defp budget_row(row) do
+    %{
+      "host" => row.host,
+      "used" => row.used,
+      "limit" => row.limit,
+      "remaining" => row.remaining,
+      "exhausted" => row.exhausted
+    }
+  end
+
   match _ do
     send_error(conn, 404, "not_found", "No such endpoint.")
   end

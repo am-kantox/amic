@@ -99,6 +99,96 @@ defmodule AmicStore.CrawlBudget do
   @spec today() :: Date.t()
   def today, do: Date.utc_today()
 
+  @doc """
+  The state of one host's budget.
+
+  Returns a map with `:host`, `:used`, `:limit`, `:remaining`, `:exhausted` and
+  `:fraction` (used/limit, clamped to `0.0..1.0`).
+
+  Exposed so an operator can answer "how much of this host's allowance is left?"
+  without querying Postgres by hand.
+  """
+  @spec status(String.t(), keyword()) :: %{
+          host: String.t(),
+          used: non_neg_integer(),
+          limit: non_neg_integer(),
+          remaining: non_neg_integer(),
+          exhausted: boolean(),
+          fraction: float()
+        }
+  def status(host, opts \\ []) when is_binary(host) do
+    limit = Keyword.get_lazy(opts, :limit, fn -> daily_limit(host) end)
+    used = used(host, opts)
+    remaining = max(limit - used, 0)
+
+    %{
+      host: host,
+      used: used,
+      limit: limit,
+      remaining: remaining,
+      exhausted: used >= limit,
+      fraction: if(limit > 0, do: min(used / limit, 1.0), else: 1.0)
+    }
+  end
+
+  @doc """
+  Budget state for every host that has spent anything today, worst first.
+
+  ## Options
+
+    * `:day` — the bucket to report (default today)
+    * `:limit` — override the per-host limit for the report
+  """
+  @spec report(keyword()) :: [map()]
+  def report(opts \\ []) do
+    day = Keyword.get_lazy(opts, :day, &today/0)
+
+    Repo.all(
+      from(b in CrawlBudgetEntry,
+        where: b.day == ^day,
+        order_by: [desc: b.count],
+        select: %{host: b.host, count: b.count}
+      )
+    )
+    |> Enum.map(fn %{host: host, count: count} ->
+      limit = Keyword.get_lazy(opts, :limit, fn -> daily_limit(host) end)
+
+      %{
+        host: host,
+        used: count,
+        limit: limit,
+        remaining: max(limit - count, 0),
+        exhausted: count >= limit,
+        fraction: if(limit > 0, do: min(count / limit, 1.0), else: 1.0)
+      }
+    end)
+  end
+
+  @doc """
+  A human-readable one-line-per-host summary of today's budget usage.
+  """
+  @spec summary(keyword()) :: String.t()
+  def summary(opts \\ []) do
+    case report(opts) do
+      [] ->
+        "No crawl budget spent today."
+
+      rows ->
+        header = String.pad_trailing("host", 32) <> String.pad_trailing("used", 10) <> "limit"
+
+        lines =
+          Enum.map(rows, fn row ->
+            status = if row.exhausted, do: "EXHAUSTED", else: ""
+
+            String.pad_trailing(row.host, 32) <>
+              String.pad_trailing("#{row.used}", 10) <>
+              "#{row.limit} #{status}"
+          end)
+
+        Enum.join([header | lines], "\n")
+    end
+  end
+
   defp increment(host, day) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 

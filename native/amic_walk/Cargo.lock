@@ -6,8 +6,13 @@ version = 4
 name = "amic_walk"
 version = "0.1.0"
 dependencies = [
+ "amic_walk_core",
  "rustler",
 ]
+
+[[package]]
+name = "amic_walk_core"
+version = "0.1.0"
 
 [[package]]
 name = "cfg-if"

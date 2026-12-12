@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 rustler = "0.39"
+amic_walk_core = { path = "../amic_walk_core" }
 
 [profile.release]
 opt-level = 3

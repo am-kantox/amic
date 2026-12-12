@@ -1,0 +1,13 @@
+[package]
+name = "amic_walk_core"
+version = "0.1.0"
+edition = "2021"
+
+# A plain rlib with no NIF dependency, so `cargo test` can link and run it.
+# Rustler resolves `enif_*` symbols from the BEAM at load time, which makes a
+# test binary that links the NIF entry points impossible to run standalone.
+[lib]
+name = "amic_walk_core"
+crate-type = ["rlib"]
+
+[dependencies]

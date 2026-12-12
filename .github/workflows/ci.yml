@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  MIX_ENV: test
+  AMIC_DB_USER: postgres
+  AMIC_DB_PASS: postgres
+  AMIC_DB_HOST: localhost
+
+jobs:
+  test:
+    name: Test and benchmark
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+
+      - name: Cache deps and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-mix-${{ hashFiles('mix.lock') }}
+          restore-keys: ${{ runner.os }}-mix-
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Check formatting
+        run: mix format --check-formatted
+
+      - name: Compile with warnings as errors
+        run: mix compile --warnings-as-errors
+
+      - name: Set up databases
+        run: |
+          mix ecto.create
+          mix ecto.migrate
+          MIX_ENV=test mix ecto.create
+          MIX_ENV=test mix ecto.migrate
+
+      - name: Run tests
+        run: mix test
+
+      - name: Validate the FEP examples
+        run: mix run --no-start scripts/check_spec.exs
+
+      # Benchmarks gate the build: correctness does not degrade when the walk
+      # becomes quadratic, so tests alone would not catch a performance
+      # regression. The budgets are loose enough to survive a slower runner.
+      - name: Run benchmarks
+        run: mix amic.bench
+
+      - name: Upload benchmark results
+        if: always()
+        run: mix amic.bench --json > bench-results.json || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-results
+          path: bench-results.json
+
+  nif:
+    name: Rust NIF (optional)
+    runs-on: ubuntu-latest
+
+    # The NIF is optional: Amic runs on the pure-Elixir engine without it. This
+    # job exists so the Rust code cannot rot, not because CI needs it.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Test the algorithm crate
+        run: cargo test
+        working-directory: native/amic_walk_core
+
+      - name: Check Rust formatting
+        run: cargo fmt --check
+        working-directory: native/amic_walk_core
+
+      - name: Clippy (algorithm)
+        run: cargo clippy -- -D warnings
+        working-directory: native/amic_walk_core
+
+      - name: Build the NIF
+        run: cargo build --release
+        working-directory: native/amic_walk
+
+      - name: Check NIF formatting
+        run: cargo fmt --check
+        working-directory: native/amic_walk
+
+      - name: Clippy (NIF)
+        run: cargo clippy -- -D warnings
+        working-directory: native/amic_walk

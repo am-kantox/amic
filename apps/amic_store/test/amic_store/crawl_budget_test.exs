@@ -128,4 +128,107 @@ defmodule AmicStore.CrawlBudgetTest do
       assert CrawlBudget.today() == Date.utc_today()
     end
   end
+
+  describe "status/2" do
+    test "reports a fresh host as unused" do
+      s = CrawlBudget.status(@host, limit: 10)
+
+      assert s.host == @host
+      assert s.used == 0
+      assert s.limit == 10
+      assert s.remaining == 10
+      refute s.exhausted
+      assert s.fraction == 0.0
+    end
+
+    test "reports partial usage" do
+      for _ <- 1..3, do: CrawlBudget.consume(@host, limit: 10)
+      s = CrawlBudget.status(@host, limit: 10)
+
+      assert s.used == 3
+      assert s.remaining == 7
+      refute s.exhausted
+      assert_in_delta s.fraction, 0.3, 1.0e-9
+    end
+
+    test "reports exhaustion" do
+      for _ <- 1..3, do: CrawlBudget.consume(@host, limit: 3)
+      s = CrawlBudget.status(@host, limit: 3)
+
+      assert s.exhausted
+      assert s.remaining == 0
+      assert s.fraction == 1.0
+    end
+
+    test "uses the configured per-host limit when none is given" do
+      Application.put_env(:amic_crawl, :host_daily_limits, %{@host => 7})
+      on_exit(fn -> Application.delete_env(:amic_crawl, :host_daily_limits) end)
+
+      assert CrawlBudget.status(@host).limit == 7
+    end
+
+    test "handles a zero limit without dividing by zero" do
+      s = CrawlBudget.status(@host, limit: 0)
+      assert s.fraction == 1.0
+      assert s.exhausted
+    end
+  end
+
+  describe "report/1" do
+    test "returns an empty list when nothing has been spent" do
+      assert CrawlBudget.report() == []
+    end
+
+    test "lists hosts worst first" do
+      CrawlBudget.consume("light.example", limit: 100)
+      for _ <- 1..5, do: CrawlBudget.consume("heavy.example", limit: 100)
+
+      rows = CrawlBudget.report()
+      assert Enum.map(rows, & &1.host) == ["heavy.example", "light.example"]
+      assert hd(rows).used == 5
+    end
+
+    test "includes limit and exhaustion state" do
+      # report/1 reads the configured limit, so configure it rather than passing
+      # a one-off limit to consume/2.
+      Application.put_env(:amic_crawl, :host_daily_limits, %{@host => 2})
+      on_exit(fn -> Application.delete_env(:amic_crawl, :host_daily_limits) end)
+
+      for _ <- 1..2, do: CrawlBudget.consume(@host)
+
+      row = Enum.find(CrawlBudget.report(), fn r -> r.host == @host end)
+      assert row.exhausted
+      assert row.remaining == 0
+    end
+
+    test "only reports the requested day" do
+      CrawlBudget.consume(@host, limit: 10, day: ~D[2026-01-01])
+
+      assert CrawlBudget.report(day: ~D[2026-01-02]) == []
+      assert length(CrawlBudget.report(day: ~D[2026-01-01])) == 1
+    end
+  end
+
+  describe "summary/1" do
+    test "says so when nothing has been spent" do
+      assert CrawlBudget.summary() == "No crawl budget spent today."
+    end
+
+    test "renders one line per host" do
+      CrawlBudget.consume("a.example", limit: 10)
+      summary = CrawlBudget.summary()
+
+      assert summary =~ "host"
+      assert summary =~ "a.example"
+      assert summary =~ "1"
+    end
+
+    test "flags an exhausted host" do
+      Application.put_env(:amic_crawl, :host_daily_limits, %{"full.example" => 1})
+      on_exit(fn -> Application.delete_env(:amic_crawl, :host_daily_limits) end)
+
+      CrawlBudget.consume("full.example")
+      assert CrawlBudget.summary() =~ "EXHAUSTED"
+    end
+  end
 end

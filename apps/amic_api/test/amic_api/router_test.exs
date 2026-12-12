@@ -426,4 +426,63 @@ defmodule AmicApi.RouterTest do
       assert body(conn)["error"] == "not_found"
     end
   end
+
+  describe "GET /v1/budgets" do
+    setup do
+      AmicStore.CrawlBudget.reset("budget-a.example")
+      AmicStore.CrawlBudget.reset("budget-b.example")
+
+      on_exit(fn ->
+        AmicStore.CrawlBudget.reset("budget-a.example")
+        AmicStore.CrawlBudget.reset("budget-b.example")
+      end)
+
+      :ok
+    end
+
+    test "returns an empty list when nothing has been spent" do
+      conn = get_json("/v1/budgets")
+
+      assert conn.status == 200
+      assert body(conn)["hosts"] == []
+      assert body(conn)["day"] == Date.utc_today() |> Date.to_iso8601()
+    end
+
+    test "reports spent budget per host" do
+      AmicStore.CrawlBudget.consume("budget-a.example")
+
+      conn = get_json("/v1/budgets")
+      hosts = body(conn)["hosts"]
+
+      assert length(hosts) == 1
+      assert hd(hosts)["host"] == "budget-a.example"
+      assert hd(hosts)["used"] == 1
+      assert is_integer(hd(hosts)["limit"])
+      assert hd(hosts)["exhausted"] == false
+    end
+  end
+
+  describe "GET /v1/budgets/:host" do
+    setup do
+      AmicStore.CrawlBudget.reset("budget-c.example")
+      on_exit(fn -> AmicStore.CrawlBudget.reset("budget-c.example") end)
+      :ok
+    end
+
+    test "reports a fresh host" do
+      conn = get_json("/v1/budgets/budget-c.example")
+
+      assert conn.status == 200
+      assert body(conn)["host"] == "budget-c.example"
+      assert body(conn)["used"] == 0
+      assert body(conn)["remaining"] == body(conn)["limit"]
+    end
+
+    test "reports usage after a consume" do
+      AmicStore.CrawlBudget.consume("budget-c.example")
+
+      conn = get_json("/v1/budgets/budget-c.example")
+      assert body(conn)["used"] == 1
+    end
+  end
 end

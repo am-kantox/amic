@@ -46,6 +46,7 @@ defmodule AmicCli do
   def run(["generate" | rest]), do: generate(rest)
   def run(["crawl" | rest]), do: crawl(rest)
   def run(["db-suggest" | rest]), do: db_suggest(rest)
+  def run(["budget" | rest]), do: budget(rest)
   def run([]), do: {:error, usage()}
   def run([other | _]), do: {:error, "unknown command #{inspect(other)}\n\n" <> usage()}
 
@@ -57,8 +58,9 @@ defmodule AmicCli do
       amic generate    --out FILE [--actors N] [--seed N]
       amic crawl       --seed URL [--depth N] [--max-actors N]
       amic db-suggest  --user AP_ID [--limit N] [--langs ca,en]
+      amic budget      [--host HOST] [--reset HOST]
 
-    `crawl` and `db-suggest` require Postgres (see config/config.exs).
+    `crawl`, `db-suggest` and `budget` require Postgres (see config/config.exs).
     """
   end
 
@@ -199,6 +201,38 @@ defmodule AmicCli do
   end
 
   # --- output ---------------------------------------------------------------
+
+  # Budget visibility: "how much of this host's allowance is left?" without
+  # querying Postgres by hand.
+  defp budget(argv) do
+    with {:ok, opts} <- parse(argv) do
+      cond do
+        Map.has_key?(opts, "reset") ->
+          host = Map.fetch!(opts, "reset")
+          :ok = AmicStore.CrawlBudget.reset(host)
+          IO.puts("Reset budget for #{host}.")
+          :ok
+
+        Map.has_key?(opts, "host") ->
+          host = Map.fetch!(opts, "host")
+          IO.puts(format_status(AmicStore.CrawlBudget.status(host)))
+          :ok
+
+        true ->
+          IO.puts(AmicStore.CrawlBudget.summary())
+          :ok
+      end
+    end
+  end
+
+  defp format_status(s) do
+    """
+    #{s.host}
+      used:      #{s.used}
+      limit:     #{s.limit}
+      remaining: #{s.remaining}#{if s.exhausted, do: "  (EXHAUSTED)", else: ""}
+    """
+  end
 
   defp print_suggestions(user, results) do
     if results == [] do
