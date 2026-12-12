@@ -1,0 +1,214 @@
+# Amic — Design Plan
+
+> *amic* is Catalan for "friend". In the Fediverse, friendship is subscription.
+
+Amic monitors one or more ActivityPub instances, builds a graph of people connected by
+subscriptions, shared subject matter, and conversations, and answers the question:
+
+> **"Who should this person subscribe to next, and why?"**
+
+---
+
+## Locked decisions
+
+| Decision | Choice | Rationale |
+|---|---|---|
+| Core language | **Elixir / OTP** | Workload is network-wait + concurrency + backpressure, not CPU. Per-host rate limiters, Oban, supervision come free. |
+| Rust | **Reserved as an optional NIF/sidecar** | Only for hot math (embedding inference, batch PageRank/community detection). Gated behind a behaviour + profiling. |
+| Packaging | **Umbrella: library + CLI first, service later** | `amic_core` stays pure and swappable. |
+| Primary interface | **JSON API** (GraphQL deferred) | v1 ships CLI; API in Phase 4 over the same core. |
+| Data policy | **Polite by default** | Public posts only, robots.txt, per-host rate limits, store derived features + `content_hash` (not bodies), first-class opt-out registry. |
+| Semantic layer v1 | **Hash-based / LSA topic vectors, pure Elixir** | Zero external deps. Swap in a real embedding model behind `Amic.Nlp.Embedder` later. |
+| Crawl scope v1 | **Depth 2 from seed user** | Bounded and cheap. Configurable. |
+
+---
+
+## 1. Core insight
+
+This is a **recommendation graph** problem, not a crawler problem. Define the graph schema
+and the ranking function first; build the smallest crawler that can feed it. The crawler is
+replaceable — the graph and the ranking are the product.
+
+### Three layered graphs
+
+| Layer | Nodes | Edges | Source |
+|---|---|---|---|
+| **L0 — Social** | actors | `follows` (directed), `mutual` (derived) | `following` / `followers` collections |
+| **L1 — Semantic** | actors, topics | `posts_about` (actor → topic, weighted) | post text → topic vectors |
+| **L2 — Interaction** | actors | `replied_to`, `boosted`, `mentioned`, `same_thread` | public post addressing |
+
+### Ranking = seeded random walk with restart
+
+A personalised PageRank over the **weighted union** of all three layers, seeded at the
+requested user. One algorithm covers "friends of friends", "people who talk about the same
+things", and "people in the same conversations", with one tuning knob per layer.
+
+Because the walk is a **sum of weighted edges**, the explanation is literally the top
+contributing paths — explainability by construction, no separate XAI machinery.
+
+Two-stage pipeline:
+1. **Walk** → cheap, high recall (top ~200 candidates).
+2. **Feature re-rank** → precision + explanation strings (top K).
+3. **MMR diversity pass** → no 10 near-identical accounts; cap per-instance results.
+
+---
+
+## 2. Why Elixir, not Rust
+
+**What the workload actually is.** 20 instances, ~200k–2M actors, 10–50M posts. Crawling is
+~99% network wait. Ranking one user is a graph walk over a few hundred thousand nodes —
+milliseconds. There is no CPU bottleneck on the critical path.
+
+**What Rust would cost.** Oban (durable, retryable, per-queue-partitioned crawl jobs),
+OTP supervision, and a per-host rate limiter in ~30 lines of `GenServer` all become
+hand-rolled infrastructure.
+
+**Where Rust genuinely wins — planned for, not hand-waved:**
+
+1. **Embedding inference** — real sentence-embedding model locally (`candle` / `ort`) is a
+   tensor hot loop. NIF or sidecar.
+2. **Bulk graph analytics** — PageRank / connected components / community detection over
+   50M edges, nightly. `petgraph` + rayon beats pure Elixir 20–50×. Clean batch boundary.
+3. **HTML → text + language ID** at volume, if `Floki` + `Niffler` stops being enough.
+
+**Architectural consequence:** `Amic.Rank.Engine` is a **behaviour** with a pure-Elixir
+reference implementation. Rust becomes a drop-in accelerator for one module, not a rewrite.
+This is the single most important decision in the plan.
+
+**Honest counter-argument:** single static binary, no Postgres, no Redis, Raspberry-Pi
+deployable — Rust + SQLite would be operationally nicer. Elixir still ships a fine
+escript/release, and the library+CLI shape is exactly what makes the swap-to-Rust-later
+story work.
+
+---
+
+## 3. Package architecture
+
+```
+amic/
+├── apps/
+│   ├── amic_core/          # pure domain: graph schema, ranking, scoring. NO I/O.
+│   ├── amic_activitypub/   # AP client: fetch actor, collections, posts. Rate-limited.
+│   ├── amic_crawl/         # Oban workers, frontier, politeness, robots.txt
+│   ├── amic_store/         # Ecto schemas + Postgres (graph in adjacency tables)
+│   ├── amic_nlp/           # language ID, topic extraction, embeddings (behaviour)
+│   └── amic_cli/           # escript: amic crawl, amic suggest, amic explain
+└── apps/amic_api/          # (Phase 4) JSON API over the same core
+```
+
+**`amic_core` must stay pure** — no Ecto, no HTTP. Takes a graph snapshot, returns ranked
+suggestions. Trivially testable with property-based tests, and swappable to Rust.
+
+---
+
+## 4. Data model
+
+Postgres 18. Graph in adjacency tables, not a graph DB — at this scale recursive CTEs and
+`pgvector` beat a separate graph DB's operational cost. Revisit above ~100M edges.
+
+```sql
+actors(id, ap_id, host, preferred_username, display_name,
+       summary_embedding, langs[], discoverable, indexed_at, opted_out)
+
+follows(follower_id, followee_id, source)        -- source: 'ap' | 'inferred'
+
+actor_topics(actor_id, topic_id, weight)         -- L1
+
+interactions(src_id, dst_id, kind, count, last_seen)  -- L2: reply|boost|mention
+
+posts(id, actor_id, published_at, langs[], topics[], content_hash)
+```
+
+**Key choices:**
+
+- **`content_hash` instead of raw text.** Polite policy: store hash + derived topics, not
+  bodies. Re-embedding requires re-crawl — acceptable trade. Config switch
+  `:store_post_text` for those who want otherwise.
+- **`opted_out` is first-class**, checked at ingest **and** at query time. An opted-out user
+  vanishes from suggestions, not just from crawling.
+- **`follows` stored directed** even though we mostly use mutual. Directed data enables
+  "who follows them but not you" — a very strong "missing follow" signal.
+- **`discoverable: false` / `indexable: false`** actors skipped at ingest.
+
+---
+
+## 5. Ranking signals
+
+| Signal | Weight intuition | Why |
+|---|---|---|
+| Mutual subscriptions (Jaccard of follow sets) | high | strongest, cheapest |
+| Co-follow (both follow X, you don't follow them) | high | "missing follow" |
+| Topic cosine similarity (`pgvector`) | medium | subject matter |
+| Language overlap | **hard filter by default** | cheap, high precision |
+| Interaction proximity | medium | real affinity |
+| Second-degree reach via random walk | medium | the graph part |
+| Recency / activity | low, as **penalty** for dead accounts | don't suggest abandoned accounts |
+| Popularity | **negative** (dampen) | avoid only mega-accounts |
+
+**Cold start:** <5 follows → fall back to pure topic + language similarity within the
+crawled corpus, and report low confidence explicitly.
+
+---
+
+## 6. Crawling & politeness (non-negotiable)
+
+- **Per-host rate limiter** — one `GenServer` per host, token bucket, concurrency 1–2.
+  This is the entire reason Elixir is right.
+- **`robots.txt`** fetched and cached, honoured for any non-AP endpoint.
+- **HTTP Signatures** with an `amic` actor — instances 403 unsigned requests. Real work;
+  budget Phase 1 for it, test against 3 real instances early.
+- **Frontier** — Oban queue, exponential backoff, per-host queue partitioning so one slow
+  instance can't starve the rest.
+- **Budget caps** — `max_actors`, `max_depth`, `max_requests_per_host_per_hour`: hard stops.
+- **Identification** — clear `User-Agent` with a URL explaining what Amic is and how to opt
+  out. The etiquette difference between a good citizen and a scraper.
+
+---
+
+## 7. Phased delivery
+
+| Phase | Scope | Deliverable |
+|---|---|---|
+| **0 — Skeleton** | Umbrella, `amic_core` graph structs, ranking behaviour, synthetic graph generator, property tests | `amic suggest --graph fixture.json --user alice` on fake data |
+| **1 — Real ingest** | HTTP Signatures, depth-2 following graph from one instance, Postgres | Real suggestions from a single instance |
+| **2 — Semantic** | Language ID, LSA topic vectors, `pgvector`, topic edges | Language filtering + topic similarity |
+| **3 — Multi-instance** | Per-host limiters, robots.txt, opt-out registry, budget caps | Polite multi-instance operation |
+| **4 — JSON API** | `GET /v1/suggestions`, `POST /v1/optout`, read-only, cached | Consumable by Fediverse clients |
+| **5 — Accelerators** | Rust NIF/sidecar for nightly PageRank + community detection — **only after profiling** | Scale headroom |
+
+---
+
+## 8. Ideas worth building
+
+1. **"Why not" / negative explanations** — report why an account was *excluded* (`blocked`,
+   `opted out`, `same instance`). Debuggability is a feature.
+2. **Bridges / echo-chamber breaking** — deliberately suggest accounts with high betweenness
+   and low overlap with your current follows, connecting otherwise-disconnected clusters.
+   The most interesting thing Amic could do that no existing tool does. **Candidate headline
+   feature.**
+3. **Reciprocity-aware suggestions** — "they follow you but you don't follow back". Highest
+   conversion suggestion type that exists.
+4. **Instance health as a ranking input** — down-rank actors on instances with high
+   defederation churn / low uptime.
+5. **Explainable by construction** — top contributing paths from the walk.
+6. **Deterministic, seeded ranking** — same inputs → same output; diffable week to week,
+   cacheable.
+7. **Federated Amic** — instances exchange *derived* graph summaries (topic vectors, not raw
+   follows) over ActivityPub itself. v2+, but keep the schema compatible.
+8. **`amic explain alice bob`** — shortest high-weight path between two actors. Debugging
+   *and* fun.
+9. **Opt-out via ActivityPub** — publish an `amic` extension property in your actor document.
+10. **Never suggest accounts already followed or blocked** — obvious, yet the #1 bug in every
+    recommender. Explicitly tested.
+
+---
+
+## 9. Risks
+
+| Risk | Mitigation |
+|---|---|
+| HTTP Signatures fiddly, instances 403 | Phase 1 spike; test 3 real instances early |
+| Postgres graph queries slow at 50M edges | Recursive CTE benchmarks in Phase 2; Rust batch job is the escape hatch |
+| Embedding API cost | Local model via NIF, or LSA topic vectors as cheap fallback (v1 choice) |
+| Ethical blowback from crawling | All of §6 + public opt-out page from day one |
+| Scope creep into a full Fediverse client | `amic_core` stays pure; API is read-only |

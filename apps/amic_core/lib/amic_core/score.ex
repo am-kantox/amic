@@ -1,0 +1,177 @@
+defmodule AmicCore.Score do
+  @moduledoc """
+  Stage-two feature re-ranking and explanation.
+
+  The walk (`AmicCore.Rank.Walk`) provides recall cheaply. This module provides
+  precision and, crucially, **explanations** — the walk gives us candidate
+  actors, this gives us the reasons.
+
+  ## Signals
+
+  | Signal | Direction | Rationale |
+  |---|---|---|
+  | Mutual subscriptions (Jaccard) | high | strongest, cheapest signal |
+  | Co-follow (both follow X) | high | "missing follow" |
+  | Topic cosine similarity | medium | subject matter |
+  | Interaction proximity | medium | real affinity |
+  | Popularity | **negative** | dampen mega-accounts |
+
+  Language overlap is a hard filter, applied in `AmicCore.Rank.Walk`, not here.
+  """
+
+  alias AmicCore.Graph
+
+  @doc """
+  Re-rank walk candidates with explicit features.
+
+  Returns `[{actor_id, final_score, explanations}]` sorted by descending score,
+  where `explanations` is a list of human-readable reason strings.
+
+  ## Options
+
+    * `:weights` — per-signal weights, overriding the defaults
+    * `:limit` — max results (default `20`)
+  """
+  @spec rerank(Graph.t(), binary(), [{binary(), float()}], keyword()) ::
+          [{binary(), float(), [String.t()]}]
+  def rerank(%Graph{} = graph, seed, candidates, opts \\ []) do
+    weights = Map.new(Keyword.merge(default_weights(), Keyword.get(opts, :weights, [])))
+    limit = Keyword.get(opts, :limit, 20)
+
+    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed))
+
+    candidates
+    |> Enum.map(fn {actor, walk_score} ->
+      features = features(graph, seed, seed_follows, actor)
+
+      combined =
+        walk_score * Map.get(weights, :walk) +
+          features.mutual * Map.get(weights, :mutual) +
+          features.cofollow * Map.get(weights, :cofollow) +
+          features.topic * Map.get(weights, :topic) +
+          features.interaction * Map.get(weights, :interaction) -
+          features.popularity * Map.get(weights, :popularity)
+
+      {actor, combined, explain(graph, seed, features)}
+    end)
+    |> Enum.sort_by(fn {actor, score, _} -> {-score, actor} end)
+    |> Enum.take(limit)
+  end
+
+  @doc "Default signal weights."
+  @spec default_weights() :: keyword(float())
+  def default_weights do
+    [
+      walk: 1.0,
+      mutual: 0.8,
+      cofollow: 0.6,
+      topic: 0.4,
+      interaction: 0.5,
+      popularity: 0.3
+    ]
+  end
+
+  @doc """
+  Compute the raw feature values for one candidate.
+
+  Exposed separately so callers can inspect features without ranking.
+  """
+  @spec features(Graph.t(), binary(), MapSet.t(), binary()) :: map()
+  def features(%Graph{} = graph, seed, seed_follows, actor) do
+    actor_follows = MapSet.new(Graph.out_neighbours(graph, actor))
+    actor_followers = MapSet.new(Graph.in_neighbours(graph, actor))
+
+    %{
+      mutual: mutual(seed_follows, actor_follows),
+      cofollow: cofollow(seed_follows, actor_followers, actor),
+      topic: topic_similarity(graph, seed, actor),
+      interaction: interaction_strength(graph, seed, actor),
+      popularity: popularity(graph, actor)
+    }
+  end
+
+  # Overlap between the two actors' subscription sets.
+  #
+  # This is Jaccard similarity over *follow sets*: two people who subscribe to
+  # many of the same accounts get a high score. It is deliberately not
+  # `Graph.mutual?/3` -- a reciprocal follow is a much rarer, stronger signal
+  # handled by `cofollow/3` (which also sees the reverse direction).
+  defp mutual(seed_follows, actor_follows) do
+    jaccard(seed_follows, actor_follows)
+  end
+
+  defp jaccard(a, b) do
+    union = MapSet.size(MapSet.union(a, b))
+
+    if union == 0 do
+      0.0
+    else
+      MapSet.size(MapSet.intersection(a, b)) / union
+    end
+  end
+
+  # "They follow someone you follow, and you don't follow them yet."
+  defp cofollow(seed_follows, actor_followers, actor) do
+    if MapSet.member?(seed_follows, actor) do
+      0.0
+    else
+      shared = MapSet.size(MapSet.intersection(seed_follows, actor_followers))
+      if shared > 0, do: shared / max(MapSet.size(seed_follows), 1), else: 0.0
+    end
+  end
+
+  defp topic_similarity(graph, seed, actor) do
+    with %Graph.Actor{topics: a} <- Map.get(graph.actors, seed),
+         %Graph.Actor{topics: b} <- Map.get(graph.actors, actor) do
+      cosine(a, b)
+    else
+      _ -> 0.0
+    end
+  end
+
+  defp cosine(a, b) do
+    dot = Enum.reduce(a, 0.0, fn {t, w}, acc -> acc + w * Map.get(b, t, 0.0) end)
+    na = :math.sqrt(Enum.reduce(a, 0.0, fn {_t, w}, acc -> acc + w * w end))
+    nb = :math.sqrt(Enum.reduce(b, 0.0, fn {_t, w}, acc -> acc + w * w end))
+
+    if na == 0.0 or nb == 0.0, do: 0.0, else: dot / (na * nb)
+  end
+
+  defp interaction_strength(graph, seed, actor) do
+    forward = Map.get(graph.edges, {seed, actor})
+    backward = Map.get(graph.edges, {actor, seed})
+
+    [forward, backward]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.reduce(0.0, fn edge, acc -> acc + Map.get(edge.layers, :interaction, 0.0) end)
+    |> min(1.0)
+  end
+
+  defp popularity(graph, actor) do
+    followers = length(Graph.in_neighbours(graph, actor))
+    total = max(Graph.size(graph) - 1, 1)
+    followers / total
+  end
+
+  defp explain(graph, seed, features) do
+    [
+      {features.mutual, fn -> "shares subscriptions with you" end},
+      {features.cofollow, fn -> "follows people you follow" end},
+      {features.topic, fn -> topic_reason(graph, seed) end},
+      {features.interaction, fn -> "you have interacted before" end}
+    ]
+    |> Enum.filter(fn {score, _} -> score > 0.0 end)
+    |> Enum.sort_by(fn {score, _} -> -score end)
+    |> Enum.map(fn {_score, fun} -> fun.() end)
+  end
+
+  defp topic_reason(graph, seed) do
+    case Map.get(graph.actors, seed) do
+      %Graph.Actor{topics: topics} when map_size(topics) > 0 ->
+        "posts about " <> (topics |> Map.keys() |> Enum.sort() |> Enum.join(", "))
+
+      _ ->
+        "similar subject matter"
+    end
+  end
+end

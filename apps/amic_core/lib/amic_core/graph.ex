@@ -1,0 +1,196 @@
+defmodule AmicCore.Graph do
+  @moduledoc """
+  Pure, I/O-free representation of the layered Amic graph.
+
+  Three layers are unioned into a single weighted adjacency structure:
+
+    * **L0 — Social**   `follows` (directed; `mutual?` derived)
+    * **L1 — Semantic** `posts_about` (actor -> topic, weighted)
+    * **L2 — Interaction** `replied_to` / `boosted` / `mentioned`
+
+  Everything in this module is a pure function over plain data, so it can be
+  property-tested and, if profiling ever demands it, reimplemented in Rust
+  behind the same shape.
+
+  ## Representation
+
+  The graph is an `%AmicCore.Graph{}` with:
+
+    * `actors` — `%{actor_id => %Actor{}}`
+    * `edges`  — `%{{from, to} => %Edge{}}` (collapsed, weight-summed)
+    * `layer_weights` — how much each layer contributes to the walk
+
+  Actor ids are opaque binaries (in production, ActivityPub ids).
+  """
+
+  defmodule Actor do
+    @moduledoc "A person in the graph."
+    @enforce_keys [:id]
+    defstruct id: nil,
+              host: nil,
+              langs: [],
+              topics: %{},
+              discoverable: true,
+              opted_out: false,
+              active?: true
+
+    @type t :: %__MODULE__{
+            id: binary(),
+            host: binary() | nil,
+            langs: [binary()],
+            topics: %{binary() => float()},
+            discoverable: boolean(),
+            opted_out: boolean(),
+            active?: boolean()
+          }
+  end
+
+  defmodule Edge do
+    @moduledoc """
+    A directed relationship between two actors.
+
+    `layers` accumulates the per-layer weights that produced this edge, so the
+    ranking can explain *why* an edge exists.
+    """
+    @enforce_keys [:from, :to]
+    defstruct from: nil, to: nil, layers: %{}, weight: 0.0
+
+    @type t :: %__MODULE__{
+            from: binary(),
+            to: binary(),
+            layers: %{atom() => float()},
+            weight: float()
+          }
+  end
+
+  defstruct actors: %{},
+            edges: %{},
+            layer_weights: %{social: 1.0, semantic: 0.6, interaction: 0.8}
+
+  @type t :: %__MODULE__{
+          actors: %{binary() => Actor.t()},
+          edges: %{{binary(), binary()} => Edge.t()},
+          layer_weights: %{atom() => float()}
+        }
+
+  @doc "An empty graph."
+  @spec new() :: t()
+  def new, do: %__MODULE__{}
+
+  @doc "Add an actor. Later calls with the same id merge fields."
+  @spec put_actor(t(), Actor.t() | keyword()) :: t()
+  def put_actor(%__MODULE__{} = g, %Actor{} = actor) do
+    %{g | actors: Map.put(g.actors, actor.id, actor)}
+  end
+
+  def put_actor(%__MODULE__{} = g, attrs) when is_list(attrs) do
+    put_actor(g, struct!(Actor, attrs))
+  end
+
+  @doc """
+  Add directed weight on `from -> to` for a given layer.
+
+  Duplicate calls accumulate, so a user who both follows and replies to someone
+  gets a stronger edge than one who merely follows.
+  """
+  @spec add_edge(t(), binary(), binary(), atom(), float()) :: t()
+  def add_edge(%__MODULE__{} = g, from, to, layer, weight \\ 1.0)
+      when is_binary(from) and is_binary(to) and is_atom(layer) and is_number(weight) do
+    key = {from, to}
+
+    edge =
+      case Map.get(g.edges, key) do
+        nil -> %Edge{from: from, to: to}
+        existing -> existing
+      end
+
+    layers = Map.update(edge.layers, layer, weight, &(&1 + weight))
+    weight = total_weight(layers, g.layer_weights)
+
+    %{g | edges: Map.put(g.edges, key, %{edge | layers: layers, weight: weight})}
+  end
+
+  defp total_weight(layers, layer_weights) do
+    Enum.reduce(layers, 0.0, fn {layer, w}, acc ->
+      acc + w * Map.get(layer_weights, layer, 1.0)
+    end)
+  end
+
+  @doc """
+  Insert an edge directly with a pre-computed layer map.
+
+  Unlike `add_edge/5` this replaces rather than accumulates, which is what
+  deserialisation needs.
+  """
+  @spec put_edge(t(), binary(), binary(), %{atom() => float()}) :: t()
+  def put_edge(%__MODULE__{} = g, from, to, layers) do
+    weight = total_weight(layers, g.layer_weights)
+    edge = %Edge{from: from, to: to, layers: layers, weight: weight}
+    %{g | edges: Map.put(g.edges, {from, to}, edge)}
+  end
+
+  @doc "Recompute all edge weights after changing `layer_weights`."
+  @spec reweight(t()) :: t()
+  def reweight(%__MODULE__{} = g) do
+    edges =
+      Map.new(g.edges, fn {key, edge} ->
+        {key, %{edge | weight: total_weight(edge.layers, g.layer_weights)}}
+      end)
+
+    %{g | edges: edges}
+  end
+
+  @doc "All actors `actor` points at."
+  @spec out_neighbours(t(), binary()) :: [binary()]
+  def out_neighbours(%__MODULE__{} = g, actor) do
+    for {{^actor, to}, _edge} <- g.edges, do: to
+  end
+
+  @doc "All actors pointing at `actor`."
+  @spec in_neighbours(t(), binary()) :: [binary()]
+  def in_neighbours(%__MODULE__{} = g, actor) do
+    for {{from, ^actor}, _edge} <- g.edges, do: from
+  end
+
+  @doc "Weighted out-edges for `actor` as `[{to, weight}]`."
+  @spec out_edges(t(), binary()) :: [{binary(), float()}]
+  def out_edges(%__MODULE__{} = g, actor) do
+    for {{^actor, to}, edge} <- g.edges, do: {to, edge.weight}
+  end
+
+  @doc """
+  Is the relationship mutually subscribed?
+
+  Fediverse "friendship" is a mutual subscription; a one-way follow is
+  "subscription". Amic treats the two very differently.
+  """
+  @spec mutual?(t(), binary(), binary()) :: boolean()
+  def mutual?(%__MODULE__{} = g, a, b) do
+    Map.has_key?(g.edges, {a, b}) and Map.has_key?(g.edges, {b, a})
+  end
+
+  @doc """
+  Is this actor eligible to appear in suggestions?
+
+  Opted-out, non-discoverable and inactive actors are excluded at query time as
+  well as at ingest — opting out must actually remove you from results.
+  """
+  @spec suggestable?(t(), binary()) :: boolean()
+  def suggestable?(%__MODULE__{} = g, actor) do
+    case Map.get(g.actors, actor) do
+      nil -> false
+      %Actor{opted_out: true} -> false
+      %Actor{discoverable: false} -> false
+      %Actor{active?: false} -> false
+      _ -> true
+    end
+  end
+
+  @doc "Number of actors in the graph."
+  @spec size(t()) :: non_neg_integer()
+  def size(%__MODULE__{actors: actors}), do: map_size(actors)
+
+  @doc "Number of directed edges in the graph."
+  @spec edge_count(t()) :: non_neg_integer()
+  def edge_count(%__MODULE__{edges: edges}), do: map_size(edges)
+end
