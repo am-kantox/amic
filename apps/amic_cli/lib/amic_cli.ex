@@ -47,6 +47,8 @@ defmodule AmicCli do
   def run(["crawl" | rest]), do: crawl(rest)
   def run(["db-suggest" | rest]), do: db_suggest(rest)
   def run(["budget" | rest]), do: budget(rest)
+  def run(["bridges" | rest]), do: bridges(rest)
+  def run(["db-bridges" | rest]), do: db_bridges(rest)
   def run([]), do: {:error, usage()}
   def run([other | _]), do: {:error, "unknown command #{inspect(other)}\n\n" <> usage()}
 
@@ -55,12 +57,14 @@ defmodule AmicCli do
     Usage:
       amic suggest     --graph FILE --user ID [--limit N] [--langs ca,en]
       amic explain     --graph FILE --from ID --to ID
-      amic generate    --out FILE [--actors N] [--seed N]
+      amic generate    --out FILE [--actors N] [--seed N] [--communities]
+      amic bridges     --graph FILE --user ID [--limit N] [--langs ca,en]
       amic crawl       --seed URL [--depth N] [--max-actors N]
       amic db-suggest  --user AP_ID [--limit N] [--langs ca,en]
+      amic db-bridges  --user AP_ID [--limit N] [--langs ca,en]
       amic budget      [--host HOST] [--reset HOST]
 
-    `crawl`, `db-suggest` and `budget` require Postgres (see config/config.exs).
+    `crawl`, `db-suggest`, `db-bridges` and `budget` require Postgres.
     """
   end
 
@@ -117,7 +121,17 @@ defmodule AmicCli do
       actors = opts |> Map.get("actors", "50") |> String.to_integer()
       seed = opts |> Map.get("seed", "42") |> String.to_integer()
 
-      graph = Synthetic.build(actors: actors, seed: seed)
+      # `--communities` produces the shape bridges exist for: two clusters with
+      # one connector. The default generator is densely interconnected, which is
+      # fine for ranking mechanics but has no communities to bridge.
+      graph =
+        case Map.get(opts, "communities") do
+          "true" ->
+            AmicCore.Synthetic.Communities.build(per_community: max(div(actors, 2), 2))
+
+          _ ->
+            Synthetic.build(actors: actors, seed: seed)
+        end
 
       graph
       |> Synthetic.to_map()
@@ -201,6 +215,53 @@ defmodule AmicCli do
   end
 
   # --- output ---------------------------------------------------------------
+
+  # Bridges from a JSON fixture.
+  defp bridges(argv) do
+    with {:ok, opts} <- parse(argv),
+         {:ok, path} <- fetch(opts, "graph"),
+         {:ok, user} <- fetch(opts, "user"),
+         {:ok, graph} <- load_graph(path) do
+      limit = opts |> Map.get("limit", "10") |> String.to_integer()
+      langs = opts |> Map.get("langs", "") |> split_langs()
+
+      print_bridges(user, AmicCore.Bridge.suggest(graph, user, limit: limit, langs: langs))
+      :ok
+    end
+  end
+
+  # Bridges from the persisted store.
+  defp db_bridges(argv) do
+    with {:ok, opts} <- parse(argv),
+         {:ok, user} <- fetch(opts, "user") do
+      limit = opts |> Map.get("limit", "10") |> String.to_integer()
+      langs = opts |> Map.get("langs", "") |> split_langs()
+
+      case AmicStore.GraphLoader.load_neighbourhood(user, 2) do
+        {:error, :not_found} ->
+          {:error, "no actor #{user} in the store - run `amic crawl` first"}
+
+        {:ok, graph} ->
+          print_bridges(user, AmicCore.Bridge.suggest(graph, user, limit: limit, langs: langs))
+          :ok
+      end
+    end
+  end
+
+  defp print_bridges(user, results) do
+    if results == [] do
+      IO.puts("No bridge suggestions for #{user}.")
+    else
+      IO.puts("Bridges for #{user} (accounts spanning communities you are not in):\n")
+
+      results
+      |> Enum.with_index(1)
+      |> Enum.each(fn {{actor, score, reasons}, i} ->
+        IO.puts("  #{i}. #{actor}  (score #{Float.round(score, 4)})")
+        Enum.each(reasons, fn r -> IO.puts("       - #{r}") end)
+      end)
+    end
+  end
 
   # Budget visibility: "how much of this host's allowance is left?" without
   # querying Postgres by hand.

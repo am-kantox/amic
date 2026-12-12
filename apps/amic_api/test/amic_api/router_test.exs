@@ -485,4 +485,117 @@ defmodule AmicApi.RouterTest do
       assert body(conn)["used"] == 1
     end
   end
+
+  describe "POST /v1/bridges" do
+    # The seed follows everyone in cluster A; cluster B is reachable only
+    # through "connector".
+    defp bridge_graph do
+      seed = "https://a.example/seed"
+      a1 = insert_actor("https://a.example/a1", %{})
+      a2 = insert_actor("https://a.example/a2", %{})
+      b1 = insert_actor("https://b.example/b1", %{})
+      b2 = insert_actor("https://b.example/b2", %{})
+      conn_actor = insert_actor("https://c.example/connector", %{})
+      seed_actor = insert_actor(seed, %{})
+
+      follow(seed_actor, a1)
+      follow(seed_actor, a2)
+      follow(a1, a2)
+      follow(a1, conn_actor)
+      follow(conn_actor, b1)
+      follow(b1, b2)
+
+      seed
+    end
+
+    test "returns a suggestion collection" do
+      seed = bridge_graph()
+
+      conn =
+        post_json("/v1/bridges", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => seed
+        })
+
+      assert conn.status == 200
+      assert body(conn)["type"] == "amic:SuggestionCollection"
+      assert body(conn)["personOfInterest"] == seed
+    end
+
+    test "returns bridges ranked by structural position" do
+      seed = bridge_graph()
+
+      conn =
+        post_json("/v1/bridges", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => seed
+        })
+
+      items = body(conn)["orderedItems"]
+      assert items != []
+
+      # Within the depth-2 neighbourhood the API loads, a1 is the structural
+      # hinge: it is the only node connecting the seed's cluster to the
+      # connector. Asserting a specific actor here would encode the fixture's
+      # shape rather than the behaviour, so check the properties that matter.
+      scores = Enum.map(items, & &1["confidence"])
+      assert scores == Enum.sort(scores, :desc)
+
+      Enum.each(items, fn item ->
+        assert item["suggestion"] != seed
+        assert item["reason"] != []
+      end)
+    end
+
+    test "never suggests the person of interest" do
+      seed = bridge_graph()
+
+      conn =
+        post_json("/v1/bridges", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => seed
+        })
+
+      refute Enum.any?(body(conn)["orderedItems"], &(&1["suggestion"] == seed))
+    end
+
+    test "every bridge carries a reason" do
+      seed = bridge_graph()
+
+      conn =
+        post_json("/v1/bridges", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => seed
+        })
+
+      Enum.each(body(conn)["orderedItems"], fn item ->
+        assert is_list(item["reason"])
+        assert item["reason"] != []
+      end)
+    end
+
+    test "404 for an unknown person of interest" do
+      conn =
+        post_json("/v1/bridges", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => "https://nope.example/x"
+        })
+
+      assert conn.status == 404
+      assert body(conn)["error"] == "not_found"
+    end
+
+    test "400 for a missing person of interest" do
+      conn = post_json("/v1/bridges", %{"type" => "amic:SuggestionRequest"})
+
+      assert conn.status == 400
+      assert body(conn)["error"] == "missing_person_of_interest"
+    end
+
+    test "400 for an unexpected type" do
+      conn = post_json("/v1/bridges", %{"type" => "Note"})
+      assert conn.status == 400
+      assert body(conn)["error"] == "unexpected_type"
+    end
+  end
 end

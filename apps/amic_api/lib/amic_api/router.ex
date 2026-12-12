@@ -47,6 +47,15 @@ defmodule AmicApi.Router do
     Application.get_env(:amic_api, :aggregator_id, "https://amic.example/actor")
   end
 
+  # Defined before the routes: `use Plug.Router` expands them inline, so a
+  # private helper referenced inside a route must already exist at that point.
+  defp load_or_error(ap_id) do
+    case AmicStore.GraphLoader.load_neighbourhood(ap_id, 2) do
+      {:ok, graph} -> {:ok, graph}
+      {:error, :not_found} -> {:error, :person_of_interest_not_found}
+    end
+  end
+
   defp put_json_content_type(conn, _opts) do
     Plug.Conn.put_resp_content_type(conn, "application/activity+json")
   end
@@ -246,6 +255,50 @@ defmodule AmicApi.Router do
       "remaining" => row.remaining,
       "exhausted" => row.exhausted
     }
+  end
+
+  # Echo-chamber-breaking suggestions. A separate endpoint rather than a mode on
+  # /v1/suggestions, because bridges are the inverse objective: they reward
+  # dissimilarity where ordinary suggestions reward similarity, and mixing them
+  # would weaken both.
+  post "/v1/bridges" do
+    with {:ok, body, conn} <- read_body(conn),
+         {:ok, decoded} <- decode(body),
+         {:ok, request} <- Request.from_map(decoded) do
+      case load_or_error(request.person_of_interest) do
+        {:ok, graph} ->
+          results =
+            AmicCore.Bridge.suggest(graph, request.person_of_interest,
+              limit: request.limit,
+              langs: request.languages
+            )
+
+          collection =
+            AmicCore.Suggestion.new(request.person_of_interest, results,
+              aggregator: aggregator_id()
+            )
+
+          send_json(conn, 200, Suggestion.to_map(collection))
+
+        {:error, :person_of_interest_not_found} ->
+          send_error(conn, 404, "not_found", "That actor is not in the index.")
+      end
+    else
+      {:error, :invalid_json} ->
+        send_error(conn, 400, "invalid_json", "Request body is not valid JSON.")
+
+      {:error, :missing_type} ->
+        send_error(conn, 400, "missing_type", "Body must be an amic:SuggestionRequest.")
+
+      {:error, {:unexpected_type, type}} ->
+        send_error(conn, 400, "unexpected_type", "Expected amic:SuggestionRequest, got #{type}.")
+
+      {:error, :missing_person_of_interest} ->
+        send_error(conn, 400, "missing_person_of_interest", "personOfInterest is required.")
+
+      {:error, :invalid_person_of_interest} ->
+        send_error(conn, 400, "invalid_person_of_interest", "personOfInterest must be a string.")
+    end
   end
 
   match _ do
