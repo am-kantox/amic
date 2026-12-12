@@ -5,6 +5,7 @@ defmodule AmicCrawl.Application do
   Children:
 
     * `AmicCrawl.RateLimiter` — per-host token buckets
+    * `AmicCrawl.RobotsCache` — cached `robots.txt` bodies per host
     * `Oban` — durable, retryable crawl jobs
 
   Oban is started in every environment except `:test`, where jobs are executed
@@ -17,7 +18,7 @@ defmodule AmicCrawl.Application do
   @impl true
   def start(_type, _args) do
     children =
-      [AmicCrawl.RateLimiter] ++ oban_children()
+      [AmicCrawl.RateLimiter, AmicCrawl.RobotsCache] ++ oban_children()
 
     opts = [strategy: :one_for_one, name: AmicCrawl.Supervisor]
     Supervisor.start_link(children, opts)

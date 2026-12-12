@@ -24,7 +24,7 @@ defmodule AmicCrawl.Crawler do
   """
 
   alias AmicActivitypub.Client
-  alias AmicCrawl.{Frontier, RateLimiter}
+  alias AmicCrawl.{Frontier, RateLimiter, Robots}
 
   require Logger
 
@@ -54,7 +54,10 @@ defmodule AmicCrawl.Crawler do
       client: Keyword.get(opts, :client, Client),
       store: Keyword.get(opts, :store, AmicCrawl.Store.Ecto),
       limiter: Keyword.get(opts, :rate_limiter, RateLimiter),
-      client_opts: Keyword.get(opts, :signing, [])
+      client_opts: Keyword.get(opts, :signing, []),
+      robots: Keyword.get(opts, :robots, :enforce),
+      robots_opts: Keyword.get(opts, :robots_opts, []),
+      budget: Keyword.get(opts, :budget, :enforce)
     }
 
     frontier =
@@ -64,7 +67,7 @@ defmodule AmicCrawl.Crawler do
         max_requests_per_host: Keyword.get(opts, :max_requests_per_host, 100)
       )
 
-    state = %{actors: 0, follows: 0, deferred: []}
+    state = %{actors: 0, follows: 0, deferred: [], blocked: 0}
 
     case walk(frontier, state, ctx) do
       {:ok, state, stopped} -> {:ok, Map.put(state, :stopped, stopped)}
@@ -78,20 +81,71 @@ defmodule AmicCrawl.Crawler do
         {:ok, state, :exhausted}
 
       {:ok, url, depth, frontier} ->
-        case RateLimiter.acquire(Frontier.host_of(url), server: ctx.limiter) do
-          {:error, :rate_limited, _retry_after} ->
-            # Do not block: record the URL and stop this pass.
-            {:ok, %{state | deferred: [url | state.deferred]}, :rate_limited}
+        host = Frontier.host_of(url)
 
-          :ok ->
-            case visit(url, depth, frontier, state, ctx) do
-              {:ok, frontier, state} ->
-                walk(frontier, state, ctx)
+        cond do
+          not permitted?(url, ctx) ->
+            # robots.txt forbids this URL. Skip it and carry on: one forbidden
+            # path must not stop the whole crawl.
+            Logger.info("amic: robots.txt disallows #{url}")
+            walk(frontier, %{state | blocked: state.blocked + 1}, ctx)
 
-              {:rate_limited, _id} ->
+          not within_budget?(host, ctx) ->
+            Logger.warning("amic: daily budget exhausted for #{host}")
+            {:ok, %{state | deferred: [url | state.deferred]}, :budget_exhausted}
+
+          true ->
+            case RateLimiter.acquire(host, server: ctx.limiter) do
+              {:error, :rate_limited, _retry_after} ->
+                # Do not block: record the URL and stop this pass.
                 {:ok, %{state | deferred: [url | state.deferred]}, :rate_limited}
+
+              :ok ->
+                case visit(url, depth, frontier, state, ctx) do
+                  {:ok, frontier, state} ->
+                    walk(frontier, state, ctx)
+
+                  {:rate_limited, _id} ->
+                    {:ok, %{state | deferred: [url | state.deferred]}, :rate_limited}
+                end
             end
         end
+    end
+  end
+
+  # robots.txt is advisory for ActivityPub in the letter of the protocol, but an
+  # operator who wrote "do not crawl me" has expressed a wish. Honour it.
+  defp permitted?(_url, %{robots: :ignore}), do: true
+
+  defp permitted?(url, ctx) do
+    case Robots.check(url, ctx.robots_opts) do
+      {:ok, %{allowed: allowed}} ->
+        allowed
+
+      {:error, reason} ->
+        # A server unwell enough to fail its own robots.txt is not one to assume
+        # permission from.
+        Logger.warning("amic: could not check robots.txt for #{url}: #{inspect(reason)}")
+        false
+    end
+  end
+
+  # The in-memory frontier caps requests within one run; this caps them across
+  # runs, so a scheduled crawl cannot reset its allowance every hour.
+  defp within_budget?(_host, %{budget: :ignore}), do: true
+
+  defp within_budget?(host, _ctx) do
+    case AmicStore.CrawlBudget.consume(host) do
+      :ok ->
+        true
+
+      {:error, {:budget_exhausted, _used, _limit}} ->
+        false
+
+      {:error, {:budget_unavailable, reason}} ->
+        # Fail closed: an outage must not become an unbounded crawl.
+        Logger.error("amic: budget check failed for #{host}: #{inspect(reason)}")
+        false
     end
   end
 

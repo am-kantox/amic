@@ -21,7 +21,7 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **3 — Specification** | FEP-7e9f, explicit request model, LLM plug | ✅ **Complete** |
 | **4 — HTTP API** | Spec endpoints, opt-out registry | ✅ **Complete** |
 | **5 — AP inbox** | Signature verification, inbox delivery, opt-out authorisation | ✅ **Complete** |
-| 6 — Multi-instance | robots.txt, cross-run budget caps | Not started |
+| **6 — Politeness** | robots.txt, persistent cross-run budgets | ✅ **Complete** |
 | 7 — Accelerators | Rust NIF for nightly graph analytics | Not started |
 
 ---
@@ -452,6 +452,65 @@ the single place that mapping lives.
 **Snooze, never block.** When the rate limiter refuses, the worker returns
 `{:snooze, seconds}` and lets Oban's scheduler do the waiting.
 
+---
+
+## Politeness across instances
+
+Three layers, each catching what the one above it cannot.
+
+### 1. Per-host rate limiting (`AmicCrawl.RateLimiter`)
+
+One token bucket per host, continuous refill. Stops a single crawl from
+hammering one instance.
+
+### 2. `robots.txt` (`AmicCrawl.Robots`)
+
+Amic fetches public ActivityPub documents, which `robots.txt` does not formally
+govern. It honours it anyway: an operator who wrote "do not crawl me" has
+expressed a wish, and a crawler that ignores it because the letter of a protocol
+permits it is exactly the kind Amic exists not to be.
+
+Implements the RFC 9309 subset that matters: group selection by longest
+user-agent match, longest-match precedence between `Allow` and `Disallow`,
+`*` and `$` wildcards, `Crawl-delay`.
+
+**Failure policy is asymmetric on purpose:**
+
+| Situation | Result | Why |
+|---|---|---|
+| 404 / 410 | **allow** | Convention; treating absence as prohibition makes most of the Fediverse uncrawlable |
+| 5xx / network error | **deny** | A server unwell enough to fail is not one to assume permission from |
+
+Bodies are cached per host (`AmicCrawl.RobotsCache`), with a shorter TTL for
+failures so a briefly-down host is retried sooner than one we already know.
+
+### 3. Persistent daily budgets (`AmicStore.CrawlBudget`)
+
+The frontier caps requests within one run. That is not enough: a scheduled crawl
+restarting hourly would reset its allowance hourly and could hammer one host
+indefinitely.
+
+This table records requests per host per day, so a host's allowance is spent
+once and stays spent. Per-host overrides are supported:
+
+```elixir
+config :amic_crawl,
+  default_daily_limit: 500,
+  host_daily_limits: %{"tiny.example" => 20}
+```
+
+**Fails closed.** If the budget check itself errors (database down), the crawl
+denies rather than proceeding — a transient outage must not become an unbounded
+crawl.
+
+When a budget is exhausted the crawl stops with `stopped: :budget_exhausted` and
+returns the deferred URLs, so a later run can resume.
+
+Both robots and budgets can be disabled per crawl (`robots: :ignore`,
+`budget: :ignore`) — used by the traversal tests, which exercise the walk rather
+than politeness.
+
+
 ```bash
 ./amic_cli crawl --seed https://mastodon.social/users/alice --enqueue
 ```
@@ -592,15 +651,15 @@ change.
 mix test
 ```
 
-459 tests:
+522 tests:
 
 | Suite | Covers |
 |---|---|
 | `amic_core` (108) | graph construction, edge accumulation, reweighting, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants (sorting, confidence normalisation, per-instance cap), request→suggestion end to end |
 | `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
-| `amic_store` (51) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, end-to-end text-to-suggestion — all against real Postgres |
-| `amic_crawl` (49) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
+| `amic_store` (65) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets** (accumulation across runs, per-host and per-day isolation, refused requests not inflating the count, overrides), end-to-end text-to-suggestion — all against real Postgres |
+| `amic_crawl` (98) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, **robots.txt parsing** (groups, precedence, wildcards, anchors, crawl-delay), **robots enforcement** (skip disallowed, fail closed on error), **budget enforcement**, robots cache hit/miss/expiry, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
 | `amic_api` (96) | every HTTP endpoint, language/subject filtering, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification (valid, tampered body, wrong key, unfetchable key, missing header), **Date validation** (valid, skewed, stale, future, malformed, missing), **key cache** (hit, miss, failure not cached, expiry, clear), delivery success and failure |
 | `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
 

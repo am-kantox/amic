@@ -15,7 +15,15 @@ config :amic_crawl,
   burst_per_host: String.to_integer(System.get_env("AMIC_BURST_PER_HOST", "3")),
   max_depth: String.to_integer(System.get_env("AMIC_MAX_DEPTH", "2")),
   max_actors: String.to_integer(System.get_env("AMIC_MAX_ACTORS", "500")),
-  start_oban: true
+  start_oban: true,
+  # Politeness. robots.txt is honoured even though ActivityPub does not
+  # formally require it: an operator who wrote "do not crawl me" meant it.
+  robots_ttl_seconds: String.to_integer(System.get_env("AMIC_ROBOTS_TTL", "3600")),
+  robots_failure_ttl_seconds: String.to_integer(System.get_env("AMIC_ROBOTS_FAILURE_TTL", "300")),
+  # Per-host daily request budgets, so a scheduled crawl cannot reset its
+  # allowance every run.
+  default_daily_limit: String.to_integer(System.get_env("AMIC_DAILY_LIMIT", "500")),
+  host_daily_limits: %{}
 
 config :amic_crawl, Oban,
   repo: AmicStore.Repo,

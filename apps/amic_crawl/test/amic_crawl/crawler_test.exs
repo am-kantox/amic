@@ -2,10 +2,11 @@ defmodule AmicCrawl.CrawlerTest do
   @moduledoc """
   Crawler traversal tests.
 
-  Uses fake client and store modules so frontier, budget, and politeness logic
-  is exercised without a network or a database.
+  Uses fake client and store modules so frontier and politeness logic is
+  exercised without a network. The persistent budget lives in Postgres, so the
+  sandbox is used for the tests that exercise it.
   """
-  use ExUnit.Case, async: false
+  use AmicStore.DataCase, async: false
 
   alias AmicActivitypub.Client
   alias AmicCrawl.{Crawler, RateLimiter}
@@ -128,11 +129,19 @@ defmodule AmicCrawl.CrawlerTest do
     end
   end
 
+  # Traversal tests exercise the walk, not politeness, so robots and the
+  # persistent budget are disabled. They have their own tests.
   defp crawl(opts) do
     Crawler.crawl(
       "https://a.example/alice",
       Keyword.merge(
-        [client: FakeClient, store: FakeStore, rate_limiter: :crawl_limiter],
+        [
+          client: FakeClient,
+          store: FakeStore,
+          rate_limiter: :crawl_limiter,
+          robots: :ignore,
+          budget: :ignore
+        ],
         opts
       )
     )
@@ -205,11 +214,124 @@ defmodule AmicCrawl.CrawlerTest do
                  client: SingleHostClient,
                  store: FakeStore,
                  rate_limiter: :tight_limiter,
+                 robots: :ignore,
+                 budget: :ignore,
                  max_depth: 2
                )
 
       assert result.stopped == :rate_limited
       assert result.deferred != []
+    end
+  end
+
+  describe "robots.txt enforcement" do
+    setup do
+      AmicCrawl.RobotsCache.clear()
+      on_exit(&AmicCrawl.RobotsCache.clear/0)
+      :ok
+    end
+
+    test "skips a disallowed URL and continues" do
+      drain_mailbox()
+
+      # Disallow only the seed; the walk should skip it, not abort.
+      robots = fn _url -> {:ok, "User-agent: *\nDisallow: /alice"} end
+
+      assert {:ok, result} =
+               Crawler.crawl("https://a.example/alice",
+                 client: FakeClient,
+                 store: FakeStore,
+                 rate_limiter: :crawl_limiter,
+                 budget: :ignore,
+                 robots_opts: [http_client: robots],
+                 max_depth: 1
+               )
+
+      assert result.blocked >= 1
+      refute_received {:upsert_actor, "https://a.example/alice"}
+    end
+
+    test "crawls normally when robots.txt allows" do
+      drain_mailbox()
+      robots = fn _url -> {:ok, ""} end
+
+      assert {:ok, result} =
+               Crawler.crawl("https://a.example/alice",
+                 client: FakeClient,
+                 store: FakeStore,
+                 rate_limiter: :crawl_limiter,
+                 budget: :ignore,
+                 robots_opts: [http_client: robots],
+                 max_depth: 1
+               )
+
+      assert result.blocked == 0
+      assert result.actors >= 1
+    end
+
+    test "denies when robots.txt cannot be fetched" do
+      drain_mailbox()
+      robots = fn _url -> {:error, {:http_status, 500}} end
+
+      assert {:ok, result} =
+               Crawler.crawl("https://a.example/alice",
+                 client: FakeClient,
+                 store: FakeStore,
+                 rate_limiter: :crawl_limiter,
+                 budget: :ignore,
+                 robots_opts: [http_client: robots],
+                 max_depth: 1
+               )
+
+      # Fail closed: a server unwell enough to fail is not one to assume
+      # permission from.
+      assert result.actors == 0
+    end
+  end
+
+  describe "persistent budget enforcement" do
+    setup do
+      AmicStore.CrawlBudget.reset("a.example")
+      on_exit(fn -> AmicStore.CrawlBudget.reset("a.example") end)
+      :ok
+    end
+
+    test "stops with :budget_exhausted when the daily limit is spent" do
+      drain_mailbox()
+
+      Application.put_env(:amic_crawl, :host_daily_limits, %{"a.example" => 0})
+      on_exit(fn -> Application.delete_env(:amic_crawl, :host_daily_limits) end)
+
+      assert {:ok, result} =
+               Crawler.crawl("https://a.example/alice",
+                 client: FakeClient,
+                 store: FakeStore,
+                 rate_limiter: :crawl_limiter,
+                 robots: :ignore,
+                 max_depth: 1
+               )
+
+      assert result.stopped == :budget_exhausted
+      assert result.deferred != []
+      refute_received {:upsert_actor, _}
+    end
+
+    test "consumes budget as it crawls" do
+      drain_mailbox()
+
+      Application.put_env(:amic_crawl, :host_daily_limits, %{"a.example" => 100})
+      on_exit(fn -> Application.delete_env(:amic_crawl, :host_daily_limits) end)
+
+      {:ok, _} =
+        Crawler.crawl("https://a.example/alice",
+          client: FakeClient,
+          store: FakeStore,
+          rate_limiter: :crawl_limiter,
+          robots: :ignore,
+          max_depth: 1
+        )
+
+      assert AmicStore.CrawlBudget.used("a.example") >= 1
     end
   end
 end

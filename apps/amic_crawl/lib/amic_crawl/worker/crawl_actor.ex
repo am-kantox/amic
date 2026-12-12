@@ -102,13 +102,15 @@ defmodule AmicCrawl.Worker.CrawlActor do
     |> Keyword.merge(collaborator_opts(args))
   end
 
-  # Collaborators are injectable through job args so tests can run the worker
-  # without a network or a live instance. In production the args are absent and
-  # the defaults apply.
+  # Collaborators and politeness switches are injectable through job args so
+  # tests can run the worker without a network or a live instance. In production
+  # the args are absent and the defaults (enforce robots and budgets) apply.
   defp collaborator_opts(args) do
     [
       client: module_arg(args, "client"),
-      store: module_arg(args, "store")
+      store: module_arg(args, "store"),
+      robots: atom_arg(args, "robots"),
+      budget: atom_arg(args, "budget")
     ]
     |> Enum.reject(fn {_k, v} -> is_nil(v) end)
   end
@@ -117,6 +119,16 @@ defmodule AmicCrawl.Worker.CrawlActor do
     case Map.get(args, key) do
       nil -> nil
       name -> Module.concat([name])
+    end
+  end
+
+  # Politeness switches are atoms: `:enforce` (default) or `:ignore`.
+  defp atom_arg(args, key) do
+    case Map.get(args, key) do
+      nil -> nil
+      "ignore" -> :ignore
+      "enforce" -> :enforce
+      _other -> nil
     end
   end
 

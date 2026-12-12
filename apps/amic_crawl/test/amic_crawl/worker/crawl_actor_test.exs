@@ -110,7 +110,9 @@ defmodule AmicCrawl.Worker.CrawlActorTest do
       job = %Oban.Job{
         args: %{
           "url" => "https://b.example/bob",
-          "client" => "AmicCrawl.Worker.CrawlActorTest.OkClient"
+          "client" => "AmicCrawl.Worker.CrawlActorTest.OkClient",
+          "robots" => "ignore",
+          "budget" => "ignore"
         }
       }
 
@@ -128,7 +130,9 @@ defmodule AmicCrawl.Worker.CrawlActorTest do
       job = %Oban.Job{
         args: %{
           "url" => "https://#{host}/users/x",
-          "client" => "AmicCrawl.Worker.CrawlActorTest.OkClient"
+          "client" => "AmicCrawl.Worker.CrawlActorTest.OkClient",
+          "robots" => "ignore",
+          "budget" => "ignore"
         }
       }
 
