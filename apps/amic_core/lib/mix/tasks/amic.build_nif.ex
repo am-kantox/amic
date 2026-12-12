@@ -77,17 +77,37 @@ defmodule Mix.Tasks.Amic.BuildNif do
   end
 
   defp copy do
-    File.mkdir_p!(@priv_dir)
-
-    source = Path.join([@crate_dir, "target", "release", lib_file()])
-    destination = Path.join(@priv_dir, lib_file())
+    source = Path.join([@crate_dir, "target", "release", cargo_lib_file()])
 
     unless File.exists?(source) do
       Mix.raise("expected #{source} to exist after a successful cargo build")
     end
 
-    File.cp!(source, destination)
-    Mix.shell().info("Copied #{destination}")
+    # Two destinations, and both matter:
+    #
+    #   * the source priv/ so the artefact survives a clean `_build`
+    #   * the active build dir, because that is where :code.priv_dir/1 resolves
+    #
+    # Copying only to the source priv/ works on a machine that has already built
+    # once, and fails on a clean CI checkout — which is exactly how this broke.
+    destinations = [Path.join(@priv_dir, lib_file()) | build_priv_destinations()]
+
+    Enum.each(destinations, fn destination ->
+      File.mkdir_p!(Path.dirname(destination))
+      File.cp!(source, destination)
+      Mix.shell().info("Copied #{destination}")
+    end)
+  end
+
+  # `_build/<env>/lib/amic_core/priv/native/amic_walk.so` for every env that has
+  # been built. Covers the case where the task runs under :dev but tests run
+  # under :test.
+  defp build_priv_destinations do
+    for env <- ["dev", "test", "prod"],
+        build_dir = Path.join(["_build", env, "lib", "amic_core", "priv", "native"]),
+        File.dir?(Path.join(["_build", env, "lib", "amic_core"])) do
+      Path.join(build_dir, lib_file())
+    end
   end
 
   # The module's @on_load runs at compile time, so a stale beam keeps reporting
@@ -97,26 +117,52 @@ defmodule Mix.Tasks.Amic.BuildNif do
     Mix.Task.run("compile", ["--force"])
   end
 
+  # Verification runs in a fresh VM.
+  #
+  # `@on_load` fires when the module is first loaded, and by the time this task
+  # runs the module has usually already been loaded without the library — so
+  # checking `available?/0` in *this* process reports a stale false. A separate
+  # `mix run` gives a clean load.
   defp verify do
-    case Code.ensure_loaded(AmicCore.Rank.Nif) do
-      {:module, _} ->
-        if AmicCore.Rank.Nif.available?() do
-          Mix.shell().info("Rust walk NIF loaded.")
-        else
-          Mix.raise("""
-          The library was built and copied, but the NIF did not load.
+    {output, status} =
+      System.cmd(
+        "mix",
+        ["run", "--no-start", "-e", "IO.write(to_string(AmicCore.Rank.Nif.available?()))"],
+        stderr_to_stdout: true
+      )
 
-          Check that #{Path.join(@priv_dir, lib_file())} matches this OTP/arch.
-          """)
-        end
+    cond do
+      status != 0 ->
+        Mix.raise("could not verify the NIF:\n#{output}")
 
-      {:error, reason} ->
-        Mix.raise("could not load AmicCore.Rank.Nif: #{inspect(reason)}")
+      String.trim(output) == "true" ->
+        Mix.shell().info("Rust walk NIF loaded.")
+
+      true ->
+        Mix.raise("""
+        The library was built and copied, but the NIF did not load.
+
+        Check that #{Path.join(@priv_dir, lib_file())} matches this OTP/arch.
+        """)
     end
   end
 
   # Platform-specific shared library name.
+  #
+  # Cargo produces `libamic_walk.so` / `libamic_walk.dylib`, but
+  # `:erlang.load_nif/2` is given the path *without* an extension and appends
+  # `.so` (or `.dll`) itself. The file therefore has to be named `amic_walk.so`,
+  # not `libamic_walk.so` — a mismatch here loads nothing and reports only
+  # "cannot open shared object file".
   defp lib_file do
+    case :os.type() do
+      {:win32, _} -> "#{@lib_name}.dll"
+      _ -> "#{@lib_name}.so"
+    end
+  end
+
+  # What cargo actually produced, before renaming.
+  defp cargo_lib_file do
     case :os.type() do
       {:win32, _} -> "#{@lib_name}.dll"
       {:unix, :darwin} -> "lib#{@lib_name}.dylib"
