@@ -26,7 +26,8 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **8 — Rust NIF** | Walk implemented in Rust; measured and **not** enabled by default | ✅ **Complete** |
 | **9 — Observability** | Budget visibility, CI benchmarks | ✅ **Complete** |
 | **10 — Bridges** | Betweenness centrality, echo-chamber-breaking suggestions | ✅ **Complete** |
-| 11 — Rust graph store | Build once in Rust, query many times | Postponed |
+| **11 — Live crawl** | First real crawl; found and fixed a politeness bug | ✅ **Complete** |
+| 12 — Rust graph store | Build once in Rust, query many times | Postponed |
 
 ---
 
@@ -573,6 +574,45 @@ seed follows 46 of 60 actors — fine for ranking mechanics, but it has no
 *communities*, so it has no bridges. `AmicCore.Synthetic.Communities` produces
 two rings joined by one connector, which is the shape the feature exists for.
 `--communities` selects it.
+
+---
+
+## The first live crawl
+
+`scripts/live_crawl.exs` crawls a real instance (fosstodon.org, depth 1, 15
+actors). Every crawler test until now used fakes, so this was the first time the
+politeness machinery met real servers.
+
+```
+1. robots.txt
+   allowed: true   crawl_delay: nil
+2. crawl (depth 1, max 15 actors)
+   stopped:   exhausted
+   actors:    7
+   follows:   12
+   blocked:   1 (robots.txt)
+   deferred:  0
+   elapsed:   5.2s
+3. persisted state
+   actors in db:  13
+   follows in db: 12
+   budget used:   2
+```
+
+**What it proved:** signing works against a real instance, follows persist, the
+daily budget is consumed, and a suggestion can be produced from real data.
+
+**What it found:** real instances return `503`, `401` and empty bodies. The
+crawler survived all three — but Req was **retrying 503s**, hammering servers
+that were already struggling. That is precisely the behaviour Amic exists to
+avoid, and no fake had ever simulated it.
+
+Fixed by setting `retry: false` on the HTTP client: retry policy belongs to Oban
+(durable, backed off, resumable), not to the HTTP layer. The same crawl went
+from **22.5s to 5.2s**, since the retries were pure waste.
+
+Also confirmed live: `robots.txt` blocked `social.remotelab.uk`, which the
+crawler correctly skipped rather than aborting.
 
 ---
 

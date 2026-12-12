@@ -150,7 +150,16 @@ defmodule AmicActivitypub.Client do
   end
 
   defp default_http_get(url, headers, _opts) do
-    case Req.get(url, headers: headers, redirect: true, receive_timeout: 15_000) do
+    # `retry: false` is deliberate. Req retries 5xx by default, which means
+    # hammering a server that is already struggling — the opposite of the
+    # politeness this project is built around. Retry policy belongs to Oban
+    # (durable, backed off, resumable), not to the HTTP layer.
+    case Req.get(url,
+           headers: headers,
+           redirect: true,
+           retry: false,
+           receive_timeout: 15_000
+         ) do
       {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
         {:ok, body}
 
