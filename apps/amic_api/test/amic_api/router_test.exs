@@ -4,11 +4,16 @@ defmodule AmicApi.RouterTest do
 
   These exercise the FEP-7e9f HTTP surface end to end: request parsing, the
   suggestion pipeline against a real (sandboxed) database, and every error path.
+
+  `/v1/optout` requires an HTTP Signature, so those tests sign for real and
+  install a local key fetcher — the same seam production uses for caching.
   """
   use AmicStore.DataCase, async: false
 
   import Plug.Test
 
+  alias AmicActivitypub.{Client, Signature}
+  alias AmicApi.KeyCache
   alias AmicStore.{Actor, Follow, OptOut, Repo}
 
   @alice "https://a.example/alice"
@@ -16,6 +21,27 @@ defmodule AmicApi.RouterTest do
   @carol "https://c.example/carol"
 
   @opts AmicApi.Router.init([])
+
+  setup_all do
+    {private_pem, public_pem} = Signature.generate_keypair()
+    %{private_pem: private_pem, public_pem: public_pem}
+  end
+
+  setup %{public_pem: public_pem} do
+    KeyCache.clear()
+
+    Application.put_env(:amic_api, :verify_opts,
+      key_fetcher: fn _key_id -> {:ok, public_pem} end,
+      cache_keys: false
+    )
+
+    on_exit(fn ->
+      Application.delete_env(:amic_api, :verify_opts)
+      KeyCache.clear()
+    end)
+
+    :ok
+  end
 
   defp insert_actor(ap_id, attrs) do
     {:ok, actor} =
@@ -34,6 +60,36 @@ defmodule AmicApi.RouterTest do
   defp post_json(path, body) do
     conn(:post, path, Jason.encode!(body))
     |> Plug.Conn.put_req_header("content-type", "application/json")
+    |> AmicApi.Router.call(@opts)
+  end
+
+  # Sign a POST exactly as a remote instance would, so the signature covers
+  # (request-target), host, date and digest.
+  defp post_signed(path, body, private_pem, opts \\ []) do
+    payload = Jason.encode!(body)
+    host = "amic.example"
+
+    date =
+      Keyword.get_lazy(opts, :date, fn -> Client.http_date() end)
+
+    headers = %{
+      "host" => host,
+      "date" => date,
+      "digest" => Signature.digest(payload)
+    }
+
+    {:ok, signature} =
+      Signature.sign("POST", path, headers,
+        key_id: Keyword.get(opts, :key_id, @alice <> "#main-key"),
+        private_key: private_pem
+      )
+
+    conn(:post, path, payload)
+    |> Map.put(:host, host)
+    |> Plug.Conn.put_req_header("content-type", "application/json")
+    |> Plug.Conn.put_req_header("date", date)
+    |> Plug.Conn.put_req_header("digest", headers["digest"])
+    |> Plug.Conn.put_req_header("signature", signature)
     |> AmicApi.Router.call(@opts)
   end
 
@@ -267,38 +323,83 @@ defmodule AmicApi.RouterTest do
     end
   end
 
-  describe "POST /v1/optout" do
-    test "records an opt-out" do
+  describe "POST /v1/optout requires a signature" do
+    test "401 when unsigned" do
       conn = post_json("/v1/optout", %{"actor" => @bob})
 
+      assert conn.status == 401
+      assert body(conn)["error"] == "missing_signature"
+    end
+
+    test "records an opt-out when signed by the actor themselves", %{private_pem: priv} do
+      conn = post_signed("/v1/optout", %{"actor" => @alice}, priv)
+
       assert conn.status == 202
-      assert body(conn)["actor"] == @bob
-      assert OptOut.opted_out?(@bob)
+      assert body(conn)["actor"] == @alice
+      assert OptOut.opted_out?(@alice)
     end
 
-    test "is idempotent" do
-      assert post_json("/v1/optout", %{"actor" => @bob}).status == 202
-      assert post_json("/v1/optout", %{"actor" => @bob}).status == 202
+    test "is idempotent", %{private_pem: priv} do
+      assert post_signed("/v1/optout", %{"actor" => @alice}, priv).status == 202
+      assert post_signed("/v1/optout", %{"actor" => @alice}, priv).status == 202
     end
 
-    test "400 when actor is missing" do
-      conn = post_json("/v1/optout", %{})
+    test "403 when signing for someone else", %{private_pem: priv} do
+      conn = post_signed("/v1/optout", %{"actor" => @bob}, priv)
+
+      assert conn.status == 403
+      assert body(conn)["error"] == "optout_actor_mismatch"
+      refute OptOut.opted_out?(@bob)
+    end
+
+    test "401 when the signature does not verify", %{private_pem: priv} do
+      {_, other_pub} = Signature.generate_keypair()
+
+      Application.put_env(:amic_api, :verify_opts,
+        key_fetcher: fn _ -> {:ok, other_pub} end,
+        cache_keys: false
+      )
+
+      conn = post_signed("/v1/optout", %{"actor" => @alice}, priv)
+
+      assert conn.status == 401
+      assert body(conn)["error"] == "invalid_signature"
+    end
+
+    test "400 when actor is missing", %{private_pem: priv} do
+      conn = post_signed("/v1/optout", %{}, priv)
       assert conn.status == 400
       assert body(conn)["error"] == "missing_actor"
     end
 
-    test "400 when actor is empty" do
-      conn = post_json("/v1/optout", %{"actor" => ""})
+    test "400 when actor is empty", %{private_pem: priv} do
+      conn = post_signed("/v1/optout", %{"actor" => ""}, priv)
       assert conn.status == 400
     end
+  end
 
-    test "400 for invalid JSON" do
-      conn =
-        conn(:post, "/v1/optout", "nope")
-        |> Plug.Conn.put_req_header("content-type", "application/json")
-        |> AmicApi.Router.call(@opts)
+  describe "POST /v1/optout Date validation" do
+    test "401 when the Date header is stale", %{private_pem: priv} do
+      stale = Client.http_date(DateTime.add(DateTime.utc_now(), -3600, :second))
+      conn = post_signed("/v1/optout", %{"actor" => @alice}, priv, date: stale)
 
-      assert conn.status == 400
+      assert conn.status == 401
+      assert body(conn)["error"] == "date_out_of_range"
+    end
+
+    test "401 when the Date header is in the future", %{private_pem: priv} do
+      future = Client.http_date(DateTime.add(DateTime.utc_now(), 3600, :second))
+      conn = post_signed("/v1/optout", %{"actor" => @alice}, priv, date: future)
+
+      assert conn.status == 401
+      assert body(conn)["error"] == "date_out_of_range"
+    end
+
+    test "401 when the Date header is malformed", %{private_pem: priv} do
+      conn = post_signed("/v1/optout", %{"actor" => @alice}, priv, date: "not a date")
+
+      assert conn.status == 401
+      assert body(conn)["error"] == "invalid_date"
     end
   end
 

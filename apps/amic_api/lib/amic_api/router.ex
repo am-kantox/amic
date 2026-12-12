@@ -93,10 +93,25 @@ defmodule AmicApi.Router do
     end
   end
 
+  # Opt-out requires a signature: FEP-7e9f forbids letting anyone remove someone
+  # else from recommendations. The signer must be the actor being opted out.
   post "/v1/optout" do
-    with {:ok, body, conn} <- read_body(conn),
-         {:ok, decoded} <- decode(body),
+    conn = VerifySignature.call(conn, VerifySignature.init(verify_opts()))
+
+    if conn.halted do
+      conn
+    else
+      handle_optout(conn)
+    end
+  end
+
+  defp handle_optout(conn) do
+    body = conn.assigns[:raw_body] || ""
+    signer = conn.assigns[:signer]
+
+    with {:ok, decoded} <- decode(body),
          {:ok, actor} <- fetch_actor(decoded),
+         :ok <- authorise_optout(signer, actor),
          :ok <- Suggestions.opt_out(actor) do
       send_json(conn, 202, %{"status" => "accepted", "actor" => actor})
     else
@@ -106,10 +121,23 @@ defmodule AmicApi.Router do
       {:error, :missing_actor} ->
         send_error(conn, 400, "missing_actor", "Body must contain an \"actor\" id.")
 
+      {:error, :optout_actor_mismatch} ->
+        send_error(
+          conn,
+          403,
+          "optout_actor_mismatch",
+          "You may only opt out the actor that signed this request."
+        )
+
       {:error, reason} ->
         Logger.error("amic: opt-out failed: #{inspect(reason)}")
         send_error(conn, 500, "internal_error", "Could not record the opt-out.")
     end
+  end
+
+  # The anti-spoofing rule, shared with the inbox path.
+  defp authorise_optout(signer, actor) do
+    if signer == actor, do: :ok, else: {:error, :optout_actor_mismatch}
   end
 
   # The spec's REQUIRED delivery path. Signature verification happens in a plug

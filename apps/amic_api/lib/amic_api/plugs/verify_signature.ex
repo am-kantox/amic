@@ -35,6 +35,7 @@ defmodule AmicApi.Plugs.VerifySignature do
   import Plug.Conn
 
   alias AmicActivitypub.{Client, Signature}
+  alias AmicApi.KeyCache
 
   @behaviour Plug
 
@@ -74,6 +75,7 @@ defmodule AmicApi.Plugs.VerifySignature do
     with {:ok, body, conn} <- read_body(conn),
          {:ok, sig} <- Signature.parse_signature_header(get_signature_header(conn)),
          {:ok, key_id} <- require_key_id(sig),
+         :ok <- verify_date(conn, opts),
          :ok <- verify_digest(conn, body),
          {:ok, pem} <- fetch_key(key_id, opts),
          {:ok, verified_key_id} <- verify_crypto(conn, body, pem) do
@@ -95,6 +97,15 @@ defmodule AmicApi.Plugs.VerifySignature do
       {:error, :digest_mismatch} ->
         reject(conn, "digest_mismatch", "Digest header does not match the request body.")
 
+      {:error, :missing_date} ->
+        reject(conn, "missing_date", "A Date header is required.")
+
+      {:error, :invalid_date} ->
+        reject(conn, "invalid_date", "The Date header could not be parsed.")
+
+      {:error, :date_out_of_range} ->
+        reject(conn, "date_out_of_range", "The Date header is too far from the current time.")
+
       {:error, {:missing_header, name}} ->
         reject(
           conn,
@@ -109,6 +120,68 @@ defmodule AmicApi.Plugs.VerifySignature do
         reject(conn, "signature_error", "Signature could not be verified: #{inspect(reason)}.")
     end
   end
+
+  # Replay protection.
+  #
+  # A captured signed request stays valid forever unless the timestamp is
+  # checked: the signature covers the Date header, but nothing forces that
+  # header to be recent. Rejecting requests whose Date is too far from now
+  # bounds the window in which a replay works.
+  #
+  # The window is symmetric because clock skew between instances is real.
+  defp verify_date(conn, opts) do
+    window = Map.get(opts, :date_window_seconds, default_date_window())
+    now = Map.get(opts, :now, DateTime.utc_now())
+
+    case get_req_header(conn, "date") do
+      [] ->
+        {:error, :missing_date}
+
+      [date | _] ->
+        case parse_http_date(date) do
+          {:ok, sent_at} ->
+            if abs(DateTime.diff(now, sent_at, :second)) <= window do
+              :ok
+            else
+              {:error, :date_out_of_range}
+            end
+
+          :error ->
+            {:error, :invalid_date}
+        end
+    end
+  end
+
+  defp default_date_window do
+    Application.get_env(:amic_api, :date_window_seconds, 300)
+  end
+
+  @doc """
+  Parse an RFC 1123 date, as used by the `Date` header.
+
+  Returns `{:ok, DateTime.t()}` or `:error`. `:httpd_util` raises on malformed
+  input rather than returning an error, so this rescues.
+  """
+  @spec parse_http_date(String.t()) :: {:ok, DateTime.t()} | :error
+  def parse_http_date(value) when is_binary(value) do
+    case :httpd_util.convert_request_date(String.to_charlist(value)) do
+      {{year, month, day}, {hour, min, sec}} ->
+        with {:ok, date} <- Date.new(year, month, day),
+             {:ok, time} <- Time.new(hour, min, sec),
+             {:ok, datetime} <- DateTime.new(date, time, "Etc/UTC") do
+          {:ok, datetime}
+        else
+          _ -> :error
+        end
+
+      _other ->
+        :error
+    end
+  rescue
+    _ -> :error
+  end
+
+  def parse_http_date(_), do: :error
 
   # A signature covers the *digest header*, not the body. Without this check an
   # attacker could replay a valid signature with a different body and the
@@ -146,7 +219,17 @@ defmodule AmicApi.Plugs.VerifySignature do
   defp fetch_key(key_id, opts) do
     fetcher = Map.get(opts, :key_fetcher, &default_fetcher/1)
 
-    case fetcher.(key_id) do
+    # Cache successful fetches so a busy inbox does not hammer remote instances
+    # on every request. Failures are not cached, so a transient blip does not
+    # pin a bad answer.
+    result =
+      if Map.get(opts, :cache_keys, true) do
+        KeyCache.fetch(key_id, fetcher)
+      else
+        fetcher.(key_id)
+      end
+
+    case result do
       {:ok, pem} when is_binary(pem) -> {:ok, pem}
       {:error, reason} -> {:error, {:key_fetch_failed, reason}}
       other -> {:error, {:key_fetch_failed, {:unexpected, other}}}

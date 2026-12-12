@@ -5,13 +5,15 @@ defmodule AmicApi.Application do
   Bandit serves `AmicApi.Router`. The listener is only started when
   `:start_server` is true, so tests can exercise the router with
   `Plug.Test` without binding a port.
+
+  `AmicApi.KeyCache` owns the ETS table holding cached remote public keys.
   """
 
   use Application
 
   @impl true
   def start(_type, _args) do
-    children = server_children()
+    children = [AmicApi.KeyCache] ++ server_children()
 
     opts = [strategy: :one_for_one, name: AmicApi.Supervisor]
     Supervisor.start_link(children, opts)

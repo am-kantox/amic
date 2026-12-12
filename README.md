@@ -154,7 +154,7 @@ default, `AMIC_PORT` to override).
 | `GET /health` | Liveness |
 | `GET /actor` | The `amic:Aggregator` document |
 | `POST /v1/suggestions` | Body: `amic:SuggestionRequest` → `amic:SuggestionCollection` |
-| `POST /v1/optout` | Body: `{"actor": "<ap_id>"}` → `202 Accepted` |
+| `POST /v1/optout` | **Signed** body: `{"actor": "<ap_id>"}` → `202 Accepted` |
 | `GET /v1/optout/:ap_id` | Whether an actor has opted out |
 
 ```bash
@@ -250,6 +250,38 @@ signature would still verify. `verify_digest/2` cross-checks the header against
 the actual body and returns `digest_mismatch` — a more precise error than
 `invalid_signature`.
 
+### `/v1/optout` requires a signature
+
+The plain HTTP opt-out endpoint is signed too, using the same plug. Without it,
+anyone could opt out anyone — the HTTP surface had no way to prove who was
+asking. The signer must be the actor being opted out, exactly as on the inbox
+path.
+
+```
+$ curl -X POST localhost:4000/v1/optout -d '{"actor":"https://a.example/alice"}'
+401 {"error":"missing_signature","message":"This endpoint requires an HTTP Signature."}
+```
+
+### Replay protection
+
+A captured signed request stays valid forever unless the timestamp is checked:
+the signature covers the `Date` header, but nothing forces that header to be
+recent. Requests whose `Date` is more than `:date_window_seconds` (default 300)
+from now are rejected as `date_out_of_range`. The window is symmetric because
+clock skew between instances is real. A missing `Date` is `missing_date`; an
+unparseable one is `invalid_date`.
+
+### Key caching
+
+`AmicApi.KeyCache` caches public keys in ETS with a TTL (default 300s). Without
+it, every inbound signed request would fetch a remote actor document — hammering
+instances that never asked to be crawled.
+
+**Failures are deliberately not cached.** Caching "this key does not exist" would
+let an attacker poison the cache by racing a fetch before the legitimate key is
+published. A transient network blip therefore costs one retry, not a pinned bad
+answer.
+
 ### Verified end to end over real HTTP
 
 ```
@@ -259,9 +291,19 @@ the actual body and returns `digest_mismatch` — a more precise error than
 4. spoofed opt-out  -> 403 optout_actor_mismatch
 ```
 
-`scripts/inbox_e2e.exs` reproduces this. It needs the server running with an
-injectable key fetcher, since `keyId` cannot be resolved over DNS in a dev
-environment — the same seam production uses for caching.
+and for `/v1/optout` specifically:
+
+```
+1. unsigned         -> 401 missing_signature
+2. signed by self   -> 202 accepted
+3. signed for other -> 403 optout_actor_mismatch
+4. stale Date       -> 401 date_out_of_range
+```
+
+`scripts/inbox_e2e.exs` and `scripts/optout_e2e.exs` reproduce these. They need
+the server running with an injectable key fetcher, since `keyId` cannot be
+resolved over DNS in a dev environment — the same seam production uses for
+caching.
 
 
 
@@ -550,7 +592,7 @@ change.
 mix test
 ```
 
-430 tests:
+459 tests:
 
 | Suite | Covers |
 |---|---|
@@ -559,7 +601,7 @@ mix test
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
 | `amic_store` (51) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, end-to-end text-to-suggestion — all against real Postgres |
 | `amic_crawl` (49) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
-| `amic_api` (67) | every HTTP endpoint, language/subject filtering, opt-out round trip, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification (valid, tampered body, wrong key, unfetchable key, missing header), delivery success and failure |
+| `amic_api` (96) | every HTTP endpoint, language/subject filtering, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification (valid, tampered body, wrong key, unfetchable key, missing header), **Date validation** (valid, skewed, stale, future, malformed, missing), **key cache** (hit, miss, failure not cached, expiry, clear), delivery success and failure |
 | `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
 
 Tests that touch the database run against `amic_test` inside a sandbox transaction.
