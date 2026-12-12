@@ -20,8 +20,9 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **2 — Semantic** | Language ID, LSA topic vectors, topic edges | ✅ **Complete** |
 | **3 — Specification** | FEP-7e9f, explicit request model, LLM plug | ✅ **Complete** |
 | **4 — HTTP API** | Spec endpoints, opt-out registry | ✅ **Complete** |
-| 5 — Multi-instance | robots.txt, cross-run budget caps | Not started |
-| 6 — Accelerators | Rust NIF for nightly graph analytics | Not started |
+| **5 — AP inbox** | Signature verification, inbox delivery, opt-out authorisation | ✅ **Complete** |
+| 6 — Multi-instance | robots.txt, cross-run budget caps | Not started |
+| 7 — Accelerators | Rust NIF for nightly graph analytics | Not started |
 
 ---
 
@@ -202,6 +203,66 @@ A first-class table, not a flag on `actors`, because:
 so `Graph.suggestable?/2` remains the single place exclusion is enforced at query
 time. Verified end to end: opting out `bob` over HTTP removes him from the next
 suggestion response immediately.
+
+---
+
+## The ActivityPub inbox (`POST /inbox`)
+
+The spec's **REQUIRED** delivery path. The HTTP API above is the OPTIONAL query
+endpoint; this is how a conforming ActivityPub client actually talks to an
+aggregator.
+
+| Activity | Effect |
+|---|---|
+| `Create` + `amic:SuggestionRequest` | Delivers an `amic:SuggestionCollection` to the sender's inbox |
+| `Create` + `amic:OptOut` | Records the opt-out |
+| `Follow` / `Undo(Follow)` | Accepted, so the aggregator appears in followers collections |
+
+### Verification is two separate steps
+
+`AmicApi.Plugs.VerifySignature` does only the **cryptographic** half: it proves
+*who signed*, and puts the verified `keyId` and owning actor into `conn.assigns`.
+`AmicApi.Inbox` does the **authorisational** half: what that actor may do.
+
+Conflating the two is the classic mistake — a valid signature from actor A
+proves A signed it, not that A may act on behalf of B.
+
+### The anti-spoofing rule
+
+An `amic:OptOut` is accepted **only** when the signing actor is the actor named
+in the object:
+
+```elixir
+target != signer -> {:error, :optout_actor_mismatch}
+```
+
+Without this, anyone could remove anyone else from recommendations. A refused
+attempt is logged.
+
+A `amic:SuggestionRequest` for a third party is refused unless that person is
+`discoverable: true`, because differencing results reveals their subscriptions.
+
+### Digest validation
+
+A signature covers the *digest header*, not the body. Without a separate check,
+an attacker could replay a valid signature with a different body and the
+signature would still verify. `verify_digest/2` cross-checks the header against
+the actual body and returns `digest_mismatch` — a more precise error than
+`invalid_signature`.
+
+### Verified end to end over real HTTP
+
+```
+1. unsigned         -> 401 missing_signature
+2. signed Follow    -> 202 accepted
+3. signed opt-out   -> 202 accepted   (registry confirms true)
+4. spoofed opt-out  -> 403 optout_actor_mismatch
+```
+
+`scripts/inbox_e2e.exs` reproduces this. It needs the server running with an
+injectable key fetcher, since `keyId` cannot be resolved over DNS in a dev
+environment — the same seam production uses for caching.
+
 
 
 
@@ -489,7 +550,7 @@ change.
 mix test
 ```
 
-391 tests:
+430 tests:
 
 | Suite | Covers |
 |---|---|
@@ -498,7 +559,7 @@ mix test
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
 | `amic_store` (51) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, end-to-end text-to-suggestion — all against real Postgres |
 | `amic_crawl` (49) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
-| `amic_api` (28) | every endpoint, language/subject filtering over HTTP, opt-out round trip, all error paths (invalid JSON, missing/unknown type, unknown actor) |
+| `amic_api` (67) | every HTTP endpoint, language/subject filtering, opt-out round trip, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification (valid, tampered body, wrong key, unfetchable key, missing header), delivery success and failure |
 | `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
 
 Tests that touch the database run against `amic_test` inside a sandbox transaction.

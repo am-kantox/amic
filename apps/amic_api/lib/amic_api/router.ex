@@ -31,8 +31,9 @@ defmodule AmicApi.Router do
 
   require Logger
 
+  alias AmicApi.{Delivery, Inbox, Suggestions}
+  alias AmicApi.Plugs.VerifySignature
   alias AmicCore.{Request, Suggestion}
-  alias AmicApi.Suggestions
 
   plug(:match)
   plug(:put_json_content_type)
@@ -111,6 +112,73 @@ defmodule AmicApi.Router do
     end
   end
 
+  # The spec's REQUIRED delivery path. Signature verification happens in a plug
+  # so the policy in AmicApi.Inbox can assume a verified signer.
+  post "/inbox" do
+    conn = VerifySignature.call(conn, VerifySignature.init(verify_opts()))
+
+    if conn.halted do
+      conn
+    else
+      handle_inbox(conn)
+    end
+  end
+
+  defp handle_inbox(conn) do
+    body = conn.assigns[:raw_body] || ""
+
+    with {:ok, activity} <- Inbox.parse(body),
+         {:ok, result} <- Inbox.handle(conn, activity, inbox_opts()) do
+      send_json(conn, 202, result)
+    else
+      {:error, :invalid_json} ->
+        send_error(conn, 400, "invalid_json", "Inbox body is not valid JSON.")
+
+      {:error, :malformed_activity} ->
+        send_error(conn, 400, "malformed_activity", "Body must be an ActivityPub activity.")
+
+      {:error, {:unsupported_activity, type}} ->
+        send_error(conn, 422, "unsupported_activity", "Unsupported activity type: #{type}.")
+
+      {:error, {:unsupported_object, type}} ->
+        send_error(conn, 422, "unsupported_object", "Unsupported object type: #{type}.")
+
+      {:error, :optout_actor_mismatch} ->
+        send_error(
+          conn,
+          403,
+          "optout_actor_mismatch",
+          "You may only opt out the actor that signed this request."
+        )
+
+      {:error, :missing_optout_actor} ->
+        send_error(conn, 400, "missing_optout_actor", "amic:OptOut requires an actor.")
+
+      {:error, :third_party_request_refused} ->
+        send_error(
+          conn,
+          403,
+          "third_party_request_refused",
+          "That actor is not discoverable, so suggestions may not be requested for them."
+        )
+
+      {:error, :person_of_interest_not_found} ->
+        send_error(conn, 404, "not_found", "That actor is not in the index.")
+
+      {:error, reason} ->
+        Logger.error("amic: inbox handling failed: #{inspect(reason)}")
+        send_error(conn, 500, "internal_error", "Could not process the activity.")
+    end
+  end
+
+  defp verify_opts do
+    Application.get_env(:amic_api, :verify_opts, [])
+  end
+
+  defp inbox_opts do
+    Application.get_env(:amic_api, :inbox_opts, deliver: Delivery)
+  end
+
   get "/v1/optout/:ap_id" do
     ap_id = URI.decode(ap_id)
 
@@ -171,5 +239,22 @@ defmodule AmicApi.Router do
       "amic:supportedSubjects" => AmicNlp.Topic.topics(),
       "amic:vocabularyRevision" => 1
     }
+    |> put_public_key(id)
+  end
+
+  # Remote instances need our public key to verify deliveries, so it is
+  # advertised whenever one is configured.
+  defp put_public_key(doc, id) do
+    case Inbox.public_key_pem() do
+      nil ->
+        doc
+
+      pem ->
+        Map.put(doc, "publicKey", %{
+          "id" => id <> "#main-key",
+          "owner" => id,
+          "publicKeyPem" => pem
+        })
+    end
   end
 end
