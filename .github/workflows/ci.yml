@@ -89,8 +89,23 @@ jobs:
     name: Rust NIF (optional)
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     # The NIF is optional: Amic runs on the pure-Elixir engine without it. This
-    # job exists so the Rust code cannot rot, not because CI needs it.
+    # job exists so the Rust code cannot rot, and so the Rust/Elixir equivalence
+    # tests actually run somewhere.
     steps:
       - uses: actions/checkout@v4
 
@@ -126,3 +141,22 @@ jobs:
       - name: Clippy (NIF)
         run: cargo clippy -- -D warnings
         working-directory: native/amic_walk
+
+      # The main test job excludes the :nif tests because it does not build the
+      # library. This job does, so it runs them — otherwise the Rust/Elixir
+      # equivalence assertions would never execute anywhere.
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Build and verify the NIF
+        run: mix amic.build_nif
+
+      - name: Set up the test database
+        run: |
+          MIX_ENV=test mix ecto.create
+          MIX_ENV=test mix ecto.migrate
+
+      - name: Run the NIF equivalence tests
+        run: mix test --include nif
+        env:
+          MIX_ENV: test

@@ -4,6 +4,19 @@ defmodule AmicCore.Rank.AutoTest do
 
   The NIF is an accelerator, not a different ranking. If these tests fail, the
   accelerator has changed behaviour and should not be enabled.
+
+  ## Skipping when the NIF is absent
+
+  The NIF is **optional by design**: Amic runs on the pure-Elixir engine without
+  it, and most deployments will not build it. A missing shared library is
+  therefore a normal state, not a failure, so the NIF-dependent tests are
+  excluded rather than flunked.
+
+  `@moduletag :nif` marks them; the suite excludes that tag unless the NIF is
+  available, which is decided in `test_helper.exs`. To run them explicitly:
+
+      mix amic.build_nif
+      mix test --include nif
   """
   use ExUnit.Case, async: false
 
@@ -18,16 +31,6 @@ defmodule AmicCore.Rank.AutoTest do
 
   defp restore(nil), do: Application.delete_env(:amic_core, :engine)
   defp restore(value), do: Application.put_env(:amic_core, :engine, value)
-
-  # The NIF is optional, so these tests would be meaningless without it. Fail
-  # loudly with the fix rather than skipping silently.
-  defp require_nif do
-    unless Nif.available?() do
-      flunk("Rust NIF not built — run `mix amic.build_nif`")
-    end
-
-    :ok
-  end
 
   defp chain do
     Graph.new()
@@ -78,9 +81,7 @@ defmodule AmicCore.Rank.AutoTest do
   end
 
   describe "equivalence with the Elixir walk" do
-    setup do
-      require_nif()
-    end
+    @describetag :nif
 
     test "both engines agree on a chain" do
       Application.put_env(:amic_core, :engine, :elixir)
@@ -136,9 +137,7 @@ defmodule AmicCore.Rank.AutoTest do
   end
 
   describe "domain filtering applies to the NIF path" do
-    setup do
-      require_nif()
-    end
+    @describetag :nif
 
     test "excludes opted-out actors" do
       Application.put_env(:amic_core, :engine, :nif)
