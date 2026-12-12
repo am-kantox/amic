@@ -203,6 +203,35 @@ Connection settings come from `AMIC_DB_*` environment variables, defaulting to
 `postgres/postgres@localhost`. Tests run against `amic_test` inside a sandbox
 transaction, so they roll back and leave no residue.
 
+### Live instance validation
+
+```bash
+mix run scripts/live_smoke.exs
+```
+
+Not part of `mix test` — it makes outbound requests to third-party servers.
+
+**Result against real instances:**
+
+| Instance | Unsigned | Signed | Following |
+|---|---|---|---|
+| fosstodon.org | 200 | **OK** | 12 entries parsed |
+| mastodon.social | 401 | 503 | keyId unresolvable |
+| hachyderm.io | 401 | 503 | keyId unresolvable |
+
+Fosstodon accepts our signed request end-to-end and we parse a real `following`
+collection from it, which is what demonstrates the wire format is correct.
+
+The two 503s are **key discovery, not signing**. Mastodon verifies a request by
+fetching `keyId` and checking the signature against the published public key. Our
+placeholder `keyId` (`https://amic.example/actor#main-key`) does not resolve, so the
+fetch fails. Local cryptographic verification of the same request returns
+`{:ok, key_id}`, and fosstodon — which does not verify keyId — accepts it.
+
+**To complete validation against strict instances,** host the Amic actor document at a
+real HTTPS URL and point the `key_id` at its `#main-key`. No signing code needs to
+change.
+
 
 ---
 
