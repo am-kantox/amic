@@ -171,7 +171,7 @@ crawled corpus, and report low confidence explicitly.
 |---|---|---|
 | **0 — Skeleton** ✅ | Umbrella, `amic_core` graph structs, ranking behaviour, synthetic graph generator, property tests | `amic suggest --graph fixture.json --user alice` on fake data |
 | **1 — Real ingest** ✅ | HTTP Signatures, depth-2 following graph from one instance, Postgres | Real suggestions from a single instance |
-| **2 — Semantic** | Language ID, LSA topic vectors, `pgvector`, topic edges | Language filtering + topic similarity |
+| **2 — Semantic** ✅ | Language ID, LSA topic vectors, `pgvector`, topic edges | Language filtering + topic similarity |
 | **3 — Multi-instance** | Per-host limiters, robots.txt, opt-out registry, budget caps | Polite multi-instance operation |
 | **4 — JSON API** | `GET /v1/suggestions`, `POST /v1/optout`, read-only, cached | Consumable by Fediverse clients |
 | **5 — Accelerators** | Rust NIF/sidecar for nightly PageRank + community detection — **only after profiling** | Scale headroom |

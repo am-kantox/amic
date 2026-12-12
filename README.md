@@ -17,7 +17,7 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 |---|---|---|
 | **0 — Skeleton** | Graph, ranking engine, scoring, synthetic fixtures, CLI | ✅ **Complete** |
 | **1 — Real ingest** | HTTP Signatures, depth-2 crawl, Postgres | ✅ **Complete** |
-| 2 — Semantic | Language ID, LSA topic vectors, `pgvector` | Not started |
+| **2 — Semantic** | Language ID, LSA topic vectors, topic edges | ✅ **Complete** |
 | 3 — Multi-instance | Per-host limiters, robots.txt, opt-out registry | Not started |
 | 4 — JSON API | `GET /v1/suggestions`, `POST /v1/optout` | Not started |
 | 5 — Accelerators | Rust NIF for nightly graph analytics | Not started |
@@ -30,10 +30,12 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 amic/
 ├── apps/
 │   ├── amic_core/         # pure domain: graph, ranking, scoring. No I/O.
+│   ├── amic_nlp/          # language ID, topic vectors, profiles
 │   ├── amic_activitypub/  # AP client + HTTP Signatures
 │   ├── amic_store/        # Ecto schemas, Postgres, graph loader
-│   ├── amic_crawl/        # frontier, rate limiter, crawler, store behaviour
+│   ├── amic_crawl/        # frontier, rate limiter, crawler, Oban workers
 │   └── amic_cli/          # escript
+├── scripts/               # manual probes and demos (not in mix test)
 └── docs/PLAN.md
 ```
 
@@ -203,6 +205,90 @@ Connection settings come from `AMIC_DB_*` environment variables, defaulting to
 `postgres/postgres@localhost`. Tests run against `amic_test` inside a sandbox
 transaction, so they roll back and leave no residue.
 
+---
+
+## Phase 2: the semantic layer
+
+### Language identification (`AmicNlp.Language`)
+
+Stopword-frequency detection over Catalan, English, Spanish, French, German,
+Italian and Portuguese. Pure Elixir, no dependencies.
+
+Catalan is included deliberately — Amic is a Catalan word, and Catalan-speaking
+Fediverse communities are a target audience.
+
+It returns `{:error, :undetermined}` rather than guessing when no language scores
+above the threshold, because a wrong language tag is worse than no tag: language
+is a **hard filter** in ranking, so a mistake would exclude the right people.
+
+### Topic vectors (`AmicNlp.Topic`)
+
+A curated lexicon maps terms to topics (`rust`, `elixir`, `fediverse`, `music`,
+`cooking`, …). Counts are log-damped so one repeated word cannot dominate, then
+L2-normalised so cosine similarity is length-independent.
+
+**Why a lexicon rather than LSA proper:** true LSA needs a term-document matrix
+and an SVD — expensive to maintain and hard to keep deterministic as the corpus
+grows. A lexicon gives most of the benefit at a fraction of the complexity:
+
+- **Deterministic** — same text, same vector. The ranking engine requires this.
+- **Interpretable** — explanations say "posts about rust", not "dimension 47".
+- **Incremental** — adding a topic is a one-line change, not a re-fit.
+
+`AmicNlp.Embedder` is the behaviour a real embedding model would implement later.
+
+### Profiles (`AmicNlp.Profile`)
+
+An actor's topic vector is the merge of their per-post vectors, each already
+normalised — so every post contributes equally regardless of length. Language and
+topic are collected **independently**: a post can be clearly English while
+mentioning no recognised topic, and it still contributes its language.
+
+Optional recency weighting (`:recency_half_life_days`) down-weights older posts.
+
+### Semantic edges
+
+`AmicStore.GraphLoader` projects `actor_topics` onto `Graph.Actor.topics` and adds
+bidirectional `:semantic` edges between actors whose cosine similarity clears
+`:semantic_edge_min` (default `0.5`).
+
+Crucially, `load_neighbourhood/3` expands over **shared topics as well as
+follows**. Without that, an actor reachable only by subject matter would never
+enter the graph and the semantic layer would have no effect on suggestions.
+
+### Privacy
+
+`posts` stores `content_hash`, `topics` and `langs` — never the body. Re-embedding
+with a new model therefore requires a re-crawl, which is the accepted trade for
+not retaining user text.
+
+### Demo
+
+```bash
+mix run scripts/semantic_demo.exs
+```
+
+```
+https://a.example/alice
+  topics: %{"fediverse" => 0.53, "rust" => 0.85}
+  langs:  ["en"]
+
+https://d.example/dave
+  topics: %{"rust" => 1.0}
+  langs:  ["en"]
+
+Graph: 2 actors, 2 edges
+  alice -> dave %{semantic: 1.0}
+  dave -> alice %{semantic: 1.0}
+
+Suggestions for alice:
+  dave (0.4799)
+     - posts about fediverse, rust
+```
+
+`dave` is suggested on shared subject matter alone — there is no follow edge
+between them.
+
 ### Live instance validation
 
 ```bash
@@ -241,14 +327,15 @@ change.
 mix test
 ```
 
-151 tests:
+236 tests:
 
 | Suite | Covers |
 |---|---|
 | `amic_core` (46) | graph construction, edge accumulation, reweighting, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping |
+| `amic_nlp` (57) | language detection across 7 languages, tokenisation (URLs, mentions, hashtags, unicode), topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
-| `amic_store` (20) | changeset validation, uniqueness constraints, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics — all against real Postgres |
-| `amic_crawl` (39) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, Oban worker queue partitioning, job building, snooze-on-throttle, uniqueness |
+| `amic_store` (38) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, end-to-end text-to-suggestion — all against real Postgres |
+| `amic_crawl` (49) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
 | `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
 
 Tests that touch the database run against `amic_test` inside a sandbox transaction.

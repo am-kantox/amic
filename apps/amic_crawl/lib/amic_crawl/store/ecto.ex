@@ -5,12 +5,20 @@ defmodule AmicCrawl.Store.Ecto do
   Every write is idempotent (`on_conflict: :nothing` for inserts, update for
   existing rows), because re-crawling an actor is a normal occurrence rather
   than an error.
+
+  ## Semantic layer
+
+  `upsert_topics/2` replaces an actor's topic rows wholesale. Replacing rather
+  than merging is deliberate: a re-crawl produces a fresh profile, and stale
+  topics from an old post would otherwise linger forever.
   """
 
   @behaviour AmicCrawl.Store
 
+  import Ecto.Query
+
   alias AmicCrawl.Frontier
-  alias AmicStore.{Actor, Follow, Repo}
+  alias AmicStore.{Actor, ActorTopic, Follow, Post, Repo}
 
   @impl true
   def upsert_actor(doc) do
@@ -51,6 +59,53 @@ defmodule AmicCrawl.Store.Ecto do
          {:ok, followee_id} <- ensure_actor(followee_ap_id) do
       %Follow{}
       |> Follow.changeset(%{follower_id: follower_id, followee_id: followee_id})
+      |> Repo.insert(on_conflict: :nothing)
+      |> case do
+        {:ok, _} -> :ok
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  @doc """
+  Replace an actor's topic vector.
+
+  `topics` is a `%{topic => weight}` map as produced by `AmicNlp.Topic`.
+  """
+  @spec upsert_topics(String.t(), %{String.t() => float()}) :: :ok | {:error, term()}
+  def upsert_topics(ap_id, topics) when is_map(topics) do
+    with {:ok, actor_id} <- ensure_actor(ap_id) do
+      Repo.delete_all(from(t in ActorTopic, where: t.actor_id == ^actor_id))
+
+      Enum.each(topics, fn {topic, weight} ->
+        %ActorTopic{}
+        |> ActorTopic.changeset(%{actor_id: actor_id, topic: topic, weight: weight})
+        |> Repo.insert(on_conflict: :nothing)
+      end)
+
+      :ok
+    end
+  end
+
+  @doc """
+  Record a post's derived features.
+
+  The body is hashed and discarded — `content_hash` is all that is retained.
+  """
+  @spec upsert_post(String.t(), map()) :: :ok | {:error, term()}
+  def upsert_post(actor_ap_id, post) do
+    with {:ok, actor_id} <- ensure_actor(actor_ap_id) do
+      attrs = %{
+        actor_id: actor_id,
+        ap_id: post.ap_id,
+        published_at: Map.get(post, :published_at),
+        langs: Map.get(post, :langs, []),
+        topics: Map.get(post, :topics, []),
+        content_hash: Post.hash(Map.get(post, :text, ""))
+      }
+
+      %Post{}
+      |> Post.changeset(attrs)
       |> Repo.insert(on_conflict: :nothing)
       |> case do
         {:ok, _} -> :ok

@@ -27,6 +27,7 @@ defmodule AmicStore.MixProject do
   defp deps do
     [
       {:amic_core, in_umbrella: true},
+      {:amic_nlp, in_umbrella: true},
       {:jason, "~> 1.4"},
       {:ecto_sql, "~> 3.12"},
       {:postgrex, "~> 0.19"}
