@@ -37,6 +37,7 @@ defmodule AmicCore.Score do
   def rerank(%Graph{} = graph, seed, candidates, opts \\ []) do
     weights = Map.new(Keyword.merge(default_weights(), Keyword.get(opts, :weights, [])))
     limit = Keyword.get(opts, :limit, 20)
+    subjects = Keyword.get(opts, :subjects, [])
 
     seed_follows = MapSet.new(Graph.out_neighbours(graph, seed))
 
@@ -49,7 +50,8 @@ defmodule AmicCore.Score do
           features.mutual * Map.get(weights, :mutual) +
           features.cofollow * Map.get(weights, :cofollow) +
           features.topic * Map.get(weights, :topic) +
-          features.interaction * Map.get(weights, :interaction) -
+          features.interaction * Map.get(weights, :interaction) +
+          subject_match(graph, actor, subjects) * Map.get(weights, :subject) -
           features.popularity * Map.get(weights, :popularity)
 
       {actor, combined, explain(graph, seed, features)}
@@ -67,8 +69,32 @@ defmodule AmicCore.Score do
       cofollow: 0.6,
       topic: 0.4,
       interaction: 0.5,
-      popularity: 0.3
+      popularity: 0.3,
+      subject: 0.5
     ]
+  end
+
+  @doc """
+  Fraction of the requested subjects this actor covers, in `0.0..1.0`.
+
+  Returns `0.0` when no subjects are requested, so the signal drops out of the
+  sum rather than biasing it.
+  """
+  @spec subject_match(AmicCore.Graph.t(), String.t(), [String.t()]) :: float()
+  def subject_match(_graph, _actor, []), do: 0.0
+
+  def subject_match(%Graph{} = graph, actor, subjects) do
+    case Map.get(graph.actors, actor) do
+      nil ->
+        0.0
+
+      %Graph.Actor{topics: topics} when map_size(topics) == 0 ->
+        0.0
+
+      %Graph.Actor{topics: topics} ->
+        hits = Enum.count(subjects, &Map.has_key?(topics, &1))
+        hits / length(subjects)
+    end
   end
 
   @doc """
@@ -154,15 +180,24 @@ defmodule AmicCore.Score do
   end
 
   defp explain(graph, seed, features) do
-    [
-      {features.mutual, fn -> "shares subscriptions with you" end},
-      {features.cofollow, fn -> "follows people you follow" end},
-      {features.topic, fn -> topic_reason(graph, seed) end},
-      {features.interaction, fn -> "you have interacted before" end}
-    ]
-    |> Enum.filter(fn {score, _} -> score > 0.0 end)
-    |> Enum.sort_by(fn {score, _} -> -score end)
-    |> Enum.map(fn {_score, fun} -> fun.() end)
+    reasons =
+      [
+        {features.mutual, fn -> "shares subscriptions with you" end},
+        {features.cofollow, fn -> "follows people you follow" end},
+        {features.topic, fn -> topic_reason(graph, seed) end},
+        {features.interaction, fn -> "you have interacted before" end}
+      ]
+      |> Enum.filter(fn {score, _} -> score > 0.0 end)
+      |> Enum.sort_by(fn {score, _} -> -score end)
+      |> Enum.map(fn {_score, fun} -> fun.() end)
+
+    # FEP-7e9f requires a non-empty reason list. A candidate reached only by the
+    # walk (a friend-of-a-friend with no other signal) still deserves an honest
+    # explanation rather than an empty list.
+    case reasons do
+      [] -> ["connected through people you follow"]
+      _ -> reasons
+    end
   end
 
   defp topic_reason(graph, seed) do

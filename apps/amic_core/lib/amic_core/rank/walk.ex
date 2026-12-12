@@ -49,6 +49,7 @@ defmodule AmicCore.Rank.Walk do
     tolerance = Keyword.get(opts, :tolerance, @default_tolerance)
     exclude = Keyword.get(opts, :exclude, [])
     langs = Keyword.get(opts, :langs, [])
+    subjects = Keyword.get(opts, :subjects, [])
 
     cond do
       not Map.has_key?(graph.actors, seed) ->
@@ -58,13 +59,32 @@ defmodule AmicCore.Rank.Walk do
         {:error, {:invalid_restart, restart}}
 
       true ->
-        {:ok, do_rank(graph, seed, limit, restart, iterations, tolerance, exclude, langs)}
+        {:ok,
+         do_rank(graph, seed, limit, restart, iterations, tolerance, exclude, langs, subjects)}
     end
+  end
+
+  @doc """
+  Rank for a FEP-7e9f `AmicCore.Request`.
+
+  Convenience wrapper that maps the request's fields onto `rank/3` options, so
+  callers holding a request never have to translate it by hand.
+  """
+  @spec rank_request(Graph.t(), AmicCore.Request.t(), keyword()) ::
+          {:ok, [{binary(), float()}]} | {:error, term()}
+  def rank_request(%Graph{} = graph, %AmicCore.Request{} = request, opts \\ []) do
+    opts =
+      opts
+      |> Keyword.put(:langs, request.languages)
+      |> Keyword.put(:subjects, request.subjects)
+      |> Keyword.put_new(:limit, @default_limit)
+
+    rank(graph, request.person_of_interest, opts)
   end
 
   defp valid_restart?(r), do: is_number(r) and r > 0.0 and r < 1.0
 
-  defp do_rank(graph, seed, limit, restart, iterations, tolerance, exclude, langs) do
+  defp do_rank(graph, seed, limit, restart, iterations, tolerance, exclude, langs, subjects) do
     seed_vector = %{seed => 1.0}
 
     scores =
@@ -76,6 +96,7 @@ defmodule AmicCore.Rank.Walk do
     |> Enum.reject(fn {actor, _score} -> MapSet.member?(excluded, actor) end)
     |> Enum.filter(fn {actor, _score} -> Graph.suggestable?(graph, actor) end)
     |> Enum.filter(fn {actor, _score} -> lang_match?(graph, actor, langs) end)
+    |> Enum.filter(fn {actor, _score} -> subject_match?(graph, actor, subjects) end)
     |> Enum.sort_by(fn {actor, score} -> {-score, actor} end)
     |> Enum.take(limit)
   end
@@ -86,6 +107,25 @@ defmodule AmicCore.Rank.Walk do
     case Map.get(graph.actors, actor) do
       nil -> false
       %Graph.Actor{langs: actor_langs} -> Enum.any?(actor_langs, &(&1 in langs))
+    end
+  end
+
+  # Subjects are a soft preference expressed as a filter: an actor with no
+  # topics at all is kept, because absence of a profile is not evidence of
+  # disinterest. Only an actor with a profile that misses every requested
+  # subject is dropped.
+  defp subject_match?(_graph, _actor, []), do: true
+
+  defp subject_match?(graph, actor, subjects) do
+    case Map.get(graph.actors, actor) do
+      nil ->
+        false
+
+      %Graph.Actor{topics: topics} when map_size(topics) == 0 ->
+        true
+
+      %Graph.Actor{topics: topics} ->
+        Enum.any?(subjects, &Map.has_key?(topics, &1))
     end
   end
 

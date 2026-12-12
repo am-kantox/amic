@@ -26,7 +26,8 @@ defmodule AmicNlp.MixProject do
   defp deps do
     [
       {:amic_core, in_umbrella: true},
-      {:jason, "~> 1.4"}
+      {:jason, "~> 1.4"},
+      {:req, "~> 0.5"}
     ]
   end
 end

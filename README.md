@@ -18,9 +18,10 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **0 — Skeleton** | Graph, ranking engine, scoring, synthetic fixtures, CLI | ✅ **Complete** |
 | **1 — Real ingest** | HTTP Signatures, depth-2 crawl, Postgres | ✅ **Complete** |
 | **2 — Semantic** | Language ID, LSA topic vectors, topic edges | ✅ **Complete** |
-| 3 — Multi-instance | Per-host limiters, robots.txt, opt-out registry | Not started |
-| 4 — JSON API | `GET /v1/suggestions`, `POST /v1/optout` | Not started |
-| 5 — Accelerators | Rust NIF for nightly graph analytics | Not started |
+| **3 — Specification** | FEP-7e9f, explicit request model, LLM plug | ✅ **Complete** |
+| 4 — Multi-instance | Per-host limiters, robots.txt, opt-out registry | Not started |
+| 5 — JSON API | `GET /v1/suggestions`, `POST /v1/optout` | Not started |
+| 6 — Accelerators | Rust NIF for nightly graph analytics | Not started |
 
 ---
 
@@ -29,19 +30,116 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 ```
 amic/
 ├── apps/
-│   ├── amic_core/         # pure domain: graph, ranking, scoring. No I/O.
-│   ├── amic_nlp/          # language ID, topic vectors, profiles
+│   ├── amic_core/         # pure domain: graph, ranking, scoring, request/suggestion
+│   ├── amic_nlp/          # language ID, topic vectors, profiles, LLM adapters
 │   ├── amic_activitypub/  # AP client + HTTP Signatures
 │   ├── amic_store/        # Ecto schemas, Postgres, graph loader
 │   ├── amic_crawl/        # frontier, rate limiter, crawler, Oban workers
 │   └── amic_cli/          # escript
-├── scripts/               # manual probes and demos (not in mix test)
-└── docs/PLAN.md
+├── docs/
+│   ├── PLAN.md
+│   └── fep/               # FEP-7e9f specification + JSON-LD context
+└── scripts/               # manual probes, demos, spec validation
 ```
 
 `amic_core` has no Ecto and no HTTP. It takes a graph snapshot and returns ranked
 suggestions, which keeps it property-testable and lets the ranking engine be swapped
 for a Rust NIF later without touching anything else.
+
+---
+
+## The specification (FEP-7e9f)
+
+`docs/fep/fep-7e9f.md` — *Federated subscription suggestions*. Written as a
+[Fediverse Enhancement Proposal](https://codeberg.org/fediverse/fep) so third
+parties can implement it independently.
+
+It defines:
+
+| Term | Purpose |
+|---|---|
+| `amic:Aggregator` | An actor other instances can address for suggestions |
+| `amic:SuggestionRequest` | Person of interest + languages + subjects |
+| `amic:SuggestionCollection` | Ranked suggestions with confidence and reasons |
+| `amic:OptOut` | Exclude an actor from all suggestions |
+
+**Combination rule: AND across criteria, OR within a criterion.**
+
+```
+(L = ∅ ∨ langs(a) ∩ L ≠ ∅) ∧ (S = ∅ ∨ subjects(a) ∩ S ≠ ∅)
+```
+
+An empty criterion is vacuously satisfied — never "match nothing". An actor with
+no subject profile satisfies the subject criterion, because absence of a profile
+is missing evidence rather than negative evidence.
+
+`scripts/check_spec.exs` extracts every JSON example from the spec and validates
+it, including the structural invariants stated in prose. A spec whose examples
+do not parse is worse than no spec, because implementers copy the examples.
+
+```bash
+mix run scripts/check_spec.exs
+# 7/7 examples valid.
+```
+
+### Request model (`AmicCore.Request`)
+
+A validating struct, so the rest of Amic never re-checks that `languages` is a
+list of valid BCP 47 tags. Invalid tags are **dropped, not rejected** — a client
+sending one bad tag should still get suggestions.
+
+```elixir
+{:ok, req} = AmicCore.Request.new(
+  person_of_interest: "https://mastodon.example/users/alice",
+  languages: ["ca", "en"],
+  subjects: ["rust"]
+)
+
+{:ok, candidates} = AmicCore.Rank.Walk.rank_request(graph, req)
+ranked = AmicCore.Score.rerank(graph, req.person_of_interest, candidates,
+                               subjects: req.subjects)
+coll = AmicCore.Suggestion.new(req.person_of_interest, ranked)
+```
+
+`AmicCore.Suggestion` enforces the spec's invariants: sorted by confidence,
+`totalItems` matches, confidence in `0.0..1.0`, non-empty reasons, and at most
+three suggestions per instance.
+
+### LLM plug (`AmicNlp.Llm`)
+
+A behaviour with **three adapters**:
+
+| Adapter | Purpose |
+|---|---|
+| `AmicNlp.Llm.Null` | Default. No LLM. Amic is fully functional with it. |
+| `AmicNlp.Llm.OpenAi` | Any OpenAI-compatible endpoint — OpenAI, Azure, Ollama, llama.cpp, vLLM |
+| *(your own)* | Implement the behaviour |
+
+```elixir
+# config/config.exs
+config :amic_nlp, :llm, AmicNlp.Llm.OpenAi
+config :amic_nlp, AmicNlp.Llm.OpenAi,
+  base_url: "http://localhost:11434/v1",
+  api_key: "ollama",
+  model: "llama3.2"
+```
+
+Every callback returns `{:ok, _}` or `{:error, _}` and never raises. The
+convenience wrappers degrade rather than fail:
+
+| Call | No LLM configured |
+|---|---|
+| `Llm.group_subjects/2` | single `"all"` bucket |
+| `Llm.summarise_group/2` | `{:ok, nil}` |
+| `Llm.analyse_profile/2` | `{:ok, []}` |
+
+**The LLM is used only for grouping and analysis, never ranking.** An LLM in the
+ranking path would make results non-reproducible, which the ranking engine's
+determinism contract forbids.
+
+`AmicNlp.Subjects` groups known terms locally by lexicon and only hands the
+unknown remainder to the LLM — so the common case costs no tokens.
+
 
 ---
 
@@ -327,16 +425,17 @@ change.
 mix test
 ```
 
-236 tests:
+350 tests:
 
 | Suite | Covers |
 |---|---|
-| `amic_core` (46) | graph construction, edge accumulation, reweighting, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping |
-| `amic_nlp` (57) | language detection across 7 languages, tokenisation (URLs, mentions, hashtags, unicode), topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence |
+| `amic_core` (108) | graph construction, edge accumulation, reweighting, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants (sorting, confidence normalisation, per-instance cap), request→suggestion end to end |
+| `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
 | `amic_store` (38) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, end-to-end text-to-suggestion — all against real Postgres |
 | `amic_crawl` (49) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
 | `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
 
 Tests that touch the database run against `amic_test` inside a sandbox transaction.
+`scripts/check_spec.exs` separately validates the 7 JSON examples in the FEP.
 

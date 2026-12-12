@@ -1,0 +1,52 @@
+{
+  "@context": {
+    "amic": "https://w3id.org/fep/7e9f#",
+
+    "Aggregator": "amic:Aggregator",
+    "SuggestionRequest": "amic:SuggestionRequest",
+    "SuggestionCollection": "amic:SuggestionCollection",
+    "Suggestion": "amic:Suggestion",
+    "OptOut": "amic:OptOut",
+
+    "personOfInterest": {
+      "@id": "amic:personOfInterest",
+      "@type": "@id"
+    },
+    "languages": {
+      "@id": "amic:languages",
+      "@container": "@set"
+    },
+    "subjects": {
+      "@id": "amic:subjects",
+      "@container": "@set"
+    },
+    "excludeBlocked": "amic:excludeBlocked",
+    "limit": "amic:limit",
+
+    "suggestion": {
+      "@id": "amic:suggestion",
+      "@type": "@id"
+    },
+    "reason": "amic:reason",
+    "confidence": "amic:confidence",
+    "aggregator": {
+      "@id": "amic:aggregator",
+      "@type": "@id"
+    },
+    "optedOut": "amic:optedOut",
+
+    "supportedLanguages": {
+      "@id": "amic:supportedLanguages",
+      "@container": "@set"
+    },
+    "supportedSubjects": {
+      "@id": "amic:supportedSubjects",
+      "@container": "@set"
+    },
+    "queryEndpoint": {
+      "@id": "amic:queryEndpoint",
+      "@type": "@id"
+    },
+    "vocabularyRevision": "amic:vocabularyRevision"
+  }
+}
