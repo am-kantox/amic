@@ -614,6 +614,34 @@ from **22.5s to 5.2s**, since the retries were pure waste.
 Also confirmed live: `robots.txt` blocked `social.remotelab.uk`, which the
 crawler correctly skipped rather than aborting.
 
+### The second bug: one busy host stopped the whole crawl
+
+A larger run (`scripts/live_crawl_large.exs`, 300 actors, depth 2) exposed a
+worse problem. The crawl stopped at `rate_limited` after 12 actors — because
+**any single throttled host ended the entire run**. With 34 hosts in play, the
+first busy one killed the crawl, so depth 2 was never reached.
+
+That is wrong twice over: a busy host says nothing about the other 33, and
+stopping on the first throttle means never getting past the first ring.
+
+Fixed by deferring the URL and continuing, rather than returning from the walk.
+`:rate_limited` and `:budget_exhausted` are no longer stop reasons; the crawl
+finishes and reports what it deferred.
+
+| | Before | After |
+|---|---|---|
+| stopped | `rate_limited` (aborted) | `exhausted` (completed) |
+| actors crawled | 12 | **22** |
+| blocked by robots | 1 | **6** |
+| deferred | 1 | 4 |
+
+The Oban worker now keys its snooze on a non-empty `deferred` list rather than
+on the stop reason, since a non-empty list is the real "come back later" signal.
+
+**Both bugs were invisible to the test suite.** They needed many hosts and real
+throttling to appear — which is the argument for live testing that fakes cannot
+replace.
+
 ---
 
 ## Design decisions worth knowing
@@ -899,7 +927,7 @@ change.
 mix test
 ```
 
-624 tests:
+625 tests:
 
 | Suite | Covers |
 |---|---|

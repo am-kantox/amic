@@ -30,13 +30,23 @@ defmodule AmicCrawl.Worker.CrawlActor do
     opts = crawl_opts(args)
 
     case Crawler.crawl(url, opts) do
-      {:ok, %{stopped: :rate_limited, deferred: deferred}} ->
-        # Reschedule rather than block. Oban applies backoff.
+      {:ok, %{deferred: [_ | _] = deferred} = result} ->
+        # Work remains: some URLs were deferred because their host was busy or
+        # over budget. Reschedule rather than block — Oban applies the backoff.
+        #
+        # This is keyed on `deferred` rather than on the stop reason: the crawl
+        # now finishes even when a host is throttled, so a non-empty deferred
+        # list is the real "come back later" signal.
+        Logger.info(
+          "amic: crawl deferred #{length(deferred)} URL(s) for #{url} " <>
+            "(actors=#{result.actors}, follows=#{result.follows})"
+        )
+
         {:snooze, snooze_seconds(length(deferred))}
 
-      {:ok, %{stopped: stopped} = result} ->
+      {:ok, result} ->
         Logger.info(
-          "amic: crawl #{stopped} for #{url} " <>
+          "amic: crawl #{result.stopped} for #{url} " <>
             "(actors=#{result.actors}, follows=#{result.follows})"
         )
 

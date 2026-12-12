@@ -204,9 +204,10 @@ defmodule AmicCrawl.CrawlerTest do
   end
 
   describe "rate limiting" do
-    test "defers rather than blocking when a host is busy" do
+    test "defers a throttled URL without stopping the crawl" do
       # One-token bucket on a single-host graph: the seed consumes the token, so
-      # the following-collection request is deferred rather than blocking.
+      # the following-collection request is deferred. The crawl must not end
+      # there — a busy host is not a reason to abandon the other URLs.
       start_supervised!({RateLimiter, name: :tight_limiter, rate: 0.0001, burst: 1}, id: :tight)
 
       assert {:ok, result} =
@@ -219,7 +220,34 @@ defmodule AmicCrawl.CrawlerTest do
                  max_depth: 2
                )
 
-      assert result.stopped == :rate_limited
+      assert result.stopped == :exhausted
+      assert result.deferred != []
+    end
+
+    test "a throttled host does not stop other hosts" do
+      # Two hosts: a.example is throttled to nothing, b.example is fine. The
+      # crawl must still reach b.example.
+      start_supervised!({RateLimiter, name: :mixed_limiter, rate: 1000.0, burst: 1000},
+        id: :mixed
+      )
+
+      :ok = RateLimiter.set_rate("a.example", 0.0000001, server: :mixed_limiter)
+
+      drain_mailbox()
+
+      assert {:ok, result} =
+               Crawler.crawl("https://a.example/alice",
+                 client: FakeClient,
+                 store: FakeStore,
+                 rate_limiter: :mixed_limiter,
+                 robots: :ignore,
+                 budget: :ignore,
+                 max_depth: 1
+               )
+
+      # alice was deferred, but the run continued and finished rather than
+      # stopping at the first throttled host.
+      assert result.stopped == :exhausted
       assert result.deferred != []
     end
   end
@@ -345,8 +373,10 @@ defmodule AmicCrawl.CrawlerTest do
         )
 
       # The seed consumes the single token; the following fetch is deferred
-      # rather than bursting, which is what a Crawl-delay asks for.
-      assert result.stopped == :rate_limited
+      # rather than bursting, which is what a Crawl-delay asks for. The crawl
+      # then finishes rather than stopping at the first throttle.
+      assert result.stopped == :exhausted
+      assert result.deferred != []
     end
   end
 
@@ -357,7 +387,7 @@ defmodule AmicCrawl.CrawlerTest do
       :ok
     end
 
-    test "stops with :budget_exhausted when the daily limit is spent" do
+    test "defers a host whose daily budget is spent, without stopping the crawl" do
       drain_mailbox()
 
       Application.put_env(:amic_crawl, :host_daily_limits, %{"a.example" => 0})
@@ -372,7 +402,9 @@ defmodule AmicCrawl.CrawlerTest do
                  max_depth: 1
                )
 
-      assert result.stopped == :budget_exhausted
+      # The spend host is deferred; the run finishes rather than ending at the
+      # first exhausted budget, so other hosts still get crawled.
+      assert result.stopped == :exhausted
       assert result.deferred != []
       refute_received {:upsert_actor, _}
     end

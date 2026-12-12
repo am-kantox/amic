@@ -32,7 +32,7 @@ defmodule AmicCrawl.Crawler do
           actors: non_neg_integer(),
           follows: non_neg_integer(),
           deferred: [String.t()],
-          stopped: :complete | :exhausted | :rate_limited
+          stopped: :exhausted
         }
 
   @doc """
@@ -91,14 +91,18 @@ defmodule AmicCrawl.Crawler do
             walk(frontier, %{state | blocked: state.blocked + 1}, ctx)
 
           not within_budget?(host, ctx) ->
+            # One host's budget is spent; other hosts are unaffected, so defer
+            # this URL and keep walking rather than ending the run.
             Logger.warning("amic: daily budget exhausted for #{host}")
-            {:ok, %{state | deferred: [url | state.deferred]}, :budget_exhausted}
+            walk(frontier, %{state | deferred: [url | state.deferred]}, ctx)
 
           true ->
             case RateLimiter.acquire(host, server: ctx.limiter) do
               {:error, :rate_limited, _retry_after} ->
-                # Do not block: record the URL and stop this pass.
-                {:ok, %{state | deferred: [url | state.deferred]}, :rate_limited}
+                # A busy host must not stall the whole crawl. Defer this URL and
+                # continue: with many hosts in play, stopping on the first busy
+                # one means never reaching depth 2.
+                walk(frontier, %{state | deferred: [url | state.deferred]}, ctx)
 
               :ok ->
                 case visit(url, depth, frontier, state, ctx) do
@@ -106,7 +110,9 @@ defmodule AmicCrawl.Crawler do
                     walk(frontier, state, ctx)
 
                   {:rate_limited, _id} ->
-                    {:ok, %{state | deferred: [url | state.deferred]}, :rate_limited}
+                    # Same reasoning: the follow-collection fetch was throttled,
+                    # but the actor itself is done and other hosts are free.
+                    walk(frontier, %{state | deferred: [url | state.deferred]}, ctx)
                 end
             end
         end
