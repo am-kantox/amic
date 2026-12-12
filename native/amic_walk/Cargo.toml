@@ -1,0 +1,19 @@
+[package]
+name = "amic_walk"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "amic_walk"
+crate-type = ["cdylib"]
+
+[dependencies]
+rustler = "0.39"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+# Rustler relies on unwinding to catch panics at the NIF boundary; `panic =
+# "abort"` would let a panic take down the whole BEAM node.
+panic = "unwind"

@@ -23,7 +23,8 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **5 — AP inbox** | Signature verification, inbox delivery, opt-out authorisation | ✅ **Complete** |
 | **6 — Politeness** | robots.txt, persistent cross-run budgets | ✅ **Complete** |
 | **7 — Profiling** | Adjacency indexes, mass pruning | ✅ **Complete** |
-| 8 — Accelerators | Rust NIF for the walk — now justified by measurement | Not started |
+| **8 — Rust NIF** | Walk implemented in Rust; measured and **not** enabled by default | ✅ **Complete** |
+| 9 — Rust graph store | Build once in Rust, query many times | Not started |
 
 ---
 
@@ -407,6 +408,43 @@ said would warrant a NIF.
 
 ---
 
+## The Rust NIF: built, measured, and deliberately not enabled
+
+`native/amic_walk` implements the walk in Rust behind `AmicCore.Rank.Nif`, with
+`AmicCore.Rank.Auto` selecting between engines.
+
+```bash
+mix amic.build_nif     # builds the crate and copies it into priv/
+```
+
+**It is correct.** `AutoTest` asserts the Rust and Elixir engines produce
+identical rankings, including domain filtering (opt-out, language, subjects).
+
+**It is not enabled by default, because it is slower.** The NIF computes the
+walk in **3.6 ms** where Elixir takes ~80 ms on a 20k-actor graph — a 20× win on
+the algorithm. But the graph has to cross the BEAM/NIF boundary on every call,
+and building 60k tuples in Elixir costs **~300 ms**:
+
+| Actors | Elixir | NIF | Winner |
+|---|---|---|---|
+| 1,000 | 18.6 ms | 1.1 ms | **NIF, 16×** |
+| 5,000 | 14.8 ms | 9.8 ms | NIF, 1.5× |
+| 10,000 | 36.5 ms | 38.5 ms | Elixir |
+| 20,000 | 23.6 ms | 77.9 ms | **Elixir, 3×** |
+
+The boundary dominates above ~2000 actors, so `:auto` stays on Elixir. Setting
+`:engine, :nif` forces the NIF and fails loudly if the library is missing.
+
+**What would actually work** is a Rust-*owned* graph store: build the CSR once,
+query it many times, never convert per call. That is a different architecture,
+not a drop-in accelerator, and is the natural next step if scale demands it.
+The NIF is kept because it is correct, tested, and is the foundation for that.
+
+This is the plan's own gate working as intended: profiling justified trying
+Rust, and measurement showed the specific shape Rust would have to take.
+
+---
+
 ## Design decisions worth knowing
 
 - **Elixir, not Rust.** The workload is network wait plus concurrency and backpressure,
@@ -690,11 +728,11 @@ change.
 mix test
 ```
 
-536 tests:
+553 tests:
 
 | Suite | Covers |
 |---|---|
-| `amic_core` (114) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off** (head preserved, tail-only disturbance, speed dial, determinism under pruning) |
+| `amic_core` (131) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off** (head preserved, tail-only disturbance, speed dial, determinism under pruning), **Rust/Elixir engine equivalence** (identical rankings, domain filtering on both paths, error parity, determinism) |
 | `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
 | `amic_store` (65) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets** (accumulation across runs, per-host and per-day isolation, refused requests not inflating the count, overrides), end-to-end text-to-suggestion — all against real Postgres |
