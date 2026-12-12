@@ -67,7 +67,8 @@ defmodule AmicStore.GraphLoader do
         {:error, :not_found}
 
       actor ->
-        ids = expand([actor.id], depth, MapSet.new())
+        # The seed is always included, even at depth 0.
+        ids = MapSet.put(expand([actor.id], depth, MapSet.new()), actor.id)
 
         actors =
           Repo.all(from(a in Actor, where: a.id in ^MapSet.to_list(ids)))
@@ -84,23 +85,31 @@ defmodule AmicStore.GraphLoader do
     end
   end
 
-  defp expand(_frontier, 0, seen), do: seen
-
+  # Breadth-first expansion over follows in both directions.
+  #
+  # `depth` is the number of hops still permitted. Every call adds the current
+  # frontier to `seen`; when no hops remain we stop, otherwise we discover the
+  # next ring and recurse. This makes `load_neighbourhood(seed, 1)` return the
+  # seed plus its direct neighbours.
   defp expand(frontier, depth, seen) do
     fresh = Enum.reject(frontier, &MapSet.member?(seen, &1))
     seen = Enum.reduce(fresh, seen, &MapSet.put(&2, &1))
 
-    next =
-      Repo.all(
-        from(f in Follow,
-          where: f.follower_id in ^fresh or f.followee_id in ^fresh,
-          select: {f.follower_id, f.followee_id}
+    if depth <= 0 or fresh == [] do
+      seen
+    else
+      next =
+        Repo.all(
+          from(f in Follow,
+            where: f.follower_id in ^fresh or f.followee_id in ^fresh,
+            select: {f.follower_id, f.followee_id}
+          )
         )
-      )
-      |> Enum.flat_map(fn {a, b} -> [a, b] end)
-      |> Enum.uniq()
+        |> Enum.flat_map(fn {a, b} -> [a, b] end)
+        |> Enum.uniq()
 
-    expand(next, depth - 1, seen)
+      expand(next, depth - 1, seen)
+    end
   end
 
   defp build(actors, follows) do

@@ -1,12 +1,20 @@
 import Config
 
-if config_env() == :test do
-  config :amic_store, AmicStore.Repo,
-    database: System.get_env("AMIC_TEST_DB_NAME", "amic_test"),
-    username: System.get_env("AMIC_DB_USER", "postgres"),
-    password: System.get_env("AMIC_DB_PASS", "postgres"),
-    hostname: System.get_env("AMIC_DB_HOST", "localhost"),
-    port: String.to_integer(System.get_env("AMIC_DB_PORT", "5432")),
-    pool: Ecto.Adapters.SQL.Sandbox,
-    pool_size: 10
-end
+config :amic_store, AmicStore.Repo,
+  database: System.get_env("AMIC_TEST_DB_NAME", "amic_test"),
+  username: System.get_env("AMIC_DB_USER", "postgres"),
+  password: System.get_env("AMIC_DB_PASS", "postgres"),
+  hostname: System.get_env("AMIC_DB_HOST", "localhost"),
+  port: String.to_integer(System.get_env("AMIC_DB_PORT", "5432")),
+  pool: Ecto.Adapters.SQL.Sandbox,
+  pool_size: 10
+
+# Oban runs in `testing: :manual` so jobs are executed explicitly with
+# Oban.Testing rather than by a scheduler.
+config :amic_crawl, start_oban: true
+
+config :amic_crawl, Oban,
+  repo: AmicStore.Repo,
+  queues: false,
+  plugins: false,
+  testing: :manual

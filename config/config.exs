@@ -14,6 +14,17 @@ config :amic_crawl,
   rate_limit_per_host: String.to_float(System.get_env("AMIC_RATE_PER_HOST", "1.0")),
   burst_per_host: String.to_integer(System.get_env("AMIC_BURST_PER_HOST", "3")),
   max_depth: String.to_integer(System.get_env("AMIC_MAX_DEPTH", "2")),
-  max_actors: String.to_integer(System.get_env("AMIC_MAX_ACTORS", "500"))
+  max_actors: String.to_integer(System.get_env("AMIC_MAX_ACTORS", "500")),
+  start_oban: true
+
+config :amic_crawl, Oban,
+  repo: AmicStore.Repo,
+  queues: [crawl_default: 5],
+  plugins: [
+    {Oban.Plugins.Pruner, max_age: 60 * 60 * 24 * 7},
+    {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)}
+  ]
 
 config :logger, level: :info
+
+import_config "#{config_env()}.exs"

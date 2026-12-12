@@ -171,7 +171,38 @@ seam that keeps `amic_core` free of Ecto: it reads rows, projects them into plai
 and hands the result to the ranking engine.
 
 `load_neighbourhood/2` walks out N hops in both directions, so the ranking sees co-follows
-(which need inbound edges) as well as subscriptions.
+(which need inbound edges) as well as subscriptions. `depth` is the number of hops: depth 0
+returns the seed alone, depth 1 the seed plus direct neighbours.
+
+### Durable jobs (`AmicCrawl.Worker.CrawlActor`)
+
+Crawls run as Oban jobs, so a node dying mid-crawl retries rather than losing work.
+
+**Queue partitioning.** Jobs are enqueued on a queue derived from the actor's host
+(`crawl_mastodon_social`), so a slow instance cannot starve the others. `queue_for/1` is
+the single place that mapping lives.
+
+**Snooze, never block.** When the rate limiter refuses, the worker returns
+`{:snooze, seconds}` and lets Oban's scheduler do the waiting.
+
+```bash
+./amic_cli crawl --seed https://mastodon.social/users/alice --enqueue
+```
+
+Without `--enqueue` the crawl runs synchronously — handy for a one-off, but not durable.
+
+### Databases
+
+```bash
+createdb amic_dev && createdb amic_test
+mix ecto.migrate
+MIX_ENV=test mix ecto.migrate
+```
+
+Connection settings come from `AMIC_DB_*` environment variables, defaulting to
+`postgres/postgres@localhost`. Tests run against `amic_test` inside a sandbox
+transaction, so they roll back and leave no residue.
+
 
 ---
 
@@ -181,12 +212,15 @@ and hands the result to the ranking engine.
 mix test
 ```
 
-115 tests:
+151 tests:
 
 | Suite | Covers |
 |---|---|
 | `amic_core` (46) | graph construction, edge accumulation, reweighting, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
-| `amic_crawl` (25) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience |
+| `amic_store` (20) | changeset validation, uniqueness constraints, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics — all against real Postgres |
+| `amic_crawl` (39) | rate limiter burst/refill/independence, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, Oban worker queue partitioning, job building, snooze-on-throttle, uniqueness |
 | `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
+
+Tests that touch the database run against `amic_test` inside a sandbox transaction.
 

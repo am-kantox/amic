@@ -157,23 +157,44 @@ defmodule AmicCli do
       max_depth = opts |> Map.get("depth", "2") |> String.to_integer()
       max_actors = opts |> Map.get("max-actors", "500") |> String.to_integer()
 
-      IO.puts("Crawling from #{seed} (depth #{max_depth}, max #{max_actors} actors)...")
-
-      case AmicCrawl.Crawler.crawl(seed, max_depth: max_depth, max_actors: max_actors) do
-        {:ok, result} ->
-          IO.puts("\nCrawl #{result.stopped}.")
-          IO.puts("  actors persisted:  #{result.actors}")
-          IO.puts("  follows persisted: #{result.follows}")
-
-          if result.deferred != [] do
-            IO.puts("  deferred (rate limited): #{length(result.deferred)}")
-          end
-
-          :ok
-
-        {:error, reason} ->
-          {:error, "crawl failed: #{inspect(reason)}"}
+      if Map.get(opts, "enqueue") == "true" do
+        enqueue_crawl(seed, max_depth: max_depth, max_actors: max_actors)
+      else
+        run_crawl(seed, max_depth: max_depth, max_actors: max_actors)
       end
+    end
+  end
+
+  # Synchronous crawl: useful for a one-off, but not durable.
+  defp run_crawl(seed, opts) do
+    IO.puts("Crawling from #{seed} (depth #{opts[:max_depth]}, max #{opts[:max_actors]})...")
+
+    case AmicCrawl.Crawler.crawl(seed, opts) do
+      {:ok, result} ->
+        IO.puts("\nCrawl #{result.stopped}.")
+        IO.puts("  actors persisted:  #{result.actors}")
+        IO.puts("  follows persisted: #{result.follows}")
+
+        if result.deferred != [] do
+          IO.puts("  deferred (rate limited): #{length(result.deferred)}")
+        end
+
+        :ok
+
+      {:error, reason} ->
+        {:error, "crawl failed: #{inspect(reason)}"}
+    end
+  end
+
+  # Durable crawl: hands the work to Oban, which retries and resumes.
+  defp enqueue_crawl(seed, opts) do
+    case seed |> AmicCrawl.Worker.CrawlActor.new_job(opts) |> Oban.insert() do
+      {:ok, job} ->
+        IO.puts("Enqueued #{job.worker} for #{seed} on queue #{job.queue}.")
+        :ok
+
+      {:error, reason} ->
+        {:error, "could not enqueue crawl: #{inspect(reason)}"}
     end
   end
 
