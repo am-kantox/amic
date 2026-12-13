@@ -104,22 +104,55 @@ defmodule AmicCli do
          {:ok, from} <- fetch(opts, "from"),
          {:ok, to} <- fetch(opts, "to"),
          {:ok, graph} <- load_graph(path) do
-      case Map.get(graph.edges, {from, to}) do
-        nil ->
-          IO.puts("No direct edge #{from} -> #{to}.")
-
-        edge ->
-          IO.puts("#{from} -> #{to}")
-          IO.puts("  weight: #{Float.round(edge.weight, 4)}")
-
-          edge.layers
-          |> Enum.sort_by(fn {layer, _} -> to_string(layer) end)
-          |> Enum.each(fn {layer, w} ->
-            IO.puts("  #{layer}: #{Float.round(w, 4)}")
-          end)
-      end
-
+      print_direct_edge(graph, from, to)
+      print_path(graph, from, to)
       :ok
+    end
+  end
+
+  defp print_direct_edge(graph, from, to) do
+    case Map.get(graph.edges, {from, to}) do
+      nil ->
+        IO.puts("No direct edge #{from} -> #{to}.")
+
+      edge ->
+        IO.puts("#{from} -> #{to}")
+        IO.puts("  weight: #{Float.round(edge.weight, 4)}")
+
+        edge.layers
+        |> Enum.sort_by(fn {layer, _} -> to_string(layer) end)
+        |> Enum.each(fn {layer, w} ->
+          IO.puts("  #{layer}: #{Float.round(w, 4)}")
+        end)
+    end
+  end
+
+  # "How are these two connected?" — the weighted shortest path, which is often
+  # more informative than the direct edge (there may not be one).
+  defp print_path(graph, from, to) do
+    case AmicCore.Graph.Paths.find(graph, from, to) do
+      {:ok, %{hops: []}} ->
+        IO.puts("\n#{from} and #{to} are the same actor.")
+
+      {:ok, path} ->
+        IO.puts("\nShortest weighted path (#{path.length} hop(s)):")
+        IO.puts("  #{AmicCore.Graph.Paths.format(path)}")
+
+        Enum.each(path.hops, fn hop ->
+          layers =
+            hop.layers
+            |> Enum.sort_by(fn {layer, _} -> to_string(layer) end)
+            |> Enum.map_join(", ", fn {layer, w} -> "#{layer} #{Float.round(w, 2)}" end)
+
+          suffix = if layers == "", do: "", else: " [#{layers}]"
+          IO.puts("    #{hop.from} -> #{hop.to}  (#{Float.round(hop.weight, 3)})#{suffix}")
+        end)
+
+      {:error, :no_path} ->
+        IO.puts("\nNo path between them in this graph.")
+
+      {:error, :unknown_actor} ->
+        IO.puts("\nOne of them is not in the graph.")
     end
   end
 

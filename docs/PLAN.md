@@ -264,35 +264,53 @@ behind the `AmicCrawl.Store` behaviour, mirroring the injected client.
 
 ## 8. Ideas worth building
 
-1. **"Why not" / negative explanations** — report why an account was *excluded* (`blocked`,
-   `opted out`, `same instance`). Debuggability is a feature.
-2. **Bridges / echo-chamber breaking** — deliberately suggest accounts with high betweenness
-   and low overlap with your current follows, connecting otherwise-disconnected clusters.
-   The most interesting thing Amic could do that no existing tool does. **Candidate headline
-   feature.**
-3. **Reciprocity-aware suggestions** — "they follow you but you don't follow back". Highest
-   conversion suggestion type that exists.
-4. **Instance health as a ranking input** — down-rank actors on instances with high
-   defederation churn / low uptime.
-5. **Explainable by construction** — top contributing paths from the walk.
-6. **Deterministic, seeded ranking** — same inputs → same output; diffable week to week,
-   cacheable.
-7. **Federated Amic** — instances exchange *derived* graph summaries (topic vectors, not raw
-   follows) over ActivityPub itself. v2+, but keep the schema compatible.
-8. **`amic explain alice bob`** — shortest high-weight path between two actors. Debugging
-   *and* fun.
-9. **Opt-out via ActivityPub** — publish an `amic` extension property in your actor document.
-10. **Never suggest accounts already followed or blocked** — obvious, yet the #1 bug in every
-    recommender. Explicitly tested.
+Status as of the last phase. The plan proposed these; this is what happened.
+
+| # | Idea | Status |
+|---|---|---|
+| 1 | **"Why not" / negative explanations** | ✅ **Built** — `AmicCore.Explain`, `amic why-not`, `GET /v1/why-not/:ap_id/:actor`. Eleven distinct reasons, ordered most-fundamental first. |
+| 2 | **Bridges / echo-chamber breaking** | ✅ **Built** — `AmicCore.Bridge` over `AmicCore.Graph.Betweenness`. High betweenness × low overlap. `amic bridges`, `POST /v1/bridges`. |
+| 3 | **Reciprocity-aware suggestions** | ✅ **Built** — `AmicCore.Reciprocity`. One-way inbound follows, with interaction and subject tiebreakers. `amic reciprocal`, `POST /v1/reciprocal`. |
+| 4 | **Instance health as a ranking input** | ❌ **Not built** — no instance-health signal exists. |
+| 5 | **Explainable by construction** | ✅ **Built** — `AmicCore.Score` emits reasons from the contributing signals; `Explain` covers the negative case. |
+| 6 | **Deterministic, seeded ranking** | ✅ **Built** — sorted traversal, fixed-stride sampling in betweenness, and `WalkPerformanceTest` pinning the pruning trade-off. |
+| 7 | **Federated Amic** | ❌ **Not built** — v2+ by design; the schema was kept compatible. |
+| 8 | **`amic explain alice bob`** | ✅ **Built** — `AmicCore.Graph.Paths` (weighted Dijkstra over inverted weights), rendered by `amic explain`. Prefers a strong multi-hop route over a weak shortcut. |
+| 9 | **Opt-out via ActivityPub** | ✅ **Built** — `amic:OptOut` in FEP-7e9f, enforced on the inbox with signature checking, plus a first-class registry. |
+| 10 | **Never suggest accounts already followed or blocked** | ✅ **Built** — `Graph.suggestable?/2` plus the `:already_followed` filter, both explicitly tested. |
+
+### What is genuinely outstanding
+
+- **Instance health as a ranking input** (#4) — the one idea never started.
+- **Federated Amic** (#7) — deliberately deferred.
+- **Rust-owned graph store** — postponed by decision; the NIF measurements showed
+  it is the only shape where Rust wins, but the Elixir engine is fast enough at
+  current scale.
 
 ---
 
 ## 9. Risks
 
-| Risk | Mitigation |
-|---|---|
-| HTTP Signatures fiddly, instances 403 | Phase 1 spike; test 3 real instances early |
-| Postgres graph queries slow at 50M edges | Recursive CTE benchmarks in Phase 2; Rust batch job is the escape hatch |
-| Embedding API cost | Local model via NIF, or LSA topic vectors as cheap fallback (v1 choice) |
-| Ethical blowback from crawling | All of §6 + public opt-out page from day one |
-| Scope creep into a full Fediverse client | `amic_core` stays pure; API is read-only |
+| Risk | Mitigation | Outcome |
+|---|---|---|
+| HTTP Signatures fiddly, instances 403 | Phase 1 spike; test 3 real instances early | **Realised.** fosstodon accepted; mastodon.social and hachyderm rejected on `keyId` discovery, not signing. Documented as a deployment concern. |
+| Postgres graph queries slow at 50M edges | Recursive CTE benchmarks in Phase 2; Rust batch job is the escape hatch | **Not yet exercised** — no corpus near that size. |
+| Embedding API cost | Local model via NIF, or LSA topic vectors as cheap fallback (v1 choice) | **Avoided** — lexicon-based topic vectors, no external calls. |
+| Ethical blowback from crawling | All of §6 + public opt-out page from day one | **Mitigated** — robots.txt honoured (6 real blocks observed live), per-host limits, daily budgets, signature-verified opt-out. |
+| Scope creep into a full Fediverse client | `amic_core` stays pure; API is read-only | **Held** — `amic_core` has no Ecto and no HTTP. |
+
+### Risks that materialised which the plan did not anticipate
+
+1. **Req retrying 5xx.** The HTTP client retried `503`s by default, hammering
+   servers already struggling — the opposite of the project's purpose. Found
+   only by a live crawl; fixed with `retry: false`.
+2. **One throttled host stopping the whole crawl.** Any single rate-limited host
+   ended the run, so depth 2 was never reached. Found only by a multi-host live
+   crawl; fixed by deferring and continuing.
+3. **Silent persistence failure.** `function_exported?/3` returns false for an
+   unloaded module, so the first deferred-queue implementation wrote nothing and
+   reported no error.
+
+All three were invisible to 600+ passing tests. Fakes reproduce the *shape* of
+failure but not its *distribution*.
+
