@@ -27,7 +27,8 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **9 — Observability** | Budget visibility, CI benchmarks | ✅ **Complete** |
 | **10 — Bridges** | Betweenness centrality, echo-chamber-breaking suggestions | ✅ **Complete** |
 | **11 — Live crawl** | First real crawl; found and fixed a politeness bug | ✅ **Complete** |
-| 12 — Rust graph store | Build once in Rust, query many times | Postponed |
+| **12 — Resumable crawls** | Persisted deferred URLs, exponential backoff | ✅ **Complete** |
+| 13 — Rust graph store | Build once in Rust, query many times | Postponed |
 
 ---
 
@@ -644,6 +645,41 @@ replace.
 
 ---
 
+## Resumable crawls
+
+A crawl defers a URL when its host is rate limited or over budget. Before this,
+that work was simply **lost**: the crawl reported what it skipped and then
+forgot it, so a large crawl never finished — it repeatedly reached the same wall
+and reported the same deferrals.
+
+`AmicStore.DeferredQueue` closes the loop. Deferred URLs survive the process, so
+an Oban worker that snoozes and restarts finds the work still waiting.
+
+| Behaviour | Detail |
+|---|---|
+| Uniqueness | `(url, seed)` — the same URL can be deferred by two crawl roots |
+| Backoff | 60s, 120s, 240s … capped at a day |
+| Resume | A crawl seeds its frontier from `due_urls/2` before walking |
+| Resolution | A successful fetch removes the URL from the queue |
+
+```elixir
+# Persisted automatically; opt out per crawl:
+Crawler.crawl(seed, persist_deferred: false, resume: false)
+```
+
+Verified live: a 300-actor depth-2 crawl deferred 4 URLs, and all 4 were
+persisted and waiting for the next run.
+
+### A bug this exposed
+
+`function_exported?/3` returns `false` for a module that has not been loaded
+yet, so the first version silently disabled persistence — the crawl recorded
+deferrals in memory and wrote nothing. Caught by the round-trip test; fixed with
+`Code.ensure_loaded?/1` first. Worth noting because it fails *silently*: no
+error, no warning, just a feature that does nothing.
+
+---
+
 ## Design decisions worth knowing
 
 - **Elixir, not Rust.** The workload is network wait plus concurrency and backpressure,
@@ -927,7 +963,7 @@ change.
 mix test
 ```
 
-625 tests:
+648 tests:
 
 | Suite | Covers |
 |---|---|
@@ -935,7 +971,7 @@ mix test
 | `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
 | `amic_store` (77) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets** (accumulation across runs, per-host and per-day isolation, refused requests not inflating the count, overrides, **status/report/summary visibility**), end-to-end text-to-suggestion — all against real Postgres |
-| `amic_crawl` (106) | rate limiter burst/refill/independence, **per-host rate overrides**, frontier depth and per-host budgets, crawler traversal, depth bounding, rate-limit deferral, store failure resilience, **robots.txt parsing** (groups, precedence, wildcards, anchors, crawl-delay), **robots enforcement** (skip disallowed, fail closed on error), **Crawl-delay applied to the limiter**, **budget enforcement**, robots cache hit/miss/expiry, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
+| `amic_crawl` (113) | rate limiter burst/refill/independence, **per-host rate overrides**, frontier depth and per-host budgets, crawler traversal, depth bounding, **deferral without stalling**, store failure resilience, **robots.txt parsing** (groups, precedence, wildcards, anchors, crawl-delay), **robots enforcement** (skip disallowed, fail closed on error), **Crawl-delay applied to the limiter**, **budget enforcement**, **resume from the deferred queue**, robots cache hit/miss/expiry, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
 | `amic_api` (100) | every HTTP endpoint, language/subject filtering, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification (valid, tampered body, wrong key, unfetchable key, missing header), **Date validation**, **key cache** (hit, miss, failure not cached, expiry, clear), **budget endpoints**, delivery success and failure |
 | `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
 

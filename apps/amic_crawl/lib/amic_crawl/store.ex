@@ -26,4 +26,27 @@ defmodule AmicCrawl.Store do
   (a stub is created and filled in later).
   """
   @callback insert_follow(String.t(), String.t()) :: :ok | {:error, term()}
+
+  @doc """
+  Persist a URL that could not be fetched yet.
+
+  Optional: a store that does not implement it simply loses deferred work, which
+  is the behaviour before this callback existed. `AmicCrawl.Store.Ecto` persists
+  it so a crawl can resume.
+  """
+  @callback defer_url(String.t(), String.t(), keyword()) :: :ok | {:error, term()}
+
+  @doc """
+  URLs for `seed` that are due to be retried.
+
+  Returns `[%{url: url, depth: depth}]`.
+  """
+  @callback due_urls(String.t(), keyword()) :: [%{url: String.t(), depth: non_neg_integer()}]
+
+  @doc """
+  Remove a URL from the deferred queue, having fetched it.
+  """
+  @callback resolve_url(String.t(), String.t()) :: :ok
+
+  @optional_callbacks defer_url: 3, due_urls: 2, resolve_url: 2
 end

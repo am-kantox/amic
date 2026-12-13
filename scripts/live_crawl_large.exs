@@ -70,6 +70,7 @@ Repo.delete_all(Follow)
 Repo.delete_all(Actor)
 Repo.delete_all(AmicStore.CrawlBudgetEntry)
 Repo.delete_all(AmicStore.OptOutEntry)
+Repo.delete_all(AmicStore.DeferredUrl)
 
 started = System.monotonic_time(:millisecond)
 
@@ -122,6 +123,9 @@ CrawlBudget.report()
 |> Enum.each(fn row ->
   IO.puts("  #{String.pad_trailing(row.host, 34)} #{row.used}/#{row.limit}")
 end)
+
+IO.puts("\n=== deferred queue ===")
+IO.puts("  pending: #{AmicStore.DeferredQueue.pending(seed)}")
 
 IO.puts("\n=== graph ===")
 

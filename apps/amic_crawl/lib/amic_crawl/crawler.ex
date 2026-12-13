@@ -50,14 +50,18 @@ defmodule AmicCrawl.Crawler do
   """
   @spec crawl(String.t(), keyword()) :: {:ok, result()} | {:error, term()}
   def crawl(seed_url, opts \\ []) do
+    store = Keyword.get(opts, :store, AmicCrawl.Store.Ecto)
+
     ctx = %{
       client: Keyword.get(opts, :client, Client),
-      store: Keyword.get(opts, :store, AmicCrawl.Store.Ecto),
+      store: store,
       limiter: Keyword.get(opts, :rate_limiter, RateLimiter),
       client_opts: Keyword.get(opts, :signing, []),
       robots: Keyword.get(opts, :robots, :enforce),
       robots_opts: Keyword.get(opts, :robots_opts, []),
-      budget: Keyword.get(opts, :budget, :enforce)
+      budget: Keyword.get(opts, :budget, :enforce),
+      persist_deferred: Keyword.get(opts, :persist_deferred, true),
+      seed: seed_url
     }
 
     frontier =
@@ -66,12 +70,28 @@ defmodule AmicCrawl.Crawler do
         max_actors: Keyword.get(opts, :max_actors, 500),
         max_requests_per_host: Keyword.get(opts, :max_requests_per_host, 100)
       )
+      |> enqueue_deferred(store, seed_url, opts)
 
     state = %{actors: 0, follows: 0, deferred: [], blocked: 0}
 
     case walk(frontier, state, ctx) do
       {:ok, state, stopped} -> {:ok, Map.put(state, :stopped, stopped)}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Resume work a previous run deferred, so a crawl finishes rather than
+  # repeatedly reaching the same wall.
+  defp enqueue_deferred(frontier, store, seed, opts) do
+    if Keyword.get(opts, :resume, true) and can_resume?(store) do
+      store.due_urls(seed, limit: Keyword.get(opts, :resume_limit, 100))
+      |> Enum.reduce(frontier, fn %{url: url, depth: depth}, acc ->
+        # `push` enqueues at depth + 1, so pass depth - 1 to preserve the
+        # original depth.
+        Frontier.push(acc, [url], max(depth - 1, 0))
+      end)
+    else
+      frontier
     end
   end
 
@@ -94,7 +114,7 @@ defmodule AmicCrawl.Crawler do
             # One host's budget is spent; other hosts are unaffected, so defer
             # this URL and keep walking rather than ending the run.
             Logger.warning("amic: daily budget exhausted for #{host}")
-            walk(frontier, %{state | deferred: [url | state.deferred]}, ctx)
+            walk(frontier, defer(state, url, depth, "budget_exhausted", ctx), ctx)
 
           true ->
             case RateLimiter.acquire(host, server: ctx.limiter) do
@@ -102,7 +122,7 @@ defmodule AmicCrawl.Crawler do
                 # A busy host must not stall the whole crawl. Defer this URL and
                 # continue: with many hosts in play, stopping on the first busy
                 # one means never reaching depth 2.
-                walk(frontier, %{state | deferred: [url | state.deferred]}, ctx)
+                walk(frontier, defer(state, url, depth, "rate_limited", ctx), ctx)
 
               :ok ->
                 case visit(url, depth, frontier, state, ctx) do
@@ -112,11 +132,32 @@ defmodule AmicCrawl.Crawler do
                   {:rate_limited, _id} ->
                     # Same reasoning: the follow-collection fetch was throttled,
                     # but the actor itself is done and other hosts are free.
-                    walk(frontier, %{state | deferred: [url | state.deferred]}, ctx)
+                    walk(frontier, defer(state, url, depth, "rate_limited", ctx), ctx)
                 end
             end
         end
     end
+  end
+
+  # Record a deferral in state, and persist it so the next run can resume.
+  #
+  # Without persistence the crawl reports what it skipped and then forgets it,
+  # so a large crawl never finishes — it repeatedly reaches the same wall.
+  defp defer(state, url, depth, reason, ctx) do
+    if ctx.persist_deferred and can_persist?(ctx.store) do
+      case ctx.store.defer_url(url, ctx.seed, depth: depth, reason: reason) do
+        :ok -> :ok
+        {:error, error} -> Logger.warning("amic: could not persist deferral: #{inspect(error)}")
+      end
+    end
+
+    %{state | deferred: [url | state.deferred]}
+  end
+
+  # `function_exported?/3` returns false for a module that has not been loaded
+  # yet, which silently disabled persistence. `Code.ensure_loaded?/1` first.
+  defp can_persist?(store) do
+    Code.ensure_loaded?(store) and function_exported?(store, :defer_url, 3)
   end
 
   # robots.txt is advisory for ActivityPub in the letter of the protocol, but an
@@ -173,6 +214,8 @@ defmodule AmicCrawl.Crawler do
   defp visit(url, depth, frontier, state, ctx) do
     case ctx.client.fetch_actor(url, ctx.client_opts) do
       {:ok, doc} ->
+        # Fetched successfully: if this URL was previously deferred, it is done.
+        resolve_deferred(url, ctx)
         state = persist_actor(doc, state, ctx)
 
         # Do not spend a request on the following collection when the frontier
@@ -188,6 +231,22 @@ defmodule AmicCrawl.Crawler do
         Logger.warning("amic: could not fetch actor #{url}: #{inspect(reason)}")
         {:ok, frontier, state}
     end
+  end
+
+  defp resolve_deferred(url, ctx) do
+    if ctx.persist_deferred and can_resolve?(ctx.store) do
+      ctx.store.resolve_url(url, ctx.seed)
+    end
+
+    :ok
+  end
+
+  defp can_resume?(store) do
+    Code.ensure_loaded?(store) and function_exported?(store, :due_urls, 2)
+  end
+
+  defp can_resolve?(store) do
+    Code.ensure_loaded?(store) and function_exported?(store, :resolve_url, 2)
   end
 
   defp collect_follows(doc, depth, frontier, state, ctx, url) do

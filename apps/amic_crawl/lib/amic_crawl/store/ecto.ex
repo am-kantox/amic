@@ -18,7 +18,16 @@ defmodule AmicCrawl.Store.Ecto do
   import Ecto.Query
 
   alias AmicCrawl.Frontier
-  alias AmicStore.{Actor, ActorTopic, Follow, Post, Repo}
+  alias AmicStore.{Actor, ActorTopic, DeferredQueue, Follow, Post, Repo}
+
+  @impl true
+  def defer_url(url, seed, opts), do: DeferredQueue.push(url, seed, opts)
+
+  @impl true
+  def due_urls(seed, opts), do: DeferredQueue.due(seed, opts)
+
+  @impl true
+  def resolve_url(url, seed), do: DeferredQueue.resolve(url, seed)
 
   @impl true
   def upsert_actor(doc) do
