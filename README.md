@@ -28,7 +28,8 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **10 — Bridges** | Betweenness centrality, echo-chamber-breaking suggestions | ✅ **Complete** |
 | **11 — Live crawl** | First real crawl; found and fixed a politeness bug | ✅ **Complete** |
 | **12 — Resumable crawls** | Persisted deferred URLs, exponential backoff | ✅ **Complete** |
-| 13 — Rust graph store | Build once in Rust, query many times | Postponed |
+| **13 — Reciprocity** | Accounts that follow you but you do not follow back | ✅ **Complete** |
+| 14 — Rust graph store | Build once in Rust, query many times | Postponed |
 
 ---
 
@@ -680,6 +681,47 @@ error, no warning, just a feature that does nothing.
 
 ---
 
+## Reciprocity: they already follow you
+
+The cheapest and highest-conversion suggestion type there is. The person has
+already subscribed to you, so the only question is whether you noticed. No graph
+walk, no topic model, no inference — the edge exists, it just points one way.
+
+```bash
+./amic_cli db-reciprocal --user https://a.example/seed
+```
+
+```
+Reciprocal follows for https://a.example/seed (they follow you, you do not follow back):
+
+  1. https://b.example/follower  (score 1.0)
+       - follows you, but you do not follow back
+```
+
+```
+POST /v1/reciprocal    body: amic:SuggestionRequest -> amic:SuggestionCollection
+```
+
+### Ordering
+
+Every candidate has the base signal (they follow you). Beyond that:
+
+1. **interaction** — replies, boosts, mentions. Stronger than a bare follow.
+2. **shared subjects** — a mild tiebreaker so the list is not arbitrary.
+
+### Why it is separate from the main ranking
+
+`AmicCore.Score` weights mutual subscriptions highly, but a one-way inbound
+follow is a *different* signal: not "you have things in common" but "they
+already chose you". Mixing it into the same weighted sum would bury it under
+weaker signals from accounts with no relationship at all.
+
+Note that `AmicCore.Reciprocity` computes cosine locally rather than calling
+`AmicNlp.Topic`: `amic_core` is the bottom of the dependency graph and must not
+depend on the NLP layer.
+
+---
+
 ## Design decisions worth knowing
 
 - **Elixir, not Rust.** The workload is network wait plus concurrency and backpressure,
@@ -963,11 +1005,11 @@ change.
 mix test
 ```
 
-648 tests:
+673 tests:
 
 | Suite | Covers |
 |---|---|
-| `amic_core` (179) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off**, **Rust/Elixir engine equivalence**, **benchmark budgets**, **betweenness** (cluster connectors, path/star graphs, determinism), **bridges** (connector surfaced, overlap threshold, filtering, reasons), **community fixture** |
+| `amic_core` (198) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off**, **Rust/Elixir engine equivalence**, **benchmark budgets**, **betweenness**, **bridges**, **reciprocity** (one-way followers surfaced, mutuals excluded, interaction and subject tiebreakers, filtering), **community fixture** |
 | `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
 | `amic_store` (77) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets** (accumulation across runs, per-host and per-day isolation, refused requests not inflating the count, overrides, **status/report/summary visibility**), end-to-end text-to-suggestion — all against real Postgres |

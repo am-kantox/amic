@@ -49,22 +49,26 @@ defmodule AmicCli do
   def run(["budget" | rest]), do: budget(rest)
   def run(["bridges" | rest]), do: bridges(rest)
   def run(["db-bridges" | rest]), do: db_bridges(rest)
+  def run(["reciprocal" | rest]), do: reciprocal(rest)
+  def run(["db-reciprocal" | rest]), do: db_reciprocal(rest)
   def run([]), do: {:error, usage()}
   def run([other | _]), do: {:error, "unknown command #{inspect(other)}\n\n" <> usage()}
 
   defp usage do
     """
     Usage:
-      amic suggest     --graph FILE --user ID [--limit N] [--langs ca,en]
-      amic explain     --graph FILE --from ID --to ID
-      amic generate    --out FILE [--actors N] [--seed N] [--communities]
-      amic bridges     --graph FILE --user ID [--limit N] [--langs ca,en]
-      amic crawl       --seed URL [--depth N] [--max-actors N]
-      amic db-suggest  --user AP_ID [--limit N] [--langs ca,en]
-      amic db-bridges  --user AP_ID [--limit N] [--langs ca,en]
-      amic budget      [--host HOST] [--reset HOST]
+      amic suggest        --graph FILE --user ID [--limit N] [--langs ca,en]
+      amic explain        --graph FILE --from ID --to ID
+      amic generate       --out FILE [--actors N] [--seed N] [--communities]
+      amic bridges        --graph FILE --user ID [--limit N] [--langs ca,en]
+      amic reciprocal     --graph FILE --user ID [--limit N] [--langs ca,en]
+      amic crawl          --seed URL [--depth N] [--max-actors N]
+      amic db-suggest     --user AP_ID [--limit N] [--langs ca,en]
+      amic db-bridges     --user AP_ID [--limit N] [--langs ca,en]
+      amic db-reciprocal  --user AP_ID [--limit N] [--langs ca,en]
+      amic budget         [--host HOST] [--reset HOST]
 
-    `crawl`, `db-suggest`, `db-bridges` and `budget` require Postgres.
+    `crawl`, `db-*` and `budget` require Postgres.
     """
   end
 
@@ -253,6 +257,62 @@ defmodule AmicCli do
       IO.puts("No bridge suggestions for #{user}.")
     else
       IO.puts("Bridges for #{user} (accounts spanning communities you are not in):\n")
+
+      results
+      |> Enum.with_index(1)
+      |> Enum.each(fn {{actor, score, reasons}, i} ->
+        IO.puts("  #{i}. #{actor}  (score #{Float.round(score, 4)})")
+        Enum.each(reasons, fn r -> IO.puts("       - #{r}") end)
+      end)
+    end
+  end
+
+  # Reciprocity: accounts that already follow you, which you do not follow back.
+  # The cheapest and highest-conversion suggestion type — the interest is
+  # already expressed.
+  defp reciprocal(argv) do
+    with {:ok, opts} <- parse(argv),
+         {:ok, path} <- fetch(opts, "graph"),
+         {:ok, user} <- fetch(opts, "user"),
+         {:ok, graph} <- load_graph(path) do
+      limit = opts |> Map.get("limit", "20") |> String.to_integer()
+      langs = opts |> Map.get("langs", "") |> split_langs()
+
+      print_reciprocal(
+        user,
+        AmicCore.Reciprocity.suggest(graph, user, limit: limit, langs: langs)
+      )
+
+      :ok
+    end
+  end
+
+  defp db_reciprocal(argv) do
+    with {:ok, opts} <- parse(argv),
+         {:ok, user} <- fetch(opts, "user") do
+      limit = opts |> Map.get("limit", "20") |> String.to_integer()
+      langs = opts |> Map.get("langs", "") |> split_langs()
+
+      case AmicStore.GraphLoader.load_neighbourhood(user, 2) do
+        {:error, :not_found} ->
+          {:error, "no actor #{user} in the store - run `amic crawl` first"}
+
+        {:ok, graph} ->
+          print_reciprocal(
+            user,
+            AmicCore.Reciprocity.suggest(graph, user, limit: limit, langs: langs)
+          )
+
+          :ok
+      end
+    end
+  end
+
+  defp print_reciprocal(user, results) do
+    if results == [] do
+      IO.puts("Nobody follows #{user} without being followed back.")
+    else
+      IO.puts("Reciprocal follows for #{user} (they follow you, you do not follow back):\n")
 
       results
       |> Enum.with_index(1)

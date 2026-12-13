@@ -301,6 +301,49 @@ defmodule AmicApi.Router do
     end
   end
 
+  # Reciprocity: accounts that already follow the person of interest, which they
+  # do not follow back. The interest is already expressed, so this is the
+  # cheapest and highest-conversion suggestion type — and it needs no graph walk.
+  post "/v1/reciprocal" do
+    with {:ok, body, conn} <- read_body(conn),
+         {:ok, decoded} <- decode(body),
+         {:ok, request} <- Request.from_map(decoded) do
+      case load_or_error(request.person_of_interest) do
+        {:ok, graph} ->
+          results =
+            AmicCore.Reciprocity.suggest(graph, request.person_of_interest,
+              limit: request.limit,
+              langs: request.languages
+            )
+
+          collection =
+            AmicCore.Suggestion.new(request.person_of_interest, results,
+              aggregator: aggregator_id()
+            )
+
+          send_json(conn, 200, Suggestion.to_map(collection))
+
+        {:error, :person_of_interest_not_found} ->
+          send_error(conn, 404, "not_found", "That actor is not in the index.")
+      end
+    else
+      {:error, :invalid_json} ->
+        send_error(conn, 400, "invalid_json", "Request body is not valid JSON.")
+
+      {:error, :missing_type} ->
+        send_error(conn, 400, "missing_type", "Body must be an amic:SuggestionRequest.")
+
+      {:error, {:unexpected_type, type}} ->
+        send_error(conn, 400, "unexpected_type", "Expected amic:SuggestionRequest, got #{type}.")
+
+      {:error, :missing_person_of_interest} ->
+        send_error(conn, 400, "missing_person_of_interest", "personOfInterest is required.")
+
+      {:error, :invalid_person_of_interest} ->
+        send_error(conn, 400, "invalid_person_of_interest", "personOfInterest must be a string.")
+    end
+  end
+
   match _ do
     send_error(conn, 404, "not_found", "No such endpoint.")
   end

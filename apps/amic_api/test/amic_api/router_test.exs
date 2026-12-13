@@ -598,4 +598,90 @@ defmodule AmicApi.RouterTest do
       assert body(conn)["error"] == "unexpected_type"
     end
   end
+
+  describe "POST /v1/reciprocal" do
+    # A follower who is not followed back, and a mutual who is.
+    defp reciprocal_graph do
+      seed = "https://a.example/seed"
+      seed_actor = insert_actor(seed, %{langs: ["ca"]})
+      follower = insert_actor("https://b.example/follower", %{langs: ["ca"]})
+      mutual = insert_actor("https://c.example/mutual", %{langs: ["ca"]})
+
+      follow(follower, seed_actor)
+      follow(seed_actor, mutual)
+      follow(mutual, seed_actor)
+
+      seed
+    end
+
+    test "returns a suggestion collection" do
+      seed = reciprocal_graph()
+
+      conn =
+        post_json("/v1/reciprocal", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => seed
+        })
+
+      assert conn.status == 200
+      assert body(conn)["type"] == "amic:SuggestionCollection"
+    end
+
+    test "surfaces the one-way follower" do
+      seed = reciprocal_graph()
+
+      conn =
+        post_json("/v1/reciprocal", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => seed
+        })
+
+      items = body(conn)["orderedItems"]
+      assert Enum.any?(items, &(&1["suggestion"] == "https://b.example/follower"))
+    end
+
+    test "excludes accounts already followed back" do
+      seed = reciprocal_graph()
+
+      conn =
+        post_json("/v1/reciprocal", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => seed
+        })
+
+      refute Enum.any?(
+               body(conn)["orderedItems"],
+               &(&1["suggestion"] == "https://c.example/mutual")
+             )
+    end
+
+    test "every suggestion explains the reciprocity" do
+      seed = reciprocal_graph()
+
+      conn =
+        post_json("/v1/reciprocal", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => seed
+        })
+
+      Enum.each(body(conn)["orderedItems"], fn item ->
+        assert Enum.any?(item["reason"], &String.contains?(&1, "follows you"))
+      end)
+    end
+
+    test "404 for an unknown person of interest" do
+      conn =
+        post_json("/v1/reciprocal", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => "https://nope.example/x"
+        })
+
+      assert conn.status == 404
+    end
+
+    test "400 for a missing person of interest" do
+      conn = post_json("/v1/reciprocal", %{"type" => "amic:SuggestionRequest"})
+      assert conn.status == 400
+    end
+  end
 end
