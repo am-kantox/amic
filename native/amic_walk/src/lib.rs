@@ -35,6 +35,8 @@
 use amic_walk_core::{rank as rank_impl, Options};
 use rustler::{Encoder, Env, NifResult, Term};
 
+pub mod store;
+
 mod atoms {
     rustler::atoms! {
         ok,

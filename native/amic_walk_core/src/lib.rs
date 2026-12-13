@@ -11,6 +11,10 @@
 //! CSR layout, which is built from the input in a fixed order, so no sorting is
 //! needed for stability. This mirrors `AmicCore.Rank.Walk`'s guarantee.
 
+pub mod store;
+
+pub use store::GraphStore;
+
 /// Tunables for one ranking run.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -86,12 +90,28 @@ pub fn rank(
     seed_index: usize,
     opts: &Options,
 ) -> Vec<(u32, f64)> {
+    if node_count == 0 || seed_index >= node_count {
+        return Vec::new();
+    }
+
+    let csr = Csr::build(node_count, edges);
+    rank_with_csr(&csr, node_count, seed_index, opts)
+}
+
+/// Rank using an already-built CSR.
+///
+/// This is the hot path for a `GraphStore`: the CSR is built once and reused
+/// across queries, so the per-call cost is the iteration alone.
+pub fn rank_with_csr(
+    csr: &Csr,
+    node_count: usize,
+    seed_index: usize,
+    opts: &Options,
+) -> Vec<(u32, f64)> {
     let n = node_count;
     if n == 0 || seed_index >= n {
         return Vec::new();
     }
-
-    let csr = Csr::build(n, edges);
 
     // r_next = (1 - d) * seed + d * (W * r_current), with d = 1 - restart.
     // Damping applies to the propagated mass, so mass decays by d per hop and

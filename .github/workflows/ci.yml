@@ -122,6 +122,12 @@ jobs:
         run: cargo test
         working-directory: native/amic_walk_core
 
+      # The store exists because per-call conversion dominates. This asserts the
+      # claim still holds rather than letting it rot into folklore.
+      - name: Benchmark the Rust-owned store
+        run: cargo run --release --example bench
+        working-directory: native/amic_walk_core
+
       - name: Check Rust formatting
         run: cargo fmt --check
         working-directory: native/amic_walk_core

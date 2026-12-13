@@ -95,4 +95,48 @@ defmodule AmicCore.Rank.Nif do
   def rank(_node_ids, _edges, _seed, _opts) do
     :erlang.nif_error(:nif_not_loaded)
   end
+
+  # --- Rust-owned store ------------------------------------------------------
+  #
+  # `rank/4` above takes the graph as an argument, so the graph crosses the
+  # BEAM/NIF boundary on every call — and measurement showed that conversion
+  # dominates (300ms of Elixir tuple building against 3.6ms of Rust compute).
+  #
+  # The functions below are the shape where Rust wins: build once, query many
+  # times, no per-call conversion. They live in this module rather than a
+  # separate one because a shared library binds to exactly one Elixir module.
+
+  @doc """
+  Build a store from interned ids and `{from, to, weight}` triples.
+
+  The returned reference is owned by the BEAM and freed on garbage collection.
+  """
+  @spec build_store([String.t()], [{non_neg_integer(), non_neg_integer(), float()}]) ::
+          reference()
+  def build_store(_ids, _edges), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc """
+  Rank from a store by seed index, returning `[{index, score}]`.
+
+  No conversion: the CSR is already built.
+  """
+  @spec store_rank(reference(), non_neg_integer(), AmicCore.Rank.Nif.Opts.t()) ::
+          {:ok, [{non_neg_integer(), float()}]} | {:error, term()}
+  def store_rank(_store, _seed_index, _opts), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc "Node count of a store."
+  @spec store_size(reference()) :: non_neg_integer()
+  def store_size(_store), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc "Edge count of a store."
+  @spec store_edges(reference()) :: non_neg_integer()
+  def store_edges(_store), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc "The id at a node index."
+  @spec store_id_at(reference(), non_neg_integer()) :: String.t() | nil
+  def store_id_at(_store, _index), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc "Resolve an id to its index."
+  @spec store_index_of(reference(), String.t()) :: non_neg_integer() | nil
+  def store_index_of(_store, _id), do: :erlang.nif_error(:nif_not_loaded)
 end
