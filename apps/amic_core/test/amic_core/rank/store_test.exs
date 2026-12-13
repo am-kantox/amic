@@ -5,19 +5,20 @@ defmodule AmicCore.Rank.StoreTest do
   The store is the shape where Rust actually wins: build once, query many times,
   no per-call conversion. It must agree with the pure-Elixir engine, because it
   is an accelerator rather than a different ranking.
+
+  ## Skipping when the NIF is absent
+
+  The store is **optional by design**, and the main CI job does not build the
+  shared library. A missing library is a normal state, so these tests are tagged
+  `:nif` and excluded by `test_helper.exs` when it is not there. The dedicated
+  NIF job builds it and runs them with `--include nif`.
   """
   use ExUnit.Case, async: false
 
   alias AmicCore.{Graph, Synthetic}
   alias AmicCore.Rank.{Nif, Store, Walk}
 
-  setup do
-    unless Store.available?() do
-      flunk("Rust store not built — run `mix amic.build_nif`")
-    end
-
-    :ok
-  end
+  @moduletag :nif
 
   defp chain do
     Graph.new()
