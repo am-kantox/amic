@@ -29,7 +29,8 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **11 — Live crawl** | First real crawl; found and fixed a politeness bug | ✅ **Complete** |
 | **12 — Resumable crawls** | Persisted deferred URLs, exponential backoff | ✅ **Complete** |
 | **13 — Reciprocity** | Accounts that follow you but you do not follow back | ✅ **Complete** |
-| 14 — Rust graph store | Build once in Rust, query many times | Postponed |
+| **14 — Why not** | Explain why an account was excluded | ✅ **Complete** |
+| 15 — Rust graph store | Build once in Rust, query many times | Postponed |
 
 ---
 
@@ -722,6 +723,71 @@ depend on the NLP layer.
 
 ---
 
+## Why not: explaining exclusions
+
+A recommender that only says "here are ten names" is impossible to debug and
+hard to trust. When someone asks *"why isn't Bob in my suggestions?"*, the answer
+is usually one of a handful of concrete reasons — and the ranking code already
+knows it, then throws it away.
+
+`AmicCore.Explain` recovers it.
+
+```bash
+$ ./amic_cli why-not --graph /tmp/g.json --user a1 --actor a2
+For a1: not suggested (already_followed)
+  You already follow a2.
+
+$ ./amic_cli db-why-not --user https://a.example/seed --actor https://c.example/hidden
+For https://a.example/seed: not suggested (not_discoverable)
+  https://c.example/hidden is not marked discoverable.
+```
+
+```
+GET /v1/why-not/:ap_id/:actor[?langs=ca,en]
+```
+
+```json
+{
+  "personOfInterest": "https://a.example/seed",
+  "actor": "https://c.example/hidden",
+  "suggested": false,
+  "reason": "not_discoverable",
+  "message": "https://c.example/hidden is not marked discoverable."
+}
+```
+
+### The reasons
+
+| Reason | Meaning |
+|---|---|
+| `self` | It is the person of interest |
+| `excluded` | Explicitly excluded by the caller |
+| `unknown_actor` | Not in the graph |
+| `opted_out` | Opted out of Amic entirely |
+| `not_discoverable` | `discoverable: false` |
+| `inactive` | Appears dormant |
+| `already_followed` | The seed already subscribes |
+| `language_mismatch` | Posts in none of the requested languages |
+| `subject_mismatch` | Profile misses every requested subject |
+| `not_reachable` | No path from the seed |
+| `below_cutoff` | Reachable, but outside the result limit |
+
+Reasons are ordered from most fundamental to least: an actor who opted out is
+not also reported as "language mismatched", even if both are true.
+
+### Why it lives in `amic_core`
+
+These are domain rules, not presentation. Keeping them next to `Graph` and `Walk`
+means the explanation cannot drift from the behaviour it describes — the same
+conditions decide and explain. `Graph.suggestable?/2` collapses three distinct
+reasons into one boolean; `Explain` recovers which.
+
+`not_reachable` and `below_cutoff` need the walk's results, so callers pass
+`:candidates`. Without them the two are indistinguishable and everything reports
+as `not_reachable` — an honest limitation rather than a guess.
+
+---
+
 ## Design decisions worth knowing
 
 - **Elixir, not Rust.** The workload is network wait plus concurrency and backpressure,
@@ -1005,11 +1071,11 @@ change.
 mix test
 ```
 
-673 tests:
+699 tests:
 
 | Suite | Covers |
 |---|---|
-| `amic_core` (198) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off**, **Rust/Elixir engine equivalence**, **benchmark budgets**, **betweenness**, **bridges**, **reciprocity** (one-way followers surfaced, mutuals excluded, interaction and subject tiebreakers, filtering), **community fixture** |
+| `amic_core` (219) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off**, **Rust/Elixir engine equivalence**, **benchmark budgets**, **betweenness**, **bridges**, **reciprocity**, **why-not explanations** (every reason, ordering, walk-dependent cases, messages), **community fixture** |
 | `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
 | `amic_store` (77) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets** (accumulation across runs, per-host and per-day isolation, refused requests not inflating the count, overrides, **status/report/summary visibility**), end-to-end text-to-suggestion — all against real Postgres |

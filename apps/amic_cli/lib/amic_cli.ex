@@ -51,6 +51,8 @@ defmodule AmicCli do
   def run(["db-bridges" | rest]), do: db_bridges(rest)
   def run(["reciprocal" | rest]), do: reciprocal(rest)
   def run(["db-reciprocal" | rest]), do: db_reciprocal(rest)
+  def run(["why-not" | rest]), do: why_not(rest)
+  def run(["db-why-not" | rest]), do: db_why_not(rest)
   def run([]), do: {:error, usage()}
   def run([other | _]), do: {:error, "unknown command #{inspect(other)}\n\n" <> usage()}
 
@@ -62,10 +64,12 @@ defmodule AmicCli do
       amic generate       --out FILE [--actors N] [--seed N] [--communities]
       amic bridges        --graph FILE --user ID [--limit N] [--langs ca,en]
       amic reciprocal     --graph FILE --user ID [--limit N] [--langs ca,en]
+      amic why-not        --graph FILE --user ID --actor ID [--langs ca,en]
       amic crawl          --seed URL [--depth N] [--max-actors N]
       amic db-suggest     --user AP_ID [--limit N] [--langs ca,en]
       amic db-bridges     --user AP_ID [--limit N] [--langs ca,en]
       amic db-reciprocal  --user AP_ID [--limit N] [--langs ca,en]
+      amic db-why-not     --user AP_ID --actor ID [--langs ca,en]
       amic budget         [--host HOST] [--reset HOST]
 
     `crawl`, `db-*` and `budget` require Postgres.
@@ -306,6 +310,76 @@ defmodule AmicCli do
           :ok
       end
     end
+  end
+
+  # "Why isn't Bob in my suggestions?" — the question every user asks when a
+  # suggestion is missing. The ranking code already knows the answer and
+  # currently discards it.
+  defp why_not(argv) do
+    with {:ok, opts} <- parse(argv),
+         {:ok, path} <- fetch(opts, "graph"),
+         {:ok, user} <- fetch(opts, "user"),
+         {:ok, actor} <- fetch(opts, "actor"),
+         {:ok, graph} <- load_graph(path) do
+      langs = opts |> Map.get("langs", "") |> split_langs()
+      limit = opts |> Map.get("limit", "200") |> String.to_integer()
+
+      candidates =
+        case AmicCore.Rank.Walk.rank(graph, user, limit: limit, langs: langs) do
+          {:ok, c} -> c
+          _ -> []
+        end
+
+      explanation =
+        AmicCore.Explain.why_not(graph, user, actor,
+          langs: langs,
+          candidates: candidates,
+          limit: limit
+        )
+
+      print_why_not(user, explanation)
+      :ok
+    end
+  end
+
+  defp db_why_not(argv) do
+    with {:ok, opts} <- parse(argv),
+         {:ok, user} <- fetch(opts, "user"),
+         {:ok, actor} <- fetch(opts, "actor") do
+      langs = opts |> Map.get("langs", "") |> split_langs()
+      limit = opts |> Map.get("limit", "200") |> String.to_integer()
+
+      case AmicStore.GraphLoader.load_neighbourhood(user, 2) do
+        {:error, :not_found} ->
+          {:error, "no actor #{user} in the store - run `amic crawl` first"}
+
+        {:ok, graph} ->
+          candidates =
+            case AmicCore.Rank.Walk.rank(graph, user, limit: limit, langs: langs) do
+              {:ok, c} -> c
+              _ -> []
+            end
+
+          explanation =
+            AmicCore.Explain.why_not(graph, user, actor,
+              langs: langs,
+              candidates: candidates,
+              limit: limit
+            )
+
+          print_why_not(user, explanation)
+          :ok
+      end
+    end
+  end
+
+  defp print_why_not(user, %{suggested?: true, message: message}) do
+    IO.puts("For #{user}: #{message}")
+  end
+
+  defp print_why_not(user, %{reason: reason, message: message}) do
+    IO.puts("For #{user}: not suggested (#{reason})")
+    IO.puts("  #{message}")
   end
 
   defp print_reciprocal(user, results) do

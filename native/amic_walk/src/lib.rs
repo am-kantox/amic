@@ -74,6 +74,20 @@ impl From<NifOpts> for Options {
 /// `node_count` nodes are indexed `0..node_count`; `edges` are
 /// `{from_index, to_index, weight}` triples. Returns `{:ok, [{index, score}]}`
 /// sorted by descending score, or `{:error, reason}`.
+///
+/// ## Why the error paths return `Ok`
+///
+/// `NifResult<Term>` is a `Result` over *NIF mechanics*, not over the operation.
+/// `Ok(term)` means "the NIF call itself completed and here is the term to hand
+/// back to Elixir"; `Err` is reserved for Rustler-level failures such as a bad
+/// argument decode, which raise in Elixir.
+///
+/// A domain error is therefore `Ok((atoms::error(), reason).encode(env))` — the
+/// outer `Ok` says the call worked, and the inner tuple is the `{:error, reason}`
+/// the Elixir caller pattern-matches on. Returning `Err` here would raise
+/// instead of returning a tuple, which is the wrong contract.
+///
+/// This reads like a bug at a glance, which is why it is spelled out.
 #[rustler::nif(schedule = "DirtyCpu")]
 fn rank<'a>(
     env: Env<'a>,

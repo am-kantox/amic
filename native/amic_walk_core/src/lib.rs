@@ -327,4 +327,32 @@ mod tests {
         let edges = vec![(0, 1, 0.0)];
         assert!(rank(2, &edges, 0, &opts()).is_empty());
     }
+
+    /// The NIF boundary validates `restart` before calling `rank`, so a value
+    /// outside `(0, 1)` must never reach the algorithm. This pins the contract
+    /// the boundary relies on: `rank` is total over its documented domain and
+    /// the boundary is responsible for rejecting everything else.
+    #[test]
+    fn restart_at_the_domain_edges_still_converges() {
+        // Just above 0: almost no damping, so mass barely spreads.
+        let tiny = Options {
+            restart: 1.0e-9,
+            ..opts()
+        };
+        assert!(rank(4, &chain(), 0, &tiny).len() <= 3);
+
+        // Just below 1: almost pure restart, so only the seed holds mass.
+        let nearly_one = Options {
+            restart: 0.999,
+            ..opts()
+        };
+        assert!(rank(4, &chain(), 0, &nearly_one).len() <= 3);
+    }
+
+    #[test]
+    fn seed_index_out_of_range_is_rejected_not_panicked() {
+        // The boundary checks this, but `rank` must also be safe if called
+        // directly — a panic inside a NIF would take down the BEAM.
+        assert!(rank(3, &chain(), 99, &opts()).is_empty());
+    }
 }

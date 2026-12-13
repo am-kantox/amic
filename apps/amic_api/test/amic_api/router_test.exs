@@ -684,4 +684,89 @@ defmodule AmicApi.RouterTest do
       assert conn.status == 400
     end
   end
+
+  describe "GET /v1/why-not/:ap_id/:actor" do
+    defp why_not_graph do
+      seed = insert_actor("https://a.example/seed", %{langs: ["ca"]})
+      ok = insert_actor("https://b.example/ok", %{langs: ["ca"]})
+      hidden = insert_actor("https://c.example/hidden", %{langs: ["ca"], discoverable: false})
+      follow(seed, ok)
+      # The hidden actor must be reachable, or the neighbourhood load never sees
+      # it and it reports as unknown rather than non-discoverable.
+      follow(ok, hidden)
+      hidden
+    end
+
+    test "reports why an actor is not suggested" do
+      _hidden = why_not_graph()
+
+      conn =
+        get_json(
+          "/v1/why-not/" <>
+            URI.encode_www_form("https://a.example/seed") <>
+            "/" <> URI.encode_www_form("https://c.example/hidden")
+        )
+
+      assert conn.status == 200
+      assert body(conn)["suggested"] == false
+      assert body(conn)["reason"] == "not_discoverable"
+      assert is_binary(body(conn)["message"])
+    end
+
+    test "reports an already-followed actor" do
+      why_not_graph()
+
+      conn =
+        get_json(
+          "/v1/why-not/" <>
+            URI.encode_www_form("https://a.example/seed") <>
+            "/" <> URI.encode_www_form("https://b.example/ok")
+        )
+
+      assert body(conn)["reason"] == "already_followed"
+    end
+
+    test "reports an actor that would be suggested" do
+      seed = insert_actor("https://a.example/seed", %{langs: ["ca"]})
+      other = insert_actor("https://d.example/candidate", %{langs: ["ca"]})
+      bridge = insert_actor("https://e.example/bridge", %{langs: ["ca"]})
+      follow(seed, bridge)
+      follow(bridge, other)
+
+      conn =
+        get_json(
+          "/v1/why-not/" <>
+            URI.encode_www_form("https://a.example/seed") <>
+            "/" <> URI.encode_www_form("https://d.example/candidate")
+        )
+
+      assert conn.status == 200
+      assert body(conn)["suggested"] == true
+      assert body(conn)["reason"] == nil
+    end
+
+    test "reports an unknown actor" do
+      why_not_graph()
+
+      conn =
+        get_json(
+          "/v1/why-not/" <>
+            URI.encode_www_form("https://a.example/seed") <>
+            "/" <> URI.encode_www_form("https://nope.example/x")
+        )
+
+      assert body(conn)["reason"] == "unknown_actor"
+    end
+
+    test "404 for an unknown person of interest" do
+      conn =
+        get_json(
+          "/v1/why-not/" <>
+            URI.encode_www_form("https://nope.example/x") <>
+            "/" <> URI.encode_www_form("https://b.example/ok")
+        )
+
+      assert conn.status == 404
+    end
+  end
 end

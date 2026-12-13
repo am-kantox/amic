@@ -344,6 +344,54 @@ defmodule AmicApi.Router do
     end
   end
 
+  # "Why isn't Bob in my suggestions?" The ranking code already knows the answer
+  # and currently discards it; this recovers it.
+  #
+  # A GET rather than a POST: it is a read-only question about a specific actor,
+  # and putting it in the path makes it shareable and cacheable.
+  get "/v1/why-not/:ap_id/:actor" do
+    ap_id = URI.decode(ap_id)
+    actor = URI.decode(actor)
+    langs = query_langs(conn)
+
+    case load_or_error(ap_id) do
+      {:ok, graph} ->
+        candidates =
+          case AmicCore.Rank.Walk.rank(graph, ap_id, limit: 200, langs: langs) do
+            {:ok, c} -> c
+            _ -> []
+          end
+
+        explanation =
+          AmicCore.Explain.why_not(graph, ap_id, actor,
+            langs: langs,
+            candidates: candidates,
+            limit: 200
+          )
+
+        send_json(conn, 200, %{
+          "personOfInterest" => ap_id,
+          "actor" => actor,
+          "suggested" => explanation.suggested?,
+          "reason" => explanation.reason && to_string(explanation.reason),
+          "message" => explanation.message
+        })
+
+      {:error, :person_of_interest_not_found} ->
+        send_error(conn, 404, "not_found", "That actor is not in the index.")
+    end
+  end
+
+  defp query_langs(conn) do
+    case Plug.Conn.fetch_query_params(conn).query_params do
+      %{"langs" => langs} when is_binary(langs) ->
+        langs |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+
+      _ ->
+        []
+    end
+  end
+
   match _ do
     send_error(conn, 404, "not_found", "No such endpoint.")
   end
