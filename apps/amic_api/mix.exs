@@ -29,6 +29,7 @@ defmodule AmicApi.MixProject do
       {:amic_core, in_umbrella: true},
       {:amic_nlp, in_umbrella: true},
       {:amic_activitypub, in_umbrella: true},
+      {:amic_crawl, in_umbrella: true},
       {:amic_store, in_umbrella: true},
       {:jason, "~> 1.4"},
       {:plug, "~> 1.16"},

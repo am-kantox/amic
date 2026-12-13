@@ -769,4 +769,36 @@ defmodule AmicApi.RouterTest do
       assert conn.status == 404
     end
   end
+
+  describe "GET /v1/summary" do
+    test "publishes an aggregate summary" do
+      insert_actor("https://a.example/alice", %{langs: ["ca"]})
+
+      conn = get_json("/v1/summary")
+
+      assert conn.status == 200
+      assert body(conn)["type"] == "amic:GraphSummary"
+      assert body(conn)["attributedTo"] == AmicApi.Router.aggregator_id()
+      assert is_integer(body(conn)["actors"])
+    end
+
+    test "contains no actor ids" do
+      insert_actor("https://a.example/alice", %{langs: ["ca"]})
+
+      conn = get_json("/v1/summary")
+      refute conn.resp_body =~ "alice"
+    end
+
+    test "contains no edges" do
+      conn = get_json("/v1/summary")
+      refute Map.has_key?(body(conn), "edges")
+      refute Map.has_key?(body(conn), "actor_ids")
+    end
+
+    test "works on an empty store" do
+      conn = get_json("/v1/summary")
+      assert conn.status == 200
+      assert body(conn)["actors"] == 0
+    end
+  end
 end

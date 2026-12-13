@@ -392,6 +392,18 @@ defmodule AmicApi.Router do
     end
   end
 
+  # Federated Amic: publish our aggregate summary so peer aggregators can learn
+  # from a corpus larger than their own. Actor ids and edges never cross this
+  # boundary — only topic and language distributions, with hosts below the
+  # k-anonymity floor bucketed into "other".
+  get "/v1/summary" do
+    summary =
+      AmicApi.Peer.ours(aggregator: aggregator_id())
+      |> AmicCore.Summary.to_map()
+
+    send_json(conn, 200, summary)
+  end
+
   match _ do
     send_error(conn, 404, "not_found", "No such endpoint.")
   end
