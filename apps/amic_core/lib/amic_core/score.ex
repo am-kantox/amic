@@ -38,12 +38,14 @@ defmodule AmicCore.Score do
     weights = Map.new(Keyword.merge(default_weights(), Keyword.get(opts, :weights, [])))
     limit = Keyword.get(opts, :limit, 20)
     subjects = Keyword.get(opts, :subjects, [])
+    instance_health = Keyword.get(opts, :instance_health, %{})
 
     seed_follows = MapSet.new(Graph.out_neighbours(graph, seed))
 
     candidates
     |> Enum.map(fn {actor, walk_score} ->
       features = features(graph, seed, seed_follows, actor)
+      health = instance_health(graph, actor, instance_health)
 
       combined =
         walk_score * Map.get(weights, :walk) +
@@ -51,10 +53,11 @@ defmodule AmicCore.Score do
           features.cofollow * Map.get(weights, :cofollow) +
           features.topic * Map.get(weights, :topic) +
           features.interaction * Map.get(weights, :interaction) +
-          subject_match(graph, actor, subjects) * Map.get(weights, :subject) -
+          subject_match(graph, actor, subjects) * Map.get(weights, :subject) +
+          health * Map.get(weights, :health) -
           features.popularity * Map.get(weights, :popularity)
 
-      {actor, combined, explain(graph, seed, features)}
+      {actor, combined, explain(graph, seed, features, health)}
     end)
     |> Enum.sort_by(fn {actor, score, _} -> {-score, actor} end)
     |> Enum.take(limit)
@@ -70,8 +73,38 @@ defmodule AmicCore.Score do
       topic: 0.4,
       interaction: 0.5,
       popularity: 0.3,
-      subject: 0.5
+      subject: 0.5,
+      health: 0.4
     ]
+  end
+
+  @doc """
+  Instance health for an actor's host, in `0.0..1.0`.
+
+  `instance_health` maps `host => score`, where `1.0` is a healthy instance and
+  `0.0` is one that is down, defederated, or churning. An actor on an unknown
+  host scores `0.5` — neutral, so an unmeasured instance neither gains nor loses.
+
+  ## Why this is injected rather than computed
+
+  Health is a fact about the network, not about the graph: it needs uptime
+  probes and defederation tracking, which are I/O. `amic_core` stays pure, so the
+  caller supplies the map and this function only interprets it.
+  """
+  @spec instance_health(Graph.t(), String.t(), %{String.t() => float()}) :: float()
+  def instance_health(_graph, _actor, health) when map_size(health) == 0, do: 0.0
+
+  def instance_health(%Graph{} = graph, actor, health) do
+    case Map.get(graph.actors, actor) do
+      nil ->
+        0.0
+
+      %Graph.Actor{host: host} ->
+        case Map.get(health, host) do
+          nil -> 0.5
+          score when is_number(score) -> score |> max(0.0) |> min(1.0)
+        end
+    end
   end
 
   @doc """
@@ -179,7 +212,7 @@ defmodule AmicCore.Score do
     followers / total
   end
 
-  defp explain(graph, seed, features) do
+  defp explain(graph, seed, features, health) do
     reasons =
       [
         {features.mutual, fn -> "shares subscriptions with you" end},
@@ -194,9 +227,19 @@ defmodule AmicCore.Score do
     # FEP-7e9f requires a non-empty reason list. A candidate reached only by the
     # walk (a friend-of-a-friend with no other signal) still deserves an honest
     # explanation rather than an empty list.
-    case reasons do
-      [] -> ["connected through people you follow"]
-      _ -> reasons
+    reasons =
+      case reasons do
+        [] -> ["connected through people you follow"]
+        _ -> reasons
+      end
+
+    # Only mention health when it is a real signal: an unmeasured instance
+    # scores 0.0 (health disabled) or 0.5 (neutral), neither of which is worth
+    # telling the user about.
+    cond do
+      health >= 0.75 -> reasons ++ ["their instance is reliable"]
+      health > 0.0 and health < 0.25 -> reasons ++ ["their instance has been unreliable"]
+      true -> reasons
     end
   end
 

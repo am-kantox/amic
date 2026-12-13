@@ -58,13 +58,23 @@ defmodule AmicApi.Suggestions do
         ranked =
           Score.rerank(graph, request.person_of_interest, candidates,
             subjects: request.subjects,
-            limit: request.limit
+            limit: request.limit,
+            instance_health: instance_health(opts)
           )
 
         {:ok,
          Suggestion.new(request.person_of_interest, ranked,
            aggregator: Keyword.get(opts, :aggregator)
          )}
+    end
+  end
+
+  # Health is a refinement, not a requirement: an empty map makes the signal drop
+  # out entirely rather than penalising everyone equally.
+  defp instance_health(opts) do
+    case Keyword.get(opts, :instance_health) do
+      nil -> AmicStore.InstanceHealth.scores()
+      health -> health
     end
   end
 

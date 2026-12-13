@@ -53,6 +53,7 @@ defmodule AmicCli do
   def run(["db-reciprocal" | rest]), do: db_reciprocal(rest)
   def run(["why-not" | rest]), do: why_not(rest)
   def run(["db-why-not" | rest]), do: db_why_not(rest)
+  def run(["health" | rest]), do: health(rest)
   def run([]), do: {:error, usage()}
   def run([other | _]), do: {:error, "unknown command #{inspect(other)}\n\n" <> usage()}
 
@@ -70,9 +71,10 @@ defmodule AmicCli do
       amic db-bridges     --user AP_ID [--limit N] [--langs ca,en]
       amic db-reciprocal  --user AP_ID [--limit N] [--langs ca,en]
       amic db-why-not     --user AP_ID --actor ID [--langs ca,en]
+      amic health         [--limit N]
       amic budget         [--host HOST] [--reset HOST]
 
-    `crawl`, `db-*` and `budget` require Postgres.
+    `crawl`, `db-*`, `health` and `budget` require Postgres.
     """
   end
 
@@ -200,7 +202,12 @@ defmodule AmicCli do
               {:error, inspect(reason)}
 
             {:ok, candidates} ->
-              results = Score.rerank(graph, user, candidates, limit: limit)
+              results =
+                Score.rerank(graph, user, candidates,
+                  limit: limit,
+                  instance_health: AmicStore.InstanceHealth.scores()
+                )
+
               print_suggestions(user, results)
               :ok
           end
@@ -427,6 +434,34 @@ defmodule AmicCli do
         IO.puts("  #{i}. #{actor}  (score #{Float.round(score, 4)})")
         Enum.each(reasons, fn r -> IO.puts("       - #{r}") end)
       end)
+    end
+  end
+
+  # Instance health: which hosts are worth suggesting from? Derived from crawl
+  # evidence rather than uptime probes, to avoid generating unprompted traffic.
+  defp health(argv) do
+    with {:ok, opts} <- parse(argv) do
+      limit = opts |> Map.get("limit", "20") |> String.to_integer()
+
+      case AmicStore.InstanceHealth.report() do
+        [] ->
+          IO.puts("No instance health data yet — crawl something first.")
+
+        rows ->
+          IO.puts(String.pad_trailing("host", 34) <> String.pad_trailing("score", 8) <> "actors")
+
+          rows
+          |> Enum.take(limit)
+          |> Enum.each(fn row ->
+            IO.puts(
+              String.pad_trailing(row.host, 34) <>
+                String.pad_trailing(Float.to_string(Float.round(row.score, 2)), 8) <>
+                to_string(row.actors)
+            )
+          end)
+      end
+
+      :ok
     end
   end
 
