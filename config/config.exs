@@ -10,8 +10,17 @@ config :amic_store, AmicStore.Repo,
 
 config :amic_store, ecto_repos: [AmicStore.Repo]
 
+parse_float = fn env_var, default ->
+  raw = System.get_env(env_var, default)
+
+  case Float.parse(raw) do
+    {val, ""} -> val
+    _ -> String.to_float(default)
+  end
+end
+
 config :amic_crawl,
-  rate_limit_per_host: String.to_float(System.get_env("AMIC_RATE_PER_HOST", "1.0")),
+  rate_limit_per_host: parse_float.("AMIC_RATE_PER_HOST", "1.0"),
   burst_per_host: String.to_integer(System.get_env("AMIC_BURST_PER_HOST", "3")),
   max_depth: String.to_integer(System.get_env("AMIC_MAX_DEPTH", "2")),
   max_actors: String.to_integer(System.get_env("AMIC_MAX_ACTORS", "500")),
@@ -27,10 +36,14 @@ config :amic_crawl,
 
 config :amic_crawl, Oban,
   repo: AmicStore.Repo,
-  queues: [crawl_default: 5],
+  queues: [default: 5, crawl_default: 5],
   plugins: [
     {Oban.Plugins.Pruner, max_age: 60 * 60 * 24 * 7},
-    {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)}
+    {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)},
+    {Oban.Plugins.Cron,
+     crontab: [
+       {"0 3 * * *", AmicCrawl.Worker.PruneRequestWindows}
+     ]}
   ]
 
 config :logger, level: :info

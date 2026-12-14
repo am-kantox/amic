@@ -58,13 +58,14 @@ defmodule AmicApi.Suggestions do
         ranked =
           Score.rerank(graph, request.person_of_interest, candidates,
             subjects: request.subjects,
-            limit: request.limit,
+            limit: candidate_limit,
             instance_health: instance_health(opts)
           )
 
         {:ok,
          Suggestion.new(request.person_of_interest, ranked,
-           aggregator: Keyword.get(opts, :aggregator)
+           aggregator: Keyword.get(opts, :aggregator),
+           limit: request.limit
          )}
     end
   end

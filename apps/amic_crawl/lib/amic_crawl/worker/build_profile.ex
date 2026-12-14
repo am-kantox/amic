@@ -27,7 +27,6 @@ defmodule AmicCrawl.Worker.BuildProfile do
   import Ecto.Query
 
   alias AmicCrawl.Store.Ecto, as: EctoStore
-  alias AmicNlp.Profile
   alias AmicStore.{Actor, Post, Repo}
 
   require Logger
@@ -41,19 +40,17 @@ defmodule AmicCrawl.Worker.BuildProfile do
 
       actor ->
         posts = load_posts(actor.id)
-        profile = Profile.build(posts)
+        topics = aggregate_topics(posts)
+        langs = aggregate_langs(posts)
 
-        case EctoStore.upsert_topics(ap_id, profile.topics) do
-          :ok ->
-            Logger.info(
-              "amic: profiled #{ap_id} " <>
-                "(#{map_size(profile.topics)} topics, #{length(profile.langs)} langs)"
-            )
+        with :ok <- EctoStore.upsert_topics(ap_id, topics),
+             :ok <- maybe_update_langs(actor, langs) do
+          Logger.info(
+            "amic: profiled #{ap_id} " <>
+              "(#{map_size(topics)} topics, #{length(langs)} langs)"
+          )
 
-            :ok
-
-          {:error, reason} ->
-            {:error, reason}
+          :ok
         end
     end
   end
@@ -67,7 +64,6 @@ defmodule AmicCrawl.Worker.BuildProfile do
     new(%{"ap_id" => ap_id}, opts)
   end
 
-  # Posts are stored as derived features; reconstruct the shape Profile expects.
   defp load_posts(actor_id) do
     Repo.all(
       from(p in Post,
@@ -75,13 +71,45 @@ defmodule AmicCrawl.Worker.BuildProfile do
         select: %{topics: p.topics, langs: p.langs, published_at: p.published_at}
       )
     )
-    |> Enum.map(fn post ->
-      %{
-        # The topic list is joined back into pseudo-text so Profile's lexicon
-        # extraction is a no-op and the stored weights are preserved.
-        text: Enum.join(post.topics, " "),
-        published_at: post.published_at
-      }
-    end)
+  end
+
+  defp aggregate_topics(posts) do
+    counts =
+      Enum.reduce(posts, %{}, fn post, acc ->
+        Enum.reduce(post.topics || [], acc, fn topic, inner ->
+          Map.update(inner, topic, 1.0, &(&1 + 1.0))
+        end)
+      end)
+
+    damped = Map.new(counts, fn {topic, c} -> {topic, :math.log(1.0 + c)} end)
+    norm = :math.sqrt(Enum.reduce(damped, 0.0, fn {_, w}, acc -> acc + w * w end))
+
+    if norm <= 0.0 do
+      %{}
+    else
+      Map.new(damped, fn {topic, w} -> {topic, w / norm} end)
+    end
+  end
+
+  defp aggregate_langs(posts) do
+    posts
+    |> Enum.flat_map(&(&1.langs || []))
+    |> Enum.frequencies()
+    |> Enum.sort_by(fn {lang, count} -> {-count, lang} end)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp maybe_update_langs(_actor, []), do: :ok
+
+  defp maybe_update_langs(actor, langs) do
+    merged = Enum.uniq((actor.langs || []) ++ langs)
+
+    actor
+    |> Actor.changeset(%{langs: merged})
+    |> Repo.update()
+    |> case do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
   end
 end

@@ -75,7 +75,11 @@ defmodule AmicNlp.Language do
     if total == 0 do
       {:error, :undetermined}
     else
-      {lang, count} = Enum.max_by(scores, fn {_lang, c} -> c end)
+      {lang, count} =
+        scores
+        |> Enum.sort_by(fn {lang, c} -> {-c, lang} end)
+        |> hd()
+
       confidence = count / total
 
       if confidence >= threshold do
@@ -107,6 +111,8 @@ defmodule AmicNlp.Language do
   @spec tokenize(String.t()) :: [String.t()]
   def tokenize(text) when is_binary(text) do
     text
+    |> String.replace(~r/<[^>]+>/, " ")
+    |> String.replace(~r/&[a-z#0-9]+;/i, " ")
     |> String.downcase()
     |> String.replace(~r/https?:\/\/\S+/, " ")
     |> String.replace(~r/@[\w.]+/, " ")

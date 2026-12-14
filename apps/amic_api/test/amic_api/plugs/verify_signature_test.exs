@@ -136,8 +136,8 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
         |> VerifySignature.call(VerifySignature.init(key_fetcher: fetcher(pub)))
 
       assert stripped.status == 401
-      # Removing a header the signature covers makes the signature itself fail.
-      assert Jason.decode!(stripped.resp_body)["error"] == "invalid_signature"
+      # POST requests require a Digest header covering the body.
+      assert Jason.decode!(stripped.resp_body)["error"] == "missing_digest"
     end
 
     test "401 when the key cannot be fetched", %{private_pem: priv} do

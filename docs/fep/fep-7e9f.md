@@ -83,7 +83,11 @@ Implementations MUST use the `amic` prefix for the terms defined here:
       "reason": "amic:reason",
       "confidence": "amic:confidence",
       "aggregator": {"@id": "amic:aggregator", "@type": "@id"},
-      "optedOut": "amic:optedOut"
+      "optedOut": "amic:optedOut",
+      "supportedLanguages": {"@id": "amic:supportedLanguages", "@container": "@set"},
+      "supportedSubjects": {"@id": "amic:supportedSubjects", "@container": "@set"},
+      "queryEndpoint": {"@id": "amic:queryEndpoint", "@type": "@id"},
+      "vocabularyRevision": "amic:vocabularyRevision"
     }
   ]
 }
@@ -100,6 +104,7 @@ actor in every respect — it has an `id`, `inbox`, `outbox`, `followers`, and a
 {
   "@context": [
     "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1",
     "https://w3id.org/fep/7e9f"
   ],
   "id": "https://amic.example/actor",
@@ -125,8 +130,11 @@ client discover what an aggregator can work with before sending a request. An
 aggregator that omits them MUST accept any language or subject and MAY return
 fewer results.
 
-An aggregator MUST NOT require authentication to answer a `SuggestionRequest`,
-because the request carries no private data. It MAY rate-limit per client.
+An aggregator MAY answer unauthenticated `SuggestionRequest` queries on an
+optional `amic:queryEndpoint` when the `personOfInterest` is marked
+`discoverable: true`. For non-discoverable actors, and for all ActivityPub
+`inbox` deliveries, the aggregator MUST verify the HTTP Signature. It MAY
+rate-limit per client.
 
 
 ## The `amic:SuggestionRequest` object
@@ -138,6 +146,7 @@ optional subject preferences.
 {
   "@context": [
     "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1",
     "https://w3id.org/fep/7e9f"
   ],
   "type": "amic:SuggestionRequest",
@@ -218,9 +227,12 @@ an ordinary `Create` activity, signed with HTTP Signatures as usual:
 }
 ```
 
-A client MAY instead perform a signed `GET` against a query URL when the
-aggregator advertises one via `amic:queryEndpoint`. This is OPTIONAL; the inbox
-path is REQUIRED.
+A client MAY instead send a `SuggestionRequest` to a query URL when the
+aggregator advertises one via `amic:queryEndpoint` (for example via `POST` with
+an `amic:SuggestionRequest` body). This is OPTIONAL; the inbox path is REQUIRED.
+On `amic:queryEndpoint`, an aggregator MAY allow unauthenticated requests when
+the `personOfInterest` is `discoverable: true`, and MUST require an HTTP
+Signature from the `personOfInterest` when `discoverable: false`.
 
 The aggregator MUST verify the HTTP Signature. It SHOULD reject a request whose
 `personOfInterest` is not the signing actor, because generating suggestions for
@@ -232,7 +244,9 @@ MAY allow third-party requests when the person of interest is marked
 ## The `amic:SuggestionCollection` response
 
 The aggregator responds by delivering an `amic:SuggestionCollection` to the
-requesting actor's inbox.
+requesting actor's inbox, wrapped in a signed `Create` activity (standard
+ActivityPub server-to-server delivery). On an optional `amic:queryEndpoint`, the
+`amic:SuggestionCollection` is returned directly as the HTTP response body.
 
 ```json
 {

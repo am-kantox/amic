@@ -93,14 +93,23 @@ defmodule AmicCore.Rank.Auto do
       {:ok, seed_index} ->
         edges = adjacency_tuples(graph, index)
 
+        followed =
+          if Keyword.get(opts, :exclude_followed, false) do
+            Graph.out_neighbours(graph, seed, :social)
+          else
+            []
+          end
+
         excluded =
-          opts
-          |> Keyword.get(:exclude, [])
+          (Keyword.get(opts, :exclude, []) ++ followed)
           |> Enum.map(&Map.get(index, &1))
           |> Enum.reject(&is_nil/1)
 
+        # Do not truncate to `:limit` in Rust before Elixir domain filtering
+        # (suggestable?, langs, subjects), otherwise filtered-out nodes starve
+        # the result count compared to `Walk.rank/3`.
         nif_opts = %Nif.Opts{
-          limit: Keyword.get(opts, :limit, 200),
+          limit: length(node_ids),
           restart: Keyword.get(opts, :restart, 0.15),
           iterations: Keyword.get(opts, :iterations, 20),
           tolerance: Keyword.get(opts, :tolerance, 1.0e-6),
@@ -112,7 +121,7 @@ defmodule AmicCore.Rank.Auto do
           {:ok, results} ->
             # The NIF knows nothing about Amic's domain rules, so they are
             # applied here exactly as Walk does.
-            {:ok, filter(results, node_ids, graph, seed, opts)}
+            {:ok, filter(results, List.to_tuple(node_ids), graph, seed, opts)}
 
           {:error, {:unknown_seed, _}} ->
             {:error, {:unknown_seed, seed}}
@@ -147,25 +156,46 @@ defmodule AmicCore.Rank.Auto do
     end)
   end
 
-  defp filter(results, node_ids, graph, seed, opts) do
-    exclude = MapSet.new([seed | Keyword.get(opts, :exclude, [])])
+  defp filter(results, node_tuple, graph, seed, opts) do
+    followed =
+      if Keyword.get(opts, :exclude_followed, false) do
+        Graph.out_neighbours(graph, seed, :social)
+      else
+        []
+      end
+
+    exclude = MapSet.new([seed | Keyword.get(opts, :exclude, [])] ++ followed)
     langs = Keyword.get(opts, :langs, [])
     subjects = Keyword.get(opts, :subjects, [])
+    limit = max(Keyword.get(opts, :limit, 200), 0)
 
     results
-    |> Enum.map(fn {i, score} -> {Enum.at(node_ids, i), score} end)
+    |> Enum.map(fn {i, score} -> {elem(node_tuple, i), score} end)
     |> Enum.reject(fn {actor, _} -> MapSet.member?(exclude, actor) end)
     |> Enum.filter(fn {actor, _} -> Graph.suggestable?(graph, actor) end)
     |> Enum.filter(fn {actor, _} -> lang_match?(graph, actor, langs) end)
     |> Enum.filter(fn {actor, _} -> subject_match?(graph, actor, subjects) end)
+    |> Enum.take(limit)
   end
 
   defp lang_match?(_graph, _actor, []), do: true
 
   defp lang_match?(graph, actor, langs) do
+    normalised_req = Enum.map(langs, &String.downcase/1)
+
     case Map.get(graph.actors, actor) do
-      nil -> false
-      %Graph.Actor{langs: actor_langs} -> Enum.any?(actor_langs, &(&1 in langs))
+      nil ->
+        false
+
+      %Graph.Actor{langs: actor_langs} ->
+        Enum.any?(actor_langs, fn al ->
+          al_down = String.downcase(al)
+          al_primary = al_down |> String.split("-", parts: 2) |> hd()
+
+          Enum.any?(normalised_req, fn rl ->
+            rl == al_down or rl == al_primary
+          end)
+        end)
     end
   end
 

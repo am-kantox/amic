@@ -189,10 +189,26 @@ defmodule AmicCore.Graph do
     for {to, _weight} <- Map.get(g.out_index, actor, []), do: to
   end
 
+  @doc "All actors `actor` points at on a specific `layer` (e.g. `:social`)."
+  @spec out_neighbours(t(), binary(), atom()) :: [binary()]
+  def out_neighbours(%__MODULE__{} = g, actor, layer) when is_atom(layer) do
+    for {to, _weight} <- Map.get(g.out_index, actor, []),
+        match?(%Edge{layers: %{^layer => _}}, Map.get(g.edges, {actor, to})),
+        do: to
+  end
+
   @doc "All actors pointing at `actor`."
   @spec in_neighbours(t(), binary()) :: [binary()]
   def in_neighbours(%__MODULE__{} = g, actor) do
     Map.get(g.in_index, actor, [])
+  end
+
+  @doc "All actors pointing at `actor` on a specific `layer` (e.g. `:social`)."
+  @spec in_neighbours(t(), binary(), atom()) :: [binary()]
+  def in_neighbours(%__MODULE__{} = g, actor, layer) when is_atom(layer) do
+    for from <- Map.get(g.in_index, actor, []),
+        match?(%Edge{layers: %{^layer => _}}, Map.get(g.edges, {from, actor})),
+        do: from
   end
 
   @doc "Weighted out-edges for `actor` as `[{to, weight}]`."

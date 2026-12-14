@@ -47,7 +47,7 @@ import analyze_screenshot  # noqa: E402
 import verify_graph_render  # noqa: E402
 import visual_diff  # noqa: E402
 
-BROWSERS = ["chromium", "chromium-browser", "google-chrome", "firefox"]
+BROWSERS = ["chromium", "chromium-browser", "google-chrome", "firefox", "firefox-esr"]
 
 # Committed baselines. Regenerated deliberately, never automatically: an
 # auto-updating baseline is a test that always passes.

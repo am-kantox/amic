@@ -68,9 +68,9 @@ defmodule AmicCrawl.Worker.CrawlActorTest do
       assert changeset.changes.args == %{"url" => "https://a.example/alice"}
     end
 
-    test "sets the host-derived queue" do
+    test "defaults to the configured crawl_default queue" do
       changeset = CrawlActor.new_job("https://a.example/alice")
-      assert changeset.changes.queue == "crawl_a_example"
+      assert changeset.changes.queue == "crawl_default"
     end
 
     test "passes through crawl budgets" do

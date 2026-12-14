@@ -41,7 +41,7 @@ defmodule AmicApi.Plugs.Authorize do
   import Plug.Conn
 
   alias AmicApi.Plugs.VerifySignature
-  alias AmicStore.GraphLoader
+  alias AmicStore.{Actor, Repo}
 
   @behaviour Plug
 
@@ -62,7 +62,8 @@ defmodule AmicApi.Plugs.Authorize do
   def call(conn, opts) do
     actor_param = Map.get(opts, :actor_param, "ap_id")
 
-    # Step 1: prove who signed.
+    # Step 1: verify signature if present (unsigned requests are allowed only
+    # for `discoverable: true` actors).
     conn = VerifySignature.call(conn, VerifySignature.init(verify_opts(opts)))
 
     if conn.halted do
@@ -78,6 +79,14 @@ defmodule AmicApi.Plugs.Authorize do
       case authorize(signer, requested) do
         :ok ->
           assign(conn, :authorized_actor, requested)
+
+        {:error, :missing_signature} ->
+          reject(
+            conn,
+            401,
+            "missing_signature",
+            "That actor is not discoverable; an HTTP Signature from that actor is required."
+          )
 
         {:error, :not_discoverable} ->
           reject(
@@ -101,7 +110,7 @@ defmodule AmicApi.Plugs.Authorize do
     opts
     |> Map.take([:key_fetcher, :cache_keys, :required, :date_window_seconds, :now])
     |> Map.to_list()
-    |> Keyword.put_new(:required, true)
+    |> Keyword.put_new(:required, false)
   end
 
   @doc """
@@ -110,22 +119,19 @@ defmodule AmicApi.Plugs.Authorize do
   Exposed so the policy can be tested without a connection.
   """
   @spec authorize(String.t() | nil, String.t() | nil) ::
-          :ok | {:error, :not_discoverable | :unknown_actor}
-  def authorize(nil, _requested), do: {:error, :not_discoverable}
+          :ok | {:error, :missing_signature | :not_discoverable | :unknown_actor}
+  def authorize(signer, requested) when is_binary(signer) and signer == requested, do: :ok
 
-  def authorize(signer, requested) when signer == requested, do: :ok
-
-  def authorize(_signer, requested) when is_binary(requested) do
-    case GraphLoader.load_neighbourhood(requested, 0) do
-      {:ok, graph} ->
-        case Map.get(graph.actors, requested) do
-          nil -> {:error, :unknown_actor}
-          %{discoverable: true} -> :ok
-          _ -> {:error, :not_discoverable}
-        end
-
-      {:error, :not_found} ->
+  def authorize(signer, requested) when is_binary(requested) do
+    case Repo.get_by(Actor, ap_id: requested) do
+      nil ->
         {:error, :unknown_actor}
+
+      %Actor{discoverable: true} ->
+        :ok
+
+      %Actor{discoverable: false} ->
+        if is_nil(signer), do: {:error, :missing_signature}, else: {:error, :not_discoverable}
     end
   end
 

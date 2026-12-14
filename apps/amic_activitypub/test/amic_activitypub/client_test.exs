@@ -119,6 +119,67 @@ defmodule AmicActivitypub.ClientTest do
                Client.fetch_collection("https://a.example/alice/following", http_client: fake)
     end
 
+    test "follows next links across multiple pages up to max_pages" do
+      fake = fn
+        "https://a.example/alice/following", _h, _o ->
+          {:ok, %{"first" => "https://a.example/alice/following?page=1"}}
+
+        "https://a.example/alice/following?page=1", _h, _o ->
+          {:ok,
+           %{
+             "orderedItems" => ["https://a.example/bob"],
+             "next" => "https://a.example/alice/following?page=2"
+           }}
+
+        "https://a.example/alice/following?page=2", _h, _o ->
+          {:ok,
+           %{
+             "orderedItems" => ["https://a.example/carol"],
+             "next" => "https://a.example/alice/following?page=3"
+           }}
+
+        "https://a.example/alice/following?page=3", _h, _o ->
+          {:ok, %{"orderedItems" => ["https://a.example/dave"]}}
+      end
+
+      assert {:ok, ["https://a.example/bob", "https://a.example/carol"]} =
+               Client.fetch_collection("https://a.example/alice/following",
+                 http_client: fake,
+                 max_pages: 3
+               )
+    end
+
+    test "fetch_outbox/2 returns only publicly addressable posts" do
+      fake = fn _url, _h, _o ->
+        {:ok,
+         %{
+           "orderedItems" => [
+             %{
+               "type" => "Create",
+               "to" => ["https://www.w3.org/ns/activitystreams#Public"],
+               "object" => %{
+                 "id" => "https://a.example/posts/1",
+                 "type" => "Note",
+                 "content" => "<p>Hello Rust!</p>"
+               }
+             },
+             %{
+               "type" => "Create",
+               "to" => ["https://a.example/alice/followers"],
+               "object" => %{
+                 "id" => "https://a.example/posts/2",
+                 "type" => "Note",
+                 "content" => "<p>Followers only</p>"
+               }
+             }
+           ]
+         }}
+      end
+
+      assert {:ok, [%{ap_id: "https://a.example/posts/1", text: "<p>Hello Rust!</p>"}]} =
+               Client.fetch_outbox("https://a.example/alice/outbox", http_client: fake)
+    end
+
     test "returns an empty list for an unrecognised shape" do
       fake = fn _url, _headers, _opts -> {:ok, %{"type" => "Collection"}} end
 

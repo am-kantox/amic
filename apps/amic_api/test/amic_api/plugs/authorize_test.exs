@@ -69,8 +69,12 @@ defmodule AmicApi.Plugs.AuthorizeTest do
                Authorize.authorize("https://b.example/someone", "https://nope.example/x")
     end
 
-    test "an unsigned request is refused" do
-      assert {:error, :not_discoverable} = Authorize.authorize(nil, @open)
+    test "an unsigned request is allowed for a discoverable actor" do
+      assert :ok = Authorize.authorize(nil, @open)
+    end
+
+    test "an unsigned request is refused for a non-discoverable actor" do
+      assert {:error, :missing_signature} = Authorize.authorize(nil, @closed)
     end
   end
 
@@ -138,10 +142,20 @@ defmodule AmicApi.Plugs.AuthorizeTest do
       assert Jason.decode!(conn.resp_body)["error"] == "not_discoverable"
     end
 
-    test "refuses an unsigned request", %{public_pem: pub} do
+    test "allows an unsigned request for a discoverable actor", %{public_pem: pub} do
       conn =
         conn("GET", "/v1/graph/x")
         |> Map.put(:path_params, %{"ap_id" => URI.encode_www_form(@open)})
+        |> Authorize.call(Authorize.init(key_fetcher: fn _ -> {:ok, pub} end, cache_keys: false))
+
+      refute conn.halted
+      assert conn.assigns.authorized_actor == @open
+    end
+
+    test "refuses an unsigned request for a non-discoverable actor", %{public_pem: pub} do
+      conn =
+        conn("GET", "/v1/graph/x")
+        |> Map.put(:path_params, %{"ap_id" => URI.encode_www_form(@closed)})
         |> Authorize.call(Authorize.init(key_fetcher: fn _ -> {:ok, pub} end, cache_keys: false))
 
       assert conn.halted

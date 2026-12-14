@@ -41,21 +41,38 @@ defmodule AmicCli do
   Kept separate from `main/1` so it is testable without halting the VM.
   """
   @spec run([String.t()]) :: :ok | {:error, String.t()}
+  def run(["help" | _]), do: print_help()
+  def run(["--help" | _]), do: print_help()
+  def run(["-h" | _]), do: print_help()
   def run(["suggest" | rest]), do: suggest(rest)
   def run(["explain" | rest]), do: explain(rest)
   def run(["generate" | rest]), do: generate(rest)
-  def run(["crawl" | rest]), do: crawl(rest)
-  def run(["db-suggest" | rest]), do: db_suggest(rest)
-  def run(["budget" | rest]), do: budget(rest)
+  def run(["crawl" | rest]), do: with_db(fn -> crawl(rest) end)
+  def run(["db-suggest" | rest]), do: with_db(fn -> db_suggest(rest) end)
+  def run(["budget" | rest]), do: with_db(fn -> budget(rest) end)
   def run(["bridges" | rest]), do: bridges(rest)
-  def run(["db-bridges" | rest]), do: db_bridges(rest)
+  def run(["db-bridges" | rest]), do: with_db(fn -> db_bridges(rest) end)
   def run(["reciprocal" | rest]), do: reciprocal(rest)
-  def run(["db-reciprocal" | rest]), do: db_reciprocal(rest)
+  def run(["db-reciprocal" | rest]), do: with_db(fn -> db_reciprocal(rest) end)
   def run(["why-not" | rest]), do: why_not(rest)
-  def run(["db-why-not" | rest]), do: db_why_not(rest)
-  def run(["health" | rest]), do: health(rest)
+  def run(["db-why-not" | rest]), do: with_db(fn -> db_why_not(rest) end)
+  def run(["health" | rest]), do: with_db(fn -> health(rest) end)
   def run([]), do: {:error, usage()}
   def run([other | _]), do: {:error, "unknown command #{inspect(other)}\n\n" <> usage()}
+
+  defp print_help do
+    IO.puts(usage())
+    :ok
+  end
+
+  defp with_db(fun) do
+    with {:ok, _} <- Application.ensure_all_started(:amic_store),
+         {:ok, _} <- Application.ensure_all_started(:amic_crawl) do
+      fun.()
+    else
+      {:error, reason} -> {:error, "could not start Amic applications: #{inspect(reason)}"}
+    end
+  end
 
   defp usage do
     """
@@ -526,13 +543,47 @@ defmodule AmicCli do
     end
   end
 
+  @option_switches [
+    graph: :string,
+    user: :string,
+    from: :string,
+    to: :string,
+    out: :string,
+    actors: :string,
+    seed: :string,
+    depth: :string,
+    max_actors: :string,
+    limit: :string,
+    langs: :string,
+    actor: :string,
+    host: :string,
+    reset: :string,
+    communities: :boolean,
+    enqueue: :boolean,
+    help: :boolean
+  ]
+
   defp parse(argv) do
-    {:ok, do_parse(argv, %{})}
+    case OptionParser.parse(argv, strict: @option_switches) do
+      {parsed, [], []} ->
+        map =
+          Map.new(parsed, fn
+            {k, true} -> {dash_key(k), "true"}
+            {k, false} -> {dash_key(k), "false"}
+            {k, v} -> {dash_key(k), v}
+          end)
+
+        {:ok, map}
+
+      {_parsed, [extra | _], _invalid} ->
+        {:error, "unexpected argument #{inspect(extra)}\n\n" <> usage()}
+
+      {_parsed, _rest, [{flag, _} | _]} ->
+        {:error, "invalid or incomplete option #{flag}\n\n" <> usage()}
+    end
   end
 
-  defp do_parse([], acc), do: acc
-  defp do_parse(["--" <> key, value | rest], acc), do: do_parse(rest, Map.put(acc, key, value))
-  defp do_parse(["--" <> key | rest], acc), do: do_parse(rest, Map.put(acc, key, "true"))
+  defp dash_key(atom), do: atom |> Atom.to_string() |> String.replace("_", "-")
 
   defp fetch(opts, key) do
     case Map.fetch(opts, key) do

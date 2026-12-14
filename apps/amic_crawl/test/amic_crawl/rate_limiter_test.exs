@@ -86,16 +86,18 @@ defmodule AmicCrawl.RateLimiterTest do
       assert RateLimiter.rate_for("k.example", server: :test_limiter) == 1.0
     end
 
-    test "setting a rate drops the stale bucket" do
-      # Fill the bucket at the default rate.
+    test "setting a rate preserves an exhausted bucket and does not grant free tokens" do
+      # Exhaust the bucket at the default rate.
       :ok = RateLimiter.acquire("l.example", server: :test_limiter)
       :ok = RateLimiter.acquire("l.example", server: :test_limiter)
 
       :ok = RateLimiter.set_rate("l.example", 0.1, server: :test_limiter)
 
-      # The old full bucket is gone, so the host is now at the slow rate with a
-      # burst of one.
-      assert :ok = RateLimiter.acquire("l.example", server: :test_limiter)
+      # Setting a slower rate must not reset the exhausted bucket to 1.0 tokens.
+      assert {:error, :rate_limited, _} = RateLimiter.acquire("l.example", server: :test_limiter)
+
+      # Repeatedly applying the same Crawl-delay rate must also not reset the bucket.
+      :ok = RateLimiter.set_rate("l.example", 0.1, server: :test_limiter)
       assert {:error, :rate_limited, _} = RateLimiter.acquire("l.example", server: :test_limiter)
     end
   end

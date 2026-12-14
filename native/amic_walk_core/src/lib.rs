@@ -49,8 +49,12 @@ pub struct Csr {
 impl Csr {
     pub fn build(node_count: usize, edges: &[(u32, u32, f64)]) -> Self {
         let mut degrees = vec![0usize; node_count + 1];
-        for &(from, _, _) in edges {
-            degrees[from as usize + 1] += 1;
+        let mut valid_edges = 0usize;
+        for &(from, to, _) in edges {
+            if (from as usize) < node_count && (to as usize) < node_count {
+                degrees[from as usize + 1] += 1;
+                valid_edges += 1;
+            }
         }
         for i in 0..node_count {
             degrees[i + 1] += degrees[i];
@@ -58,14 +62,16 @@ impl Csr {
 
         let offsets = degrees.clone();
         let mut cursor = degrees;
-        let mut targets = vec![0u32; edges.len()];
-        let mut weights = vec![0.0f64; edges.len()];
+        let mut targets = vec![0u32; valid_edges];
+        let mut weights = vec![0.0f64; valid_edges];
 
         for &(from, to, weight) in edges {
-            let slot = cursor[from as usize];
-            targets[slot] = to;
-            weights[slot] = weight;
-            cursor[from as usize] += 1;
+            if (from as usize) < node_count && (to as usize) < node_count {
+                let slot = cursor[from as usize];
+                targets[slot] = to;
+                weights[slot] = weight;
+                cursor[from as usize] += 1;
+            }
         }
 
         Csr {
@@ -374,5 +380,14 @@ mod tests {
         // The boundary checks this, but `rank` must also be safe if called
         // directly — a panic inside a NIF would take down the BEAM.
         assert!(rank(3, &chain(), 99, &opts()).is_empty());
+    }
+
+    #[test]
+    fn out_of_bounds_edges_are_ignored_not_panicked() {
+        let edges = vec![(0, 1, 1.0), (0, 99, 1.0), (99, 1, 1.0), (1, 2, 1.0)];
+        let results = rank(3, &edges, 0, &opts());
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].0, 1);
+        assert_eq!(results[1].0, 2);
     }
 }

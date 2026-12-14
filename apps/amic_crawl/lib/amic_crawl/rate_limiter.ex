@@ -118,11 +118,25 @@ defmodule AmicCrawl.RateLimiter do
   end
 
   def handle_call({:set_rate, host, rate}, _from, state) do
+    old_rate = Map.get(state.host_rates, host)
     state = put_in(state.host_rates[host], rate)
 
-    # Drop the bucket so the new rate takes effect immediately rather than
-    # leaving a full bucket from the old, faster rate.
-    {:reply, :ok, %{state | buckets: Map.delete(state.buckets, host)}}
+    # Never delete an existing bucket when the rate is unchanged (calling
+    # `set_rate` on every URL check for a Crawl-delay host would otherwise
+    # reset an exhausted bucket back to 1.0 tokens and disable rate limiting).
+    # When the rate changes, cap remaining tokens to the new burst (1.0) so a
+    # slower rate takes effect immediately without granting free tokens.
+    buckets =
+      if old_rate == rate do
+        state.buckets
+      else
+        case Map.get(state.buckets, host) do
+          nil -> state.buckets
+          bucket -> Map.put(state.buckets, host, %{bucket | tokens: min(bucket.tokens, 1.0)})
+        end
+      end
+
+    {:reply, :ok, %{state | buckets: buckets}}
   end
 
   def handle_call({:rate_for, host}, _from, state) do

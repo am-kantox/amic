@@ -28,7 +28,7 @@ erl_crash.dump
 
 # Rust build artefacts. The compiled library is copied into priv/native by
 # `mix amic.build_nif`; it is a build product, not source.
-/native/amic_walk/target/
+/native/*/target/
 /apps/amic_core/priv/native/
 
 # Screenshots produced by the GUI visual check.

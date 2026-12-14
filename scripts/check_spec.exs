@@ -9,13 +9,18 @@ defmodule AmicSpecCheck do
 
   Run with:
 
-      mix run scripts/check_spec.exs
+      mix run --no-start scripts/check_spec.exs
   """
 
   @fep "docs/fep/fep-7e9f.md"
 
   def run do
     blocks = extract_json_blocks(@fep)
+
+    if blocks == [] do
+      IO.puts("FAILED: no JSON examples found in #{@fep}")
+      System.halt(1)
+    end
 
     IO.puts("Found #{length(blocks)} JSON examples in #{@fep}\n")
 
@@ -139,6 +144,9 @@ defmodule AmicSpecCheck do
       total != length(items) ->
         fail(index, "totalItems #{inspect(total)} != #{length(items)} items")
 
+      not Enum.all?(items, &(check_suggestion_item(&1) == :ok)) ->
+        fail(index, "one or more orderedItems failed amic:Suggestion validation")
+
       not sorted_by_confidence?(items) ->
         fail(index, "orderedItems not sorted by descending confidence")
 
@@ -149,26 +157,38 @@ defmodule AmicSpecCheck do
   end
 
   defp check_suggestion(obj, index) do
+    case check_suggestion_item(obj) do
+      :ok ->
+        IO.puts("  [#{index}] amic:Suggestion OK")
+        :ok
+
+      {:error, msg} ->
+        fail(index, msg)
+    end
+  end
+
+  defp check_suggestion_item(obj) when is_map(obj) do
     required = ~w(suggestion confidence reason)
 
     cond do
       missing(obj, required) != [] ->
-        fail(index, "suggestion missing #{inspect(missing(obj, required))}")
+        {:error, "suggestion missing #{inspect(missing(obj, required))}"}
 
       not is_number(obj["confidence"]) ->
-        fail(index, "confidence must be a number")
+        {:error, "confidence must be a number"}
 
       obj["confidence"] < 0.0 or obj["confidence"] > 1.0 ->
-        fail(index, "confidence #{obj["confidence"]} outside 0.0..1.0")
+        {:error, "confidence #{obj["confidence"]} outside 0.0..1.0"}
 
       not is_list(obj["reason"]) or obj["reason"] == [] ->
-        fail(index, "reason must be a non-empty list")
+        {:error, "reason must be a non-empty list"}
 
       true ->
-        IO.puts("  [#{index}] amic:Suggestion OK")
         :ok
     end
   end
+
+  defp check_suggestion_item(_), do: {:error, "suggestion item must be an object"}
 
   defp check_optout(obj, index) do
     case missing(obj, ~w(actor)) do
@@ -182,17 +202,24 @@ defmodule AmicSpecCheck do
   end
 
   defp check_create(obj, index) do
-    case Map.get(obj, "object") do
-      %{"type" => "amic:SuggestionRequest"} ->
-        IO.puts("  [#{index}] Create(SuggestionRequest) OK")
-        :ok
+    cond do
+      not is_binary(Map.get(obj, "actor")) ->
+        fail(index, "Create missing actor")
 
-      %{"type" => "amic:OptOut"} ->
-        IO.puts("  [#{index}] Create(OptOut) OK")
-        :ok
+      true ->
+        case Map.get(obj, "object") do
+          %{"type" => "amic:SuggestionRequest"} = req ->
+            check_request(req, index)
 
-      other ->
-        fail(index, "Create wraps unexpected object #{inspect(other)}")
+          %{"type" => "amic:OptOut"} = optout ->
+            check_optout(optout, index)
+
+          %{"type" => "amic:SuggestionCollection"} = coll ->
+            check_collection(coll, index)
+
+          other ->
+            fail(index, "Create wraps unexpected object #{inspect(other)}")
+        end
     end
   end
 

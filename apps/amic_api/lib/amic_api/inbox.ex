@@ -37,7 +37,7 @@ defmodule AmicApi.Inbox do
   alias AmicActivitypub.Client
   alias AmicApi.{Delivery, Suggestions}
   alias AmicCore.{Request, Suggestion}
-  alias AmicStore.GraphLoader
+  alias AmicStore.{Actor, Repo}
 
   require Logger
 
@@ -61,7 +61,8 @@ defmodule AmicApi.Inbox do
       %{"type" => "Create", "object" => object} ->
         handle_create(signer, object, opts)
 
-      %{"type" => "Follow"} ->
+      %{"type" => "Follow"} = follow ->
+        maybe_deliver_accept(signer, follow, opts)
         {:ok, %{"status" => "accepted", "activity" => "Follow"}}
 
       %{"type" => "Undo", "object" => %{"type" => "Follow"}} ->
@@ -137,22 +138,52 @@ defmodule AmicApi.Inbox do
   end
 
   defp discoverable?(ap_id) do
-    case GraphLoader.load_neighbourhood(ap_id, 0) do
-      {:ok, graph} ->
-        case Map.get(graph.actors, ap_id) do
-          nil -> false
-          actor -> actor.discoverable
-        end
-
-      {:error, _} ->
-        false
+    case Repo.get_by(Actor, ap_id: ap_id) do
+      %Actor{discoverable: true} -> true
+      _ -> false
     end
+  end
+
+  defp maybe_deliver_accept(_signer, _follow, deliver: :skip), do: :ok
+
+  defp maybe_deliver_accept(signer, follow, opts) when is_binary(signer) do
+    case Keyword.get(opts, :deliver_accept) do
+      :skip ->
+        :ok
+
+      fun when is_function(fun, 2) ->
+        fun.(signer, follow)
+
+      nil ->
+        # Only enqueue Accept when a real deliverer is active (not a test stub
+        # overriding `:deliver` alone).
+        if Keyword.has_key?(opts, :deliver) do
+          :ok
+        else
+          accept = %{
+            "@context" => "https://www.w3.org/ns/activitystreams",
+            "id" => "#{aggregator_id()}/activities/#{unique_id()}",
+            "type" => "Accept",
+            "actor" => aggregator_id(),
+            "to" => [signer],
+            "object" => follow
+          }
+
+          Delivery.enqueue_activity(signer, accept)
+        end
+    end
+  end
+
+  defp maybe_deliver_accept(_signer, _follow, _opts), do: :ok
+
+  defp unique_id do
+    :crypto.strong_rand_bytes(12) |> Base.url_encode64(padding: false)
   end
 
   defp deliver(_signer, _collection, deliver: :skip), do: :ok
 
   defp deliver(signer, collection, opts) do
-    deliverer = Keyword.get(opts, :deliver, &Delivery.deliver/2)
+    deliverer = Keyword.get(opts, :deliver, &Delivery.enqueue/2)
     deliverer.(signer, Suggestion.to_map(collection))
   end
 

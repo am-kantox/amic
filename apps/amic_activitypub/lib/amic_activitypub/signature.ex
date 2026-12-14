@@ -87,6 +87,8 @@ defmodule AmicActivitypub.Signature do
     end
   end
 
+  @supported_algorithms ["rsa-sha256", "hs2019", nil]
+
   @doc """
   Verify an inbound `Signature` header.
 
@@ -96,10 +98,9 @@ defmodule AmicActivitypub.Signature do
   @spec verify(String.t(), String.t(), map(), String.t()) :: {:ok, String.t()} | {:error, term()}
   def verify(method, path, headers, public_key_pem) do
     with {:ok, sig} <- parse_signature_header(Map.get(headers, "signature")),
+         :ok <- validate_algorithm(sig.algorithm),
          {:ok, key} <- decode_public_key(public_key_pem),
-         {:ok, pairs} <- collect(headers, real_header_names(sig.headers)) do
-      string = signing_string(method, path, pairs)
-
+         {:ok, string} <- build_verification_string(method, path, headers, sig.headers) do
       case :public_key.verify(string, :sha256, sig.signature, key) do
         true -> {:ok, sig.key_id}
         false -> {:error, :invalid_signature}
@@ -107,10 +108,38 @@ defmodule AmicActivitypub.Signature do
     end
   end
 
-  # `(request-target)` is a pseudo-header derived from the request line, not an
-  # entry in the header map, so it must be stripped before lookup.
-  defp real_header_names(names) do
-    Enum.reject(names, &(&1 == "(request-target)"))
+  defp validate_algorithm(alg) when alg in @supported_algorithms, do: :ok
+
+  defp validate_algorithm(alg) when is_binary(alg) do
+    if String.downcase(alg) in @supported_algorithms do
+      :ok
+    else
+      {:error, {:unsupported_algorithm, alg}}
+    end
+  end
+
+  defp validate_algorithm(other), do: {:error, {:unsupported_algorithm, other}}
+
+  # Construct the signing string in the exact order listed in `sig.headers`,
+  # preserving `(request-target)` at whatever position the sender signed it.
+  defp build_verification_string(method, path, headers, names) do
+    names
+    |> Enum.reduce_while({:ok, []}, fn name, {:ok, acc} ->
+      case name do
+        "(request-target)" ->
+          {:cont, {:ok, ["(request-target): #{String.downcase(method)} #{path}" | acc]}}
+
+        header_name ->
+          case Map.fetch(headers, header_name) do
+            {:ok, value} -> {:cont, {:ok, ["#{header_name}: #{value}" | acc]}}
+            :error -> {:halt, {:error, {:missing_header, header_name}}}
+          end
+      end
+    end)
+    |> case do
+      {:ok, lines} -> {:ok, lines |> Enum.reverse() |> Enum.join("\n")}
+      error -> error
+    end
   end
 
   @doc """
@@ -158,15 +187,19 @@ defmodule AmicActivitypub.Signature do
   defp do_scan("", acc), do: {:ok, acc}
 
   defp do_scan(input, acc) do
-    input = String.trim_leading(input, ",")
+    input = input |> String.trim_leading() |> String.trim_leading(",") |> String.trim_leading()
 
-    case Regex.run(~r/^\s*([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"/, input) do
-      [matched, key, value] ->
-        rest = String.slice(input, String.length(matched)..-1//1)
-        do_scan(rest, Map.put(acc, String.downcase(key), value))
+    if input == "" do
+      {:ok, acc}
+    else
+      case Regex.run(~r/^([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"/, input) do
+        [matched, key, value] ->
+          rest = String.slice(input, String.length(matched)..-1//1)
+          do_scan(rest, Map.put(acc, String.downcase(key), value))
 
-      nil ->
-        {:error, {:malformed_signature_header, input}}
+        nil ->
+          {:error, {:malformed_signature_header, input}}
+      end
     end
   end
 

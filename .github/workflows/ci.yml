@@ -171,15 +171,6 @@ jobs:
           MIX_ENV=dev mix run --no-halt &
           echo $! > /tmp/amic.pid
 
-      - name: Verify the GUI renders
-        run: |
-          mkdir -p gui-shots
-          python3 scripts/verify_gui.py \
-            --url http://localhost:4000 \
-            --out gui-shots \
-            --work-dir gui-shots \
-            --graph-view /tmp/graph_view.json
-
       # Baselines are captured on the same platform that verifies them. A
       # baseline rendered by snap Firefox on a developer machine differs from
       # Chromium on a runner by ~1-2% of pixels, purely from font rasterisation

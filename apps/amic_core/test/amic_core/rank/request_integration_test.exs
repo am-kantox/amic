@@ -12,18 +12,21 @@ defmodule AmicCore.Rank.RequestIntegrationTest do
   alias AmicCore.Rank.Walk
 
   @alice "https://a.example/alice"
+  @friend "https://f.example/friend"
 
   defp graph do
     Graph.new()
     |> Graph.put_actor(id: @alice, langs: ["ca"], topics: %{"rust" => 1.0})
+    |> Graph.put_actor(id: @friend, langs: ["ca"], topics: %{"rust" => 1.0})
     |> Graph.put_actor(id: "https://b.example/bob", langs: ["ca"], topics: %{"rust" => 1.0})
     |> Graph.put_actor(id: "https://c.example/carol", langs: ["en"], topics: %{"music" => 1.0})
     |> Graph.put_actor(id: "https://d.example/dave", langs: ["ca"], topics: %{"cooking" => 1.0})
     |> Graph.put_actor(id: "https://e.example/eve", langs: ["ca"], topics: %{})
-    |> Graph.add_edge(@alice, "https://b.example/bob", :social)
-    |> Graph.add_edge(@alice, "https://c.example/carol", :social)
-    |> Graph.add_edge(@alice, "https://d.example/dave", :social)
-    |> Graph.add_edge(@alice, "https://e.example/eve", :social)
+    |> Graph.add_edge(@alice, @friend, :social)
+    |> Graph.add_edge(@friend, "https://b.example/bob", :social)
+    |> Graph.add_edge(@friend, "https://c.example/carol", :social)
+    |> Graph.add_edge(@friend, "https://d.example/dave", :social)
+    |> Graph.add_edge(@friend, "https://e.example/eve", :social)
   end
 
   defp actors(results), do: Enum.map(results, fn {actor, _} -> actor end)
@@ -148,6 +151,14 @@ defmodule AmicCore.Rank.RequestIntegrationTest do
       {:ok, candidates} = Walk.rank_request(graph(), req)
 
       refute Enum.any?(candidates, fn {actor, _} -> actor == @alice end)
+    end
+
+    test "never suggests actors the person of interest already follows (FEP-7e9f MUST NOT)" do
+      {:ok, req} = Request.new(%{person_of_interest: @alice})
+      {:ok, candidates} = Walk.rank_request(graph(), req)
+
+      refute @friend in actors(candidates)
+      assert "https://b.example/bob" in actors(candidates)
     end
 
     test "an impossible request yields an empty but valid collection" do

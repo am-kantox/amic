@@ -61,13 +61,18 @@ defmodule AmicCrawl.Crawler do
       robots_opts: Keyword.get(opts, :robots_opts, []),
       budget: Keyword.get(opts, :budget, :enforce),
       persist_deferred: Keyword.get(opts, :persist_deferred, true),
+      crawl_followers: Keyword.get(opts, :crawl_followers, false),
+      crawl_outbox: Keyword.get(opts, :crawl_outbox, false),
       seed: seed_url
     }
 
+    default_max_depth = Application.get_env(:amic_crawl, :max_depth, 2)
+    default_max_actors = Application.get_env(:amic_crawl, :max_actors, 500)
+
     frontier =
       Frontier.new(seed_url,
-        max_depth: Keyword.get(opts, :max_depth, 2),
-        max_actors: Keyword.get(opts, :max_actors, 500),
+        max_depth: Keyword.get(opts, :max_depth, default_max_depth),
+        max_actors: Keyword.get(opts, :max_actors, default_max_actors),
         max_requests_per_host: Keyword.get(opts, :max_requests_per_host, 100)
       )
       |> enqueue_deferred(store, seed_url, opts)
@@ -86,9 +91,7 @@ defmodule AmicCrawl.Crawler do
     if Keyword.get(opts, :resume, true) and can_resume?(store) do
       store.due_urls(seed, limit: Keyword.get(opts, :resume_limit, 100))
       |> Enum.reduce(frontier, fn %{url: url, depth: depth}, acc ->
-        # `push` enqueues at depth + 1, so pass depth - 1 to preserve the
-        # original depth.
-        Frontier.push(acc, [url], max(depth - 1, 0))
+        Frontier.push_at(acc, [url], max(depth, 0))
       end)
     else
       frontier
@@ -104,6 +107,9 @@ defmodule AmicCrawl.Crawler do
         host = Frontier.host_of(url)
 
         cond do
+          opted_out?(url, ctx) ->
+            walk(frontier, state, ctx)
+
           not permitted?(url, ctx) ->
             # robots.txt forbids this URL. Skip it and carry on: one forbidden
             # path must not stop the whole crawl.
@@ -211,6 +217,14 @@ defmodule AmicCrawl.Crawler do
     end
   end
 
+  defp opted_out?(url, %{store: AmicCrawl.Store.Ecto}) do
+    AmicStore.OptOut.opted_out?(url)
+  rescue
+    _ -> false
+  end
+
+  defp opted_out?(_url, _ctx), do: false
+
   defp visit(url, depth, frontier, state, ctx) do
     case ctx.client.fetch_actor(url, ctx.client_opts) do
       {:ok, doc} ->
@@ -218,12 +232,29 @@ defmodule AmicCrawl.Crawler do
         resolve_deferred(url, ctx)
         state = persist_actor(doc, state, ctx)
 
-        # Do not spend a request on the following collection when the frontier
-        # would refuse to enqueue anything from it.
-        if depth >= frontier.opts[:max_depth] do
-          {:ok, frontier, state}
-        else
-          collect_follows(doc, depth, frontier, state, ctx, url)
+        cond do
+          Map.get(doc, :opted_out, false) ->
+            # FEP-7e9f: actor declared `amic:optedOut: true`. Do not crawl their
+            # collections or outbox.
+            {:ok, frontier, state}
+
+          Map.get(doc, :discoverable, true) == false or Map.get(doc, :indexable, true) == false ->
+            # Respect non-discoverable / non-indexable actors: record metadata
+            # so query-time checks know, but do not traverse their social graph
+            # or outbox.
+            {:ok, frontier, state}
+
+          true ->
+            state = maybe_collect_outbox(doc, state, ctx)
+            state = maybe_collect_followers(doc, state, ctx)
+
+            # Do not spend a request on the following collection when the frontier
+            # would refuse to enqueue anything from it.
+            if depth >= frontier.opts[:max_depth] do
+              {:ok, frontier, state}
+            else
+              collect_follows(doc, depth, frontier, state, ctx, url)
+            end
         end
 
       {:error, reason} ->
@@ -231,6 +262,77 @@ defmodule AmicCrawl.Crawler do
         Logger.warning("amic: could not fetch actor #{url}: #{inspect(reason)}")
         {:ok, frontier, state}
     end
+  end
+
+  defp maybe_collect_followers(%{followers: nil}, state, _ctx), do: state
+  defp maybe_collect_followers(_doc, state, %{crawl_followers: false}), do: state
+
+  defp maybe_collect_followers(%{id: actor_id, followers: followers_url}, state, ctx) do
+    case fetch_collection_politely(followers_url, ctx) do
+      {:ok, followers} ->
+        Enum.reduce(followers, state, fn follower_ap_id, acc ->
+          case ctx.store.insert_follow(follower_ap_id, actor_id) do
+            :ok -> %{acc | follows: acc.follows + 1}
+            {:error, _} -> acc
+          end
+        end)
+
+      _ ->
+        state
+    end
+  end
+
+  defp maybe_collect_outbox(%{outbox: nil}, state, _ctx), do: state
+  defp maybe_collect_outbox(_doc, state, %{crawl_outbox: false}), do: state
+
+  defp maybe_collect_outbox(%{id: actor_id, outbox: outbox_url}, state, ctx) do
+    if Code.ensure_loaded?(ctx.client) and function_exported?(ctx.client, :fetch_outbox, 2) and
+         Code.ensure_loaded?(ctx.store) and function_exported?(ctx.store, :upsert_post, 2) do
+      case gate_collection_url(outbox_url, ctx) do
+        :ok ->
+          opts = Keyword.put(ctx.client_opts, :before_page, &gate_collection_url(&1, ctx))
+
+          case ctx.client.fetch_outbox(outbox_url, opts) do
+            {:ok, posts} when posts != [] ->
+              Enum.each(posts, fn post ->
+                langs =
+                  case AmicNlp.Language.detect(post.text) do
+                    {:ok, lang, _} -> [lang]
+                    _ -> []
+                  end
+
+                topics = post.text |> AmicNlp.Topic.extract() |> Map.keys()
+
+                ctx.store.upsert_post(actor_id, %{
+                  ap_id: post.ap_id,
+                  published_at: post.published_at,
+                  langs: langs,
+                  topics: topics,
+                  text: post.text
+                })
+              end)
+
+              maybe_enqueue_profile(actor_id)
+              state
+
+            _ ->
+              state
+          end
+
+        _ ->
+          state
+      end
+    else
+      state
+    end
+  end
+
+  defp maybe_enqueue_profile(ap_id) do
+    if Application.get_env(:amic_crawl, :start_oban, true) do
+      AmicCrawl.Worker.BuildProfile.new_job(ap_id) |> Oban.insert()
+    end
+  rescue
+    _ -> :ok
   end
 
   defp resolve_deferred(url, ctx) do
@@ -268,9 +370,35 @@ defmodule AmicCrawl.Crawler do
   defp fetch_follows(%{following: nil}, _ctx), do: {:ok, []}
 
   defp fetch_follows(%{following: following_url}, ctx) do
-    case RateLimiter.acquire(Frontier.host_of(following_url), server: ctx.limiter) do
-      {:error, :rate_limited, _} -> {:error, :rate_limited}
-      :ok -> ctx.client.fetch_collection(following_url, ctx.client_opts)
+    fetch_collection_politely(following_url, ctx)
+  end
+
+  defp fetch_collection_politely(collection_url, ctx) do
+    case gate_collection_url(collection_url, ctx) do
+      :ok ->
+        opts = Keyword.put(ctx.client_opts, :before_page, &gate_collection_url(&1, ctx))
+        ctx.client.fetch_collection(collection_url, opts)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp gate_collection_url(url, ctx) do
+    host = Frontier.host_of(url)
+
+    cond do
+      not permitted?(url, ctx) ->
+        {:error, :robots_disallowed}
+
+      not within_budget?(host, ctx) ->
+        {:error, :budget_exhausted}
+
+      true ->
+        case RateLimiter.acquire(host, server: ctx.limiter) do
+          {:error, :rate_limited, _} -> {:error, :rate_limited}
+          :ok -> :ok
+        end
     end
   end
 

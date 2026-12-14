@@ -28,11 +28,11 @@ defmodule AmicApi.DeliveryTest do
   end
 
   describe "deliver/3" do
-    test "posts the collection to the actor's inbox" do
+    test "posts the collection wrapped in a Create activity with matching Digest to the actor's inbox" do
       parent = self()
 
-      client = fn url, _headers, body ->
-        send(parent, {:posted, url, body})
+      client = fn url, headers, raw_body ->
+        send(parent, {:posted, url, headers, raw_body})
         {:ok, 202}
       end
 
@@ -42,7 +42,11 @@ defmodule AmicApi.DeliveryTest do
                  http_client: client
                )
 
-      assert_received {:posted, "https://a.example/inbox", @collection}
+      assert_received {:posted, "https://a.example/inbox", headers, raw_body}
+      assert headers["digest"] == AmicActivitypub.Signature.digest(raw_body)
+      decoded = Jason.decode!(raw_body)
+      assert decoded["type"] == "Create"
+      assert decoded["object"] == @collection
     end
 
     test "returns an error when the actor has no inbox" do

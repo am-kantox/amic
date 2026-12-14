@@ -31,6 +31,8 @@ defmodule AmicCrawl.Store.Ecto do
 
   @impl true
   def upsert_actor(doc) do
+    opted_out = Map.get(doc, :opted_out, false)
+
     attrs = %{
       ap_id: doc.id,
       host: Frontier.host_of(doc.id),
@@ -38,8 +40,13 @@ defmodule AmicCrawl.Store.Ecto do
       display_name: doc.name,
       langs: doc.langs,
       discoverable: doc.discoverable,
+      opted_out: opted_out,
       indexed_at: DateTime.utc_now() |> DateTime.truncate(:second)
     }
+
+    if opted_out do
+      AmicStore.OptOut.register(doc.id)
+    end
 
     case Repo.get_by(Actor, ap_id: doc.id) do
       nil ->
@@ -84,15 +91,19 @@ defmodule AmicCrawl.Store.Ecto do
   @spec upsert_topics(String.t(), %{String.t() => float()}) :: :ok | {:error, term()}
   def upsert_topics(ap_id, topics) when is_map(topics) do
     with {:ok, actor_id} <- ensure_actor(ap_id) do
-      Repo.delete_all(from(t in ActorTopic, where: t.actor_id == ^actor_id))
+      Repo.transaction(fn ->
+        Repo.delete_all(from(t in ActorTopic, where: t.actor_id == ^actor_id))
 
-      Enum.each(topics, fn {topic, weight} ->
-        %ActorTopic{}
-        |> ActorTopic.changeset(%{actor_id: actor_id, topic: topic, weight: weight})
-        |> Repo.insert(on_conflict: :nothing)
+        Enum.each(topics, fn {topic, weight} ->
+          %ActorTopic{}
+          |> ActorTopic.changeset(%{actor_id: actor_id, topic: topic, weight: weight})
+          |> Repo.insert(on_conflict: :nothing)
+        end)
       end)
-
-      :ok
+      |> case do
+        {:ok, _} -> :ok
+        {:error, reason} -> {:error, reason}
+      end
     end
   end
 
@@ -125,7 +136,7 @@ defmodule AmicCrawl.Store.Ecto do
 
   defp ensure_actor(ap_id) do
     case Repo.get_by(Actor, ap_id: ap_id) do
-      %Actor{id: id} ->
+      %Actor{id: id} when not is_nil(id) ->
         {:ok, id}
 
       nil ->
@@ -133,8 +144,18 @@ defmodule AmicCrawl.Store.Ecto do
         |> Actor.changeset(%{ap_id: ap_id, host: Frontier.host_of(ap_id)})
         |> Repo.insert(on_conflict: :nothing)
         |> case do
-          {:ok, %Actor{id: id}} -> {:ok, id}
-          {:error, reason} -> {:error, reason}
+          {:ok, %Actor{id: id}} when not is_nil(id) ->
+            {:ok, id}
+
+          {:ok, %Actor{id: nil}} ->
+            # Concurrent insert won the race; re-fetch the persisted row.
+            case Repo.get_by(Actor, ap_id: ap_id) do
+              %Actor{id: id} -> {:ok, id}
+              nil -> {:error, :actor_not_found}
+            end
+
+          {:error, reason} ->
+            {:error, reason}
         end
     end
   end

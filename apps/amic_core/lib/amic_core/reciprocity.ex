@@ -49,10 +49,10 @@ defmodule AmicCore.Reciprocity do
   """
   @spec suggest(Graph.t(), String.t(), keyword()) :: [{String.t(), float(), [String.t()]}]
   def suggest(%Graph{} = graph, seed, opts \\ []) do
-    limit = Keyword.get(opts, :limit, @default_limit)
+    limit = max(Keyword.get(opts, :limit, @default_limit), 0)
     langs = Keyword.get(opts, :langs, [])
 
-    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed))
+    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed, :social))
 
     graph
     |> candidates(seed, seed_follows)
@@ -70,13 +70,16 @@ defmodule AmicCore.Reciprocity do
   """
   @spec pending(Graph.t(), String.t()) :: [String.t()]
   def pending(%Graph{} = graph, seed) do
-    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed))
-    candidates(graph, seed, seed_follows)
+    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed, :social))
+
+    graph
+    |> candidates(seed, seed_follows)
+    |> Enum.filter(&Graph.suggestable?(graph, &1))
   end
 
   defp candidates(graph, seed, seed_follows) do
     graph
-    |> Graph.in_neighbours(seed)
+    |> Graph.in_neighbours(seed, :social)
     |> Enum.reject(&(&1 == seed))
     |> Enum.reject(&MapSet.member?(seed_follows, &1))
     |> Enum.uniq()

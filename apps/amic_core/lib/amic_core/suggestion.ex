@@ -60,15 +60,17 @@ defmodule AmicCore.Suggestion do
   @spec new(String.t(), [{String.t(), float(), [String.t()]}], keyword()) :: t()
   def new(person_of_interest, ranked, opts \\ []) do
     max_per_instance = Keyword.get(opts, :max_per_instance, @default_max_per_instance)
+    limit = Keyword.get(opts, :limit)
 
     items =
       ranked
       |> normalise_confidence()
       |> Enum.map(fn {actor, confidence, reasons} ->
-        %Item{actor: actor, confidence: confidence, reasons: reasons}
+        %Item{actor: actor, confidence: confidence, reasons: ensure_reasons(reasons)}
       end)
-      |> cap_per_instance(max_per_instance)
       |> Enum.sort_by(fn item -> {-item.confidence, item.actor} end)
+      |> cap_per_instance(max_per_instance)
+      |> maybe_take(limit)
 
     %__MODULE__{
       id: Keyword.get(opts, :id),
@@ -77,6 +79,18 @@ defmodule AmicCore.Suggestion do
       items: items
     }
   end
+
+  defp ensure_reasons(reasons) when is_list(reasons) do
+    case Enum.filter(reasons, &(is_binary(&1) and String.trim(&1) != "")) do
+      [] -> ["connected through people you follow"]
+      valid -> valid
+    end
+  end
+
+  defp ensure_reasons(_), do: ["connected through people you follow"]
+
+  defp maybe_take(items, nil), do: items
+  defp maybe_take(items, limit) when is_integer(limit), do: Enum.take(items, max(limit, 0))
 
   # Map raw scores onto 0.0..1.0. A negative top score (possible when popularity
   # dampening outweighs every positive signal) collapses to 0.0 rather than
@@ -105,13 +119,18 @@ defmodule AmicCore.Suggestion do
   defp cap_per_instance(items, max_per_instance) do
     {kept, _counts} =
       Enum.reduce(items, {[], %{}}, fn item, {acc, counts} ->
-        host = host_of(item.actor)
-        seen = Map.get(counts, host, 0)
+        case host_of(item.actor) do
+          "unknown" ->
+            {[item | acc], counts}
 
-        if seen < max_per_instance do
-          {[item | acc], Map.put(counts, host, seen + 1)}
-        else
-          {acc, counts}
+          host ->
+            seen = Map.get(counts, host, 0)
+
+            if seen < max_per_instance do
+              {[item | acc], Map.put(counts, host, seen + 1)}
+            else
+              {acc, counts}
+            end
         end
       end)
 
@@ -123,7 +142,8 @@ defmodule AmicCore.Suggestion do
   def host_of(actor_id) do
     case URI.parse(actor_id) do
       %URI{host: nil} -> "unknown"
-      %URI{host: host} -> host
+      %URI{host: ""} -> "unknown"
+      %URI{host: host} -> String.downcase(host)
     end
   end
 
@@ -146,7 +166,7 @@ defmodule AmicCore.Suggestion do
     %{
       "type" => "amic:Suggestion",
       "suggestion" => item.actor,
-      "confidence" => Float.round(item.confidence, 4),
+      "confidence" => Float.round(item.confidence * 1.0, 4),
       "reason" => item.reasons
     }
   end
@@ -159,8 +179,14 @@ defmodule AmicCore.Suggestion do
 
   Used by clients consuming an aggregator's response.
   """
+  @valid_collection_types [
+    "amic:SuggestionCollection",
+    "SuggestionCollection",
+    "https://w3id.org/fep/7e9f#SuggestionCollection"
+  ]
+
   @spec from_map(map()) :: {:ok, t()} | {:error, term()}
-  def from_map(%{"type" => "amic:SuggestionCollection"} = map) do
+  def from_map(%{"type" => type} = map) when type in @valid_collection_types do
     items =
       map
       |> Map.get("orderedItems", [])

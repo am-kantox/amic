@@ -260,7 +260,9 @@ defmodule AmicCrawl.Robots do
   end
 
   defp default_fetch(url) do
-    case Req.get(url, redirect: true, retry: false, receive_timeout: 10_000) do
+    headers = [{"user-agent", AmicActivitypub.Client.default_user_agent()}]
+
+    case Req.get(url, headers: headers, redirect: true, retry: false, receive_timeout: 10_000) do
       {:ok, %Req.Response{status: status, body: body}} when status in 200..299 -> {:ok, body}
       # Absence means allow, per convention.
       {:ok, %Req.Response{status: 404}} -> {:ok, ""}

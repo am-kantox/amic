@@ -181,6 +181,21 @@ defmodule AmicApi.GraphCacheTest do
       assert GraphCache.lookup({:graph, "https://a.example/alice", ["ca"]}) == :miss
     end
 
+    test "drops another user's cached suggestions that mention the opted-out actor" do
+      coll =
+        AmicCore.Suggestion.new("https://a.example/alice", [
+          {"https://b.example/bob", 0.9, ["shares subscriptions with you"]}
+        ])
+
+      GraphCache.fetch({:suggestions, "https://a.example/alice", [], [], 10}, fn ->
+        {:ok, coll}
+      end)
+
+      GraphCache.invalidate_actor("https://b.example/bob")
+
+      assert GraphCache.lookup({:suggestions, "https://a.example/alice", [], [], 10}) == :miss
+    end
+
     test "leaves unrelated entries alone" do
       GraphCache.fetch(:unrelated, fn -> {:ok, :value} end)
       GraphCache.invalidate_actor("https://a.example/alice")

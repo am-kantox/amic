@@ -75,14 +75,17 @@ defmodule AmicApi.Plugs.VerifySignature do
     with {:ok, body, conn} <- read_body(conn),
          {:ok, sig} <- Signature.parse_signature_header(get_signature_header(conn)),
          {:ok, key_id} <- require_key_id(sig),
+         :ok <- require_signed_headers(conn, sig),
          :ok <- verify_date(conn, opts),
          :ok <- verify_digest(conn, body),
-         {:ok, pem} <- fetch_key(key_id, opts),
+         {:ok, pem, owner} <- fetch_key(key_id, opts),
          {:ok, verified_key_id} <- verify_crypto(conn, body, pem) do
+      signer = owner || actor_from_key_id(verified_key_id)
+
       conn
       |> assign(:signed, true)
       |> assign(:key_id, verified_key_id)
-      |> assign(:signer, actor_from_key_id(verified_key_id))
+      |> assign(:signer, signer)
       |> assign(:raw_body, body)
     else
       {:error, :missing_key_id} ->
@@ -91,11 +94,21 @@ defmodule AmicApi.Plugs.VerifySignature do
       {:error, :missing_signature} ->
         reject(conn, "missing_signature", "This endpoint requires an HTTP Signature.")
 
+      {:error, {:unsigned_required_header, header}} ->
+        reject(
+          conn,
+          "unsigned_required_header",
+          "Signature must cover the #{header} header."
+        )
+
       {:error, :invalid_signature} ->
         reject(conn, "invalid_signature", "Signature does not verify against the key.")
 
       {:error, :digest_mismatch} ->
         reject(conn, "digest_mismatch", "Digest header does not match the request body.")
+
+      {:error, :missing_digest} ->
+        reject(conn, "missing_digest", "A Digest header is required for requests with a body.")
 
       {:error, :missing_date} ->
         reject(conn, "missing_date", "A Date header is required.")
@@ -118,6 +131,20 @@ defmodule AmicApi.Plugs.VerifySignature do
 
       {:error, reason} ->
         reject(conn, "signature_error", "Signature could not be verified: #{inspect(reason)}.")
+    end
+  end
+
+  defp require_signed_headers(conn, %{headers: signed_headers}) do
+    required =
+      if conn.method in ["POST", "PUT", "PATCH"] do
+        ["(request-target)", "host", "date", "digest"]
+      else
+        ["(request-target)", "host", "date"]
+      end
+
+    case Enum.find(required, &(&1 not in signed_headers)) do
+      nil -> :ok
+      missing -> {:error, {:unsigned_required_header, missing}}
     end
   end
 
@@ -190,14 +217,18 @@ defmodule AmicApi.Plugs.VerifySignature do
   defp verify_digest(conn, body) do
     case get_req_header(conn, "digest") do
       [] ->
-        # No digest header: nothing to cross-check, and the signature does not
-        # cover one.
-        :ok
+        if conn.method in ["POST", "PUT", "PATCH"] do
+          {:error, :missing_digest}
+        else
+          :ok
+        end
 
       [digest | _] ->
         case String.split(digest, "=", parts: 2) do
           ["SHA-256", _encoded] ->
-            if digest == Signature.digest(body), do: :ok, else: {:error, :digest_mismatch}
+            if Plug.Crypto.secure_compare(digest, Signature.digest(body)),
+              do: :ok,
+              else: {:error, :digest_mismatch}
 
           _other ->
             # An algorithm we do not implement; refuse rather than guess.
@@ -230,18 +261,24 @@ defmodule AmicApi.Plugs.VerifySignature do
       end
 
     case result do
-      {:ok, pem} when is_binary(pem) -> {:ok, pem}
+      {:ok, %{pem: pem, owner: owner}} when is_binary(pem) -> {:ok, pem, owner}
+      {:ok, pem} when is_binary(pem) -> {:ok, pem, nil}
       {:error, reason} -> {:error, {:key_fetch_failed, reason}}
       other -> {:error, {:key_fetch_failed, {:unexpected, other}}}
     end
   end
 
-  # Fetch the actor document at keyId and pull out its public key.
+  # Fetch the actor document at keyId and pull out its public key and owner.
   defp default_fetcher(key_id) do
     case Client.fetch_actor(key_id) do
-      {:ok, %{public_key_pem: pem}} when is_binary(pem) -> {:ok, pem}
-      {:ok, _} -> {:error, :no_public_key}
-      {:error, reason} -> {:error, reason}
+      {:ok, %{public_key_pem: pem, public_key_owner: owner, id: id}} when is_binary(pem) ->
+        {:ok, %{pem: pem, owner: owner || id}}
+
+      {:ok, _} ->
+        {:error, :no_public_key}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -249,12 +286,18 @@ defmodule AmicApi.Plugs.VerifySignature do
     method = conn.method
     path = request_path(conn)
 
-    # `host` is not a request header in Plug — it lives on the conn struct — but
-    # it *is* part of the signing string, so it must be reconstructed here.
+    # Preserve the actual Host header (including non-standard ports like :4000)
+    # when present, falling back to `conn.host` for Plug.Test connections.
+    host_header =
+      case get_req_header(conn, "host") do
+        [h | _] when h != "" -> h
+        _ -> conn.host
+      end
+
     headers =
       conn.req_headers
       |> Map.new()
-      |> Map.put("host", conn.host)
+      |> Map.put("host", host_header)
       |> Map.put("digest", digest_of(conn, body))
 
     Signature.verify(method, path, headers, pem)

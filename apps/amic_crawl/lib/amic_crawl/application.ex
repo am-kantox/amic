@@ -17,8 +17,13 @@ defmodule AmicCrawl.Application do
 
   @impl true
   def start(_type, _args) do
+    limiter_opts = [
+      rate: Application.get_env(:amic_crawl, :rate_limit_per_host, 1.0),
+      burst: Application.get_env(:amic_crawl, :burst_per_host, 3)
+    ]
+
     children =
-      [AmicCrawl.RateLimiter, AmicCrawl.RobotsCache] ++ oban_children()
+      [{AmicCrawl.RateLimiter, limiter_opts}, AmicCrawl.RobotsCache] ++ oban_children()
 
     opts = [strategy: :one_for_one, name: AmicCrawl.Supervisor]
     Supervisor.start_link(children, opts)

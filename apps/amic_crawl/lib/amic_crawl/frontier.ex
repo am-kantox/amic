@@ -20,12 +20,14 @@ defmodule AmicCrawl.Frontier do
   @type t :: %__MODULE__{
           queue: :queue.queue({String.t(), non_neg_integer()}),
           visited: MapSet.t(String.t()),
+          popped: non_neg_integer(),
           host_counts: %{String.t() => non_neg_integer()},
           opts: keyword()
         }
 
   defstruct queue: :queue.new(),
             visited: MapSet.new(),
+            popped: 0,
             host_counts: %{},
             opts: []
 
@@ -62,7 +64,7 @@ defmodule AmicCrawl.Frontier do
   """
   @spec pop(t()) :: {:ok, String.t(), non_neg_integer(), t()} | :exhausted
   def pop(%__MODULE__{} = f) do
-    if MapSet.size(f.visited) > f.opts[:max_actors] do
+    if f.popped >= f.opts[:max_actors] do
       :exhausted
     else
       do_pop(f, :queue.len(f.queue))
@@ -83,6 +85,7 @@ defmodule AmicCrawl.Frontier do
           f = %{
             f
             | queue: rest,
+              popped: f.popped + 1,
               host_counts: Map.update(f.host_counts, host, 1, &(&1 + 1))
           }
 
@@ -101,16 +104,22 @@ defmodule AmicCrawl.Frontier do
   """
   @spec push(t(), [String.t()], non_neg_integer()) :: t()
   def push(%__MODULE__{} = f, urls, depth) do
-    next_depth = depth + 1
+    push_at(f, urls, depth + 1)
+  end
 
-    if next_depth > f.opts[:max_depth] do
+  @doc """
+  Enqueue URLs at an exact `target_depth` (used when resuming deferred URLs).
+  """
+  @spec push_at(t(), [String.t()], non_neg_integer()) :: t()
+  def push_at(%__MODULE__{} = f, urls, target_depth) do
+    if target_depth > f.opts[:max_depth] do
       f
     else
       Enum.reduce(urls, f, fn url, acc ->
         if is_binary(url) and not MapSet.member?(acc.visited, url) do
           %{
             acc
-            | queue: :queue.in({url, next_depth}, acc.queue),
+            | queue: :queue.in({url, target_depth}, acc.queue),
               visited: MapSet.put(acc.visited, url)
           }
         else

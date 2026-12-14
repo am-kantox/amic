@@ -52,6 +52,20 @@ defmodule AmicCrawl.FrontierTest do
       assert Frontier.pop(f) == :exhausted
     end
 
+    test "does not exhaust prematurely when pushed URLs exceed max_actors" do
+      f = Frontier.new("https://a.example/alice", max_actors: 3)
+      {:ok, "https://a.example/alice", depth, f} = Frontier.pop(f)
+
+      # Pushing 10 neighbours should not stop the crawl after 1 actor; max_actors
+      # caps popped actors (3 total), not discovered URLs.
+      urls = for i <- 1..10, do: "https://h#{i}.example/u#{i}"
+      f = Frontier.push(f, urls, depth)
+
+      assert {:ok, _, 1, f} = Frontier.pop(f)
+      assert {:ok, _, 1, f} = Frontier.pop(f)
+      assert :exhausted = Frontier.pop(f)
+    end
+
     test "ignores non-binary entries" do
       f = Frontier.new("https://a.example/alice")
       {:ok, _, depth, f} = Frontier.pop(f)

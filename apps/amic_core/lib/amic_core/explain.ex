@@ -103,16 +103,35 @@ defmodule AmicCore.Explain do
     exclude = Keyword.get(opts, :exclude, [])
 
     cond do
-      actor == seed -> :self
-      actor in exclude -> :excluded
-      not Map.has_key?(graph.actors, actor) -> :unknown_actor
-      not Graph.suggestable?(graph, actor) -> unsuggestable_reason(graph, actor)
-      MapSet.member?(MapSet.new(Graph.out_neighbours(graph, seed)), actor) -> :already_followed
-      not lang_match?(graph, actor, langs) -> :language_mismatch
-      not subject_match?(graph, actor, subjects) -> :subject_mismatch
-      not reachable?(graph, seed, actor, opts) -> :not_reachable
-      below_cutoff?(actor, opts) -> :below_cutoff
-      true -> nil
+      actor == seed ->
+        :self
+
+      actor in exclude ->
+        :excluded
+
+      not Map.has_key?(graph.actors, actor) ->
+        :unknown_actor
+
+      not Graph.suggestable?(graph, actor) ->
+        unsuggestable_reason(graph, actor)
+
+      MapSet.member?(MapSet.new(Graph.out_neighbours(graph, seed, :social)), actor) ->
+        :already_followed
+
+      not lang_match?(graph, actor, langs) ->
+        :language_mismatch
+
+      not subject_match?(graph, actor, subjects) ->
+        :subject_mismatch
+
+      not reachable?(graph, seed, actor, opts) ->
+        :not_reachable
+
+      below_cutoff?(actor, opts) ->
+        :below_cutoff
+
+      true ->
+        nil
     end
   end
 

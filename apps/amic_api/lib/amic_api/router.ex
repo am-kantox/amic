@@ -96,13 +96,81 @@ defmodule AmicApi.Router do
     send_json(conn, 200, actor_document())
   end
 
+  get "/.well-known/webfinger" do
+    params = Plug.Conn.fetch_query_params(conn).query_params
+    resource = params["resource"]
+    id = aggregator_id()
+    uri = URI.parse(id)
+    expected = "acct:amic@#{uri.host}"
+
+    if resource in [expected, id] do
+      conn
+      |> Plug.Conn.put_resp_content_type("application/jrd+json")
+      |> send_json(200, %{
+        "subject" => expected,
+        "links" => [
+          %{
+            "rel" => "self",
+            "type" => "application/activity+json",
+            "href" => id
+          }
+        ]
+      })
+    else
+      send_error(conn, 404, "not_found", "Resource not found.")
+    end
+  end
+
+  get "/actor/outbox" do
+    send_ordered_collection(conn, aggregator_id() <> "/outbox")
+  end
+
+  get "/outbox" do
+    send_ordered_collection(conn, aggregator_id() <> "/outbox")
+  end
+
+  get "/actor/followers" do
+    send_ordered_collection(conn, aggregator_id() <> "/followers")
+  end
+
+  get "/followers" do
+    send_ordered_collection(conn, aggregator_id() <> "/followers")
+  end
+
+  defp send_ordered_collection(conn, id) do
+    send_json(conn, 200, %{
+      "@context" => "https://www.w3.org/ns/activitystreams",
+      "id" => id,
+      "type" => "OrderedCollection",
+      "totalItems" => 0,
+      "orderedItems" => []
+    })
+  end
+
   post "/v1/suggestions" do
-    with {:ok, body, conn} <- read_body(conn),
+    conn =
+      VerifySignature.call(
+        conn,
+        VerifySignature.init(Keyword.put_new(verify_opts(), :required, false))
+      )
+
+    if conn.halted do
+      conn
+    else
+      handle_suggestions(conn)
+    end
+  end
+
+  defp handle_suggestions(conn) do
+    with {:ok, body, conn} <- fetch_raw_or_read_body(conn),
          {:ok, decoded} <- decode(body),
          {:ok, request} <- Request.from_map(decoded),
+         :ok <- Authorize.authorize(conn.assigns[:signer], request.person_of_interest),
          {:ok, collection} <- cached_suggestions(request) do
+      cache_scope = if conn.assigns[:signed], do: "private", else: "public"
+
       conn
-      |> put_resp_header("cache-control", "public, max-age=#{GraphCache.ttl_seconds()}")
+      |> put_resp_header("cache-control", "#{cache_scope}, max-age=#{GraphCache.ttl_seconds()}")
       |> send_json(200, Suggestion.to_map(collection))
     else
       {:error, :invalid_json} ->
@@ -120,6 +188,25 @@ defmodule AmicApi.Router do
       {:error, :invalid_person_of_interest} ->
         send_error(conn, 400, "invalid_person_of_interest", "personOfInterest must be a string.")
 
+      {:error, :missing_signature} ->
+        send_error(
+          conn,
+          401,
+          "missing_signature",
+          "That actor is not discoverable; an HTTP Signature from that actor is required."
+        )
+
+      {:error, :not_discoverable} ->
+        send_error(
+          conn,
+          403,
+          "not_discoverable",
+          "That actor is not discoverable, so suggestions may not be requested for them."
+        )
+
+      {:error, :unknown_actor} ->
+        send_error(conn, 404, "not_found", "That actor is not in the index.")
+
       {:error, :person_of_interest_not_found} ->
         send_error(conn, 404, "not_found", "That actor is not in the index.")
 
@@ -129,6 +216,13 @@ defmodule AmicApi.Router do
       {:error, reason} ->
         Logger.error("amic: suggestion request failed: #{inspect(reason)}")
         send_error(conn, 500, "internal_error", "Could not generate suggestions.")
+    end
+  end
+
+  defp fetch_raw_or_read_body(conn) do
+    case conn.assigns[:raw_body] do
+      nil -> read_body(conn)
+      body -> {:ok, body, conn}
     end
   end
 
@@ -179,9 +273,17 @@ defmodule AmicApi.Router do
     if signer == actor, do: :ok, else: {:error, :optout_actor_mismatch}
   end
 
-  # The spec's REQUIRED delivery path. Signature verification happens in a plug
-  # so the policy in AmicApi.Inbox can assume a verified signer.
+  # The spec's REQUIRED delivery path. Mounted at both `/inbox` and
+  # `/actor/inbox` (which the actor document advertises).
   post "/inbox" do
+    dispatch_inbox(conn)
+  end
+
+  post "/actor/inbox" do
+    dispatch_inbox(conn)
+  end
+
+  defp dispatch_inbox(conn) do
     conn = VerifySignature.call(conn, VerifySignature.init(verify_opts()))
 
     if conn.halted do
@@ -243,7 +345,7 @@ defmodule AmicApi.Router do
   end
 
   defp inbox_opts do
-    Application.get_env(:amic_api, :inbox_opts, deliver: Delivery)
+    Application.get_env(:amic_api, :inbox_opts, deliver: &Delivery.enqueue/2)
   end
 
   get "/v1/optout/:ap_id" do
@@ -569,6 +671,7 @@ defmodule AmicApi.Router do
     %{
       "@context" => [
         "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
         "https://w3id.org/fep/7e9f"
       ],
       "id" => id,
@@ -579,12 +682,29 @@ defmodule AmicApi.Router do
       "inbox" => id <> "/inbox",
       "outbox" => id <> "/outbox",
       "followers" => id <> "/followers",
-      "amic:queryEndpoint" => id <> "/v1/suggestions",
+      "amic:queryEndpoint" => base_origin(id) <> "/v1/suggestions",
       "amic:supportedLanguages" => AmicNlp.Language.languages(),
       "amic:supportedSubjects" => AmicNlp.Topic.topics(),
       "amic:vocabularyRevision" => 1
     }
     |> put_public_key(id)
+  end
+
+  defp base_origin(id) do
+    case URI.parse(id) do
+      %URI{scheme: scheme, host: host, port: port}
+      when is_binary(scheme) and is_binary(host) ->
+        default_port = if scheme == "https", do: 443, else: 80
+
+        if port && port != default_port do
+          "#{scheme}://#{host}:#{port}"
+        else
+          "#{scheme}://#{host}"
+        end
+
+      _ ->
+        id
+    end
   end
 
   # Remote instances need our public key to verify deliveries, so it is

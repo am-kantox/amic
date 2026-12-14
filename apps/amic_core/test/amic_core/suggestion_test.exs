@@ -77,6 +77,25 @@ defmodule AmicCore.SuggestionTest do
   end
 
   describe "per-instance cap" do
+    test "sorts by descending confidence before applying per-instance cap" do
+      ranked = [
+        {"https://same.example/low1", 0.1, ["r"]},
+        {"https://same.example/low2", 0.2, ["r"]},
+        {"https://same.example/low3", 0.3, ["r"]},
+        {"https://same.example/high", 0.9, ["r"]}
+      ]
+
+      coll = Suggestion.new(@alice, ranked)
+      actors = Enum.map(coll.items, & &1.actor)
+      assert "https://same.example/high" in actors
+      refute "https://same.example/low1" in actors
+    end
+
+    test "fills empty reasons with a fallback so FEP-7e9f non-empty invariant holds" do
+      coll = Suggestion.new(@alice, [{"https://a.example/bob", 0.9, []}])
+      assert hd(coll.items).reasons != []
+    end
+
     test "limits suggestions from one instance" do
       ranked =
         for i <- 1..10 do

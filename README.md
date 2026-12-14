@@ -90,7 +90,7 @@ it, including the structural invariants stated in prose. A spec whose examples
 do not parse is worse than no spec, because implementers copy the examples.
 
 ```bash
-mix run scripts/check_spec.exs
+mix run --no-start scripts/check_spec.exs
 # 7/7 examples valid.
 ```
 
@@ -163,7 +163,10 @@ default, `AMIC_PORT` to override).
 |---|---|
 | `GET /health` | Liveness |
 | `GET /actor` | The `amic:Aggregator` document |
-| `POST /v1/suggestions` | Body: `amic:SuggestionRequest` → `amic:SuggestionCollection` |
+| `GET /.well-known/webfinger` | WebFinger discovery (`acct:amic@<host>`) |
+| `GET /actor/outbox`, `GET /actor/followers` | Aggregator ActivityPub collections |
+| `POST /inbox`, `POST /actor/inbox` | Signed ActivityPub inbox (`Create(SuggestionRequest)`, `Create(OptOut)`, `Follow`, `Undo`) |
+| `POST /v1/suggestions` | Body: `amic:SuggestionRequest` → `amic:SuggestionCollection` (unsigned allowed for `discoverable: true`; HTTP Signature required for `discoverable: false`) |
 | `POST /v1/optout` | **Signed** body: `{"actor": "<ap_id>"}` → `202 Accepted` |
 | `GET /v1/optout/:ap_id` | Whether an actor has opted out |
 

@@ -45,14 +45,27 @@ defmodule AmicCore.BridgeTest do
       refute Enum.any?(results, fn {actor, _, _} -> actor == @seed end)
     end
 
+    test "never suggests already-followed actors" do
+      results = Bridge.suggest(two_clusters(), @seed, limit: 10, max_overlap: 1.0)
+      actors = Enum.map(results, &elem(&1, 0))
+      refute "a1" in actors
+      refute "a2" in actors
+    end
+
     test "rejects candidates whose overlap exceeds the threshold" do
-      # a1 follows {connector, a2}; the seed follows {a1, a2}, so a1's overlap
-      # is exactly 0.5. The filter rejects strictly greater than the threshold,
-      # so a1 survives 0.5 but not 0.4.
-      assert "a1" in (Bridge.suggest(two_clusters(), @seed, limit: 10, max_overlap: 0.5)
+      # Add an unfollowed candidate `c1` who follows {a1, b1}; the seed follows
+      # {a1, a2}, so c1's overlap is exactly 0.5. The filter rejects strictly
+      # greater than the threshold, so c1 survives 0.5 but not 0.4.
+      graph =
+        two_clusters()
+        |> Graph.put_actor(id: "c1")
+        |> Graph.add_edge("c1", "a1", :social)
+        |> Graph.add_edge("c1", "b1", :social)
+
+      assert "c1" in (Bridge.suggest(graph, @seed, limit: 10, max_overlap: 0.5)
                       |> Enum.map(&elem(&1, 0)))
 
-      refute "a1" in (Bridge.suggest(two_clusters(), @seed, limit: 10, max_overlap: 0.4)
+      refute "c1" in (Bridge.suggest(graph, @seed, limit: 10, max_overlap: 0.4)
                       |> Enum.map(&elem(&1, 0)))
     end
 

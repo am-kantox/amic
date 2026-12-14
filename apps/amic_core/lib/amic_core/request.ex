@@ -67,7 +67,7 @@ defmodule AmicCore.Request do
          person_of_interest: poi,
          languages: normalise_languages(Map.get(attrs, :languages, [])),
          subjects: normalise_subjects(Map.get(attrs, :subjects, [])),
-         exclude_blocked: Map.get(attrs, :exclude_blocked, true) == true,
+         exclude_blocked: Map.get(attrs, :exclude_blocked, true) != false,
          limit: normalise_limit(Map.get(attrs, :limit))
        }}
     end
@@ -75,10 +75,17 @@ defmodule AmicCore.Request do
 
   defp fetch_person_of_interest(attrs) do
     case Map.get(attrs, :person_of_interest) do
-      nil -> {:error, :missing_person_of_interest}
-      "" -> {:error, :missing_person_of_interest}
-      id when is_binary(id) -> {:ok, id}
-      _ -> {:error, :invalid_person_of_interest}
+      nil ->
+        {:error, :missing_person_of_interest}
+
+      id when is_binary(id) ->
+        case String.trim(id) do
+          "" -> {:error, :missing_person_of_interest}
+          trimmed -> {:ok, trimmed}
+        end
+
+      _ ->
+        {:error, :invalid_person_of_interest}
     end
   end
 
@@ -151,8 +158,14 @@ defmodule AmicCore.Request do
 
   Unknown properties are ignored, per the spec's forward-compatibility rule.
   """
+  @valid_types [
+    "amic:SuggestionRequest",
+    "SuggestionRequest",
+    "https://w3id.org/fep/7e9f#SuggestionRequest"
+  ]
+
   @spec from_map(map()) :: {:ok, t()} | {:error, term()}
-  def from_map(%{"type" => "amic:SuggestionRequest"} = map) do
+  def from_map(%{"type" => type} = map) when type in @valid_types do
     new(%{
       person_of_interest: Map.get(map, "personOfInterest"),
       languages: Map.get(map, "languages", []),

@@ -24,7 +24,7 @@ defmodule AmicApi.Search do
 
   import Ecto.Query
 
-  alias AmicStore.{Actor, Repo}
+  alias AmicStore.{Actor, OptOutEntry, Repo}
 
   @default_limit 10
 
@@ -55,25 +55,48 @@ defmodule AmicApi.Search do
   defp strip_handle(term), do: term
 
   defp search(term, limit) do
-    pattern = "%" <> escape_like(String.downcase(term)) <> "%"
+    down = String.downcase(term)
 
-    Repo.all(
+    query =
       from(a in Actor,
-        where:
-          fragment("lower(?)", a.ap_id) == ^String.downcase(term) or
-            ilike(a.preferred_username, ^pattern) or
-            ilike(a.host, ^pattern),
-        order_by: [
-          # An exact id first, then username matches, then host matches.
-          desc: fragment("lower(?) = ?", a.ap_id, ^String.downcase(term)),
-          desc: fragment("? ilike ?", a.preferred_username, ^pattern),
-          asc: a.preferred_username,
-          asc: a.ap_id
-        ],
+        left_join: o in OptOutEntry,
+        on: o.ap_id == a.ap_id,
+        where: a.discoverable == true and a.opted_out == false and is_nil(o.ap_id),
         limit: ^limit,
         select: %{ap_id: a.ap_id, username: a.preferred_username, host: a.host}
       )
-    )
+
+    query =
+      case String.split(down, "@", parts: 2) do
+        [user, host] when user != "" and host != "" ->
+          user_pat = "%" <> escape_like(user) <> "%"
+          host_pat = "%" <> escape_like(host) <> "%"
+
+          from(a in query,
+            where: ilike(a.preferred_username, ^user_pat) and ilike(a.host, ^host_pat),
+            order_by: [asc: a.preferred_username, asc: a.ap_id]
+          )
+
+        _ ->
+          pattern = "%" <> escape_like(down) <> "%"
+
+          from(a in query,
+            where:
+              fragment("lower(?)", a.ap_id) == ^down or
+                ilike(a.preferred_username, ^pattern) or
+                ilike(a.host, ^pattern),
+            order_by: [
+              # An exact id first, then username matches, then host matches.
+              desc: fragment("lower(?) = ?", a.ap_id, ^down),
+              desc: fragment("? ilike ?", a.preferred_username, ^pattern),
+              asc: a.preferred_username,
+              asc: a.ap_id
+            ]
+          )
+      end
+
+    query
+    |> Repo.all()
     |> Enum.map(fn row ->
       %{
         "id" => row.ap_id,

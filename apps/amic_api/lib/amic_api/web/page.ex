@@ -275,6 +275,11 @@ defmodule AmicApi.Web.Page do
         });
       }
 
+      function safeHref(url) {
+        var s = String(url == null ? '' : url);
+        return /^https?:\/\//i.test(s) ? s : '#';
+      }
+
       function shortName(id) {
         var parts = String(id).split('/');
         return parts[parts.length - 1] || id;
@@ -304,7 +309,7 @@ defmodule AmicApi.Web.Page do
             var pct = Math.max(2, Math.round((Math.abs(s.confidence) / max) * 100));
             html += '<div class="sugg">';
             html += '<div class="who">';
-            html += '<a href="' + esc(s.actor) + '" target="_blank" rel="noopener">' +
+            html += '<a href="' + esc(safeHref(s.actor)) + '" target="_blank" rel="noopener">' +
                     (i + 1) + '. ' + esc(s.actor) + '</a>';
             html += '<span class="score">' + Number(s.confidence).toFixed(3) + '</span>';
             html += '</div>';

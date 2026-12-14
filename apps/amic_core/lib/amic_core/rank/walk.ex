@@ -48,6 +48,7 @@ defmodule AmicCore.Rank.Walk do
     iterations = Keyword.get(opts, :iterations, @default_iterations)
     tolerance = Keyword.get(opts, :tolerance, @default_tolerance)
     exclude = Keyword.get(opts, :exclude, [])
+    exclude_followed = Keyword.get(opts, :exclude_followed, false)
     langs = Keyword.get(opts, :langs, [])
     subjects = Keyword.get(opts, :subjects, [])
 
@@ -60,7 +61,18 @@ defmodule AmicCore.Rank.Walk do
 
       true ->
         {:ok,
-         do_rank(graph, seed, limit, restart, iterations, tolerance, exclude, langs, subjects)}
+         do_rank(
+           graph,
+           seed,
+           max(limit, 0),
+           restart,
+           iterations,
+           tolerance,
+           exclude,
+           exclude_followed,
+           langs,
+           subjects
+         )}
     end
   end
 
@@ -77,6 +89,7 @@ defmodule AmicCore.Rank.Walk do
       opts
       |> Keyword.put(:langs, request.languages)
       |> Keyword.put(:subjects, request.subjects)
+      |> Keyword.put_new(:exclude_followed, true)
       |> Keyword.put_new(:limit, @default_limit)
 
     rank(graph, request.person_of_interest, opts)
@@ -84,13 +97,27 @@ defmodule AmicCore.Rank.Walk do
 
   defp valid_restart?(r), do: is_number(r) and r > 0.0 and r < 1.0
 
-  defp do_rank(graph, seed, limit, restart, iterations, tolerance, exclude, langs, subjects) do
+  defp do_rank(
+         graph,
+         seed,
+         limit,
+         restart,
+         iterations,
+         tolerance,
+         exclude,
+         exclude_followed,
+         langs,
+         subjects
+       ) do
     seed_vector = %{seed => 1.0}
 
     scores =
       iterate(graph, seed_vector, restart, iterations, tolerance)
 
-    excluded = MapSet.new([seed | exclude])
+    followed =
+      if exclude_followed, do: Graph.out_neighbours(graph, seed, :social), else: []
+
+    excluded = MapSet.new([seed | exclude] ++ followed)
 
     scores
     |> Enum.reject(fn {actor, _score} -> MapSet.member?(excluded, actor) end)
@@ -104,9 +131,21 @@ defmodule AmicCore.Rank.Walk do
   defp lang_match?(_graph, _actor, []), do: true
 
   defp lang_match?(graph, actor, langs) do
+    normalised_req = Enum.map(langs, &String.downcase/1)
+
     case Map.get(graph.actors, actor) do
-      nil -> false
-      %Graph.Actor{langs: actor_langs} -> Enum.any?(actor_langs, &(&1 in langs))
+      nil ->
+        false
+
+      %Graph.Actor{langs: actor_langs} ->
+        Enum.any?(actor_langs, fn al ->
+          al_down = String.downcase(al)
+          al_primary = al_down |> String.split("-", parts: 2) |> hd()
+
+          Enum.any?(normalised_req, fn rl ->
+            rl == al_down or rl == al_primary
+          end)
+        end)
     end
   end
 

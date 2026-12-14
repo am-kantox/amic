@@ -30,7 +30,7 @@ defmodule AmicApi.PublicGraph do
   a flat list is what graph libraries expect.
   """
 
-  alias AmicCore.{Graph, Score}
+  alias AmicCore.{Graph, Score, Suggestion}
   alias AmicCore.Rank.Walk
 
   @default_depth 2
@@ -63,7 +63,7 @@ defmodule AmicApi.PublicGraph do
   end
 
   defp render(graph, ap_id, limit, langs, now) do
-    visible = visible_actors(graph)
+    visible = visible_actors(graph, ap_id)
 
     %{
       "personOfInterest" => ap_id,
@@ -74,12 +74,14 @@ defmodule AmicApi.PublicGraph do
     }
   end
 
-  # Only suggestable actors appear in the payload. An opted-out actor's position
-  # in the graph is itself information they asked us not to publish.
-  defp visible_actors(graph) do
+  # Only suggestable actors appear in the payload, plus the seed itself (when
+  # viewing their own signed graph even if `discoverable: false`). An opted-out
+  # actor's position in the graph is itself information they asked us not to
+  # publish.
+  defp visible_actors(graph, ap_id) do
     graph.actors
     |> Map.keys()
-    |> Enum.filter(&Graph.suggestable?(graph, &1))
+    |> Enum.filter(fn id -> id == ap_id or Graph.suggestable?(graph, id) end)
     |> MapSet.new()
   end
 
@@ -116,15 +118,20 @@ defmodule AmicApi.PublicGraph do
   end
 
   defp suggestions(graph, ap_id, limit, langs) do
-    case Walk.rank(graph, ap_id, limit: 200, langs: langs) do
+    case Walk.rank(graph, ap_id, limit: 200, langs: langs, exclude_followed: true) do
       {:error, _} ->
         []
 
       {:ok, candidates} ->
-        graph
-        |> Score.rerank(ap_id, candidates, limit: limit)
-        |> Enum.map(fn {actor, score, reasons} ->
-          %{"actor" => actor, "confidence" => Float.round(score, 4), "reasons" => reasons}
+        ranked = Score.rerank(graph, ap_id, candidates, limit: 200)
+        coll = Suggestion.new(ap_id, ranked, limit: limit)
+
+        Enum.map(coll.items, fn item ->
+          %{
+            "actor" => item.actor,
+            "confidence" => Float.round(item.confidence * 1.0, 4),
+            "reasons" => item.reasons
+          }
         end)
     end
   end

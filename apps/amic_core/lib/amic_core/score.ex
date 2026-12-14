@@ -36,16 +36,17 @@ defmodule AmicCore.Score do
           [{binary(), float(), [String.t()]}]
   def rerank(%Graph{} = graph, seed, candidates, opts \\ []) do
     weights = Map.new(Keyword.merge(default_weights(), Keyword.get(opts, :weights, [])))
-    limit = Keyword.get(opts, :limit, 20)
+    limit = max(Keyword.get(opts, :limit, 20), 0)
     subjects = Keyword.get(opts, :subjects, [])
     instance_health = Keyword.get(opts, :instance_health, %{})
 
-    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed))
+    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed, :social))
 
     candidates
     |> Enum.map(fn {actor, walk_score} ->
       features = features(graph, seed, seed_follows, actor)
       health = instance_health(graph, actor, instance_health)
+      subj = subject_match(graph, actor, subjects)
 
       combined =
         walk_score * Map.get(weights, :walk) +
@@ -53,11 +54,11 @@ defmodule AmicCore.Score do
           features.cofollow * Map.get(weights, :cofollow) +
           features.topic * Map.get(weights, :topic) +
           features.interaction * Map.get(weights, :interaction) +
-          subject_match(graph, actor, subjects) * Map.get(weights, :subject) +
+          subj * Map.get(weights, :subject) +
           health * Map.get(weights, :health) -
           features.popularity * Map.get(weights, :popularity)
 
-      {actor, combined, explain(graph, seed, features, health)}
+      {actor, combined, explain(graph, seed, actor, features, subj, subjects, health)}
     end)
     |> Enum.sort_by(fn {actor, score, _} -> {-score, actor} end)
     |> Enum.take(limit)
@@ -137,8 +138,8 @@ defmodule AmicCore.Score do
   """
   @spec features(Graph.t(), binary(), MapSet.t(), binary()) :: map()
   def features(%Graph{} = graph, seed, seed_follows, actor) do
-    actor_follows = MapSet.new(Graph.out_neighbours(graph, actor))
-    actor_followers = MapSet.new(Graph.in_neighbours(graph, actor))
+    actor_follows = MapSet.new(Graph.out_neighbours(graph, actor, :social))
+    actor_followers = MapSet.new(Graph.in_neighbours(graph, actor, :social))
 
     %{
       mutual: mutual(seed_follows, actor_follows),
@@ -207,22 +208,24 @@ defmodule AmicCore.Score do
   end
 
   defp popularity(graph, actor) do
-    followers = length(Graph.in_neighbours(graph, actor))
+    followers = length(Graph.in_neighbours(graph, actor, :social))
     total = max(Graph.size(graph) - 1, 1)
     followers / total
   end
 
-  defp explain(graph, seed, features, health) do
+  defp explain(graph, seed, actor, features, subj_score, subjects, health) do
     reasons =
       [
         {features.mutual, fn -> "shares subscriptions with you" end},
-        {features.cofollow, fn -> "follows people you follow" end},
-        {features.topic, fn -> topic_reason(graph, seed) end},
+        {features.cofollow, fn -> "followed by people you follow" end},
+        {features.topic, fn -> topic_reason(graph, seed, actor) end},
+        {subj_score, fn -> subject_reason(graph, actor, subjects) end},
         {features.interaction, fn -> "you have interacted before" end}
       ]
       |> Enum.filter(fn {score, _} -> score > 0.0 end)
       |> Enum.sort_by(fn {score, _} -> -score end)
       |> Enum.map(fn {_score, fun} -> fun.() end)
+      |> Enum.uniq()
 
     # FEP-7e9f requires a non-empty reason list. A candidate reached only by the
     # walk (a friend-of-a-friend with no other signal) still deserves an honest
@@ -243,13 +246,42 @@ defmodule AmicCore.Score do
     end
   end
 
-  defp topic_reason(graph, seed) do
-    case Map.get(graph.actors, seed) do
-      %Graph.Actor{topics: topics} when map_size(topics) > 0 ->
-        "posts about " <> (topics |> Map.keys() |> Enum.sort() |> Enum.join(", "))
+  defp topic_reason(graph, seed, actor) do
+    with %Graph.Actor{topics: seed_topics} when map_size(seed_topics) > 0 <-
+           Map.get(graph.actors, seed),
+         %Graph.Actor{topics: actor_topics} when map_size(actor_topics) > 0 <-
+           Map.get(graph.actors, actor) do
+      shared =
+        seed_topics
+        |> Map.keys()
+        |> Enum.filter(&Map.has_key?(actor_topics, &1))
+        |> Enum.sort()
 
+      case shared do
+        [] -> "similar subject matter"
+        topics -> "posts about " <> Enum.join(topics, ", ")
+      end
+    else
       _ ->
         "similar subject matter"
+    end
+  end
+
+  defp subject_reason(graph, actor, subjects) do
+    case Map.get(graph.actors, actor) do
+      %Graph.Actor{topics: actor_topics} when map_size(actor_topics) > 0 ->
+        matched =
+          subjects
+          |> Enum.filter(&Map.has_key?(actor_topics, &1))
+          |> Enum.sort()
+
+        case matched do
+          [] -> "matches your requested subjects"
+          list -> "posts about " <> Enum.join(list, ", ")
+        end
+
+      _ ->
+        "matches your requested subjects"
     end
   end
 end

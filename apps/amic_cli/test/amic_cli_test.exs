@@ -22,6 +22,18 @@ defmodule AmicCliTest do
       assert String.contains?(msg, "Usage:")
     end
 
+    test "help and --help return :ok" do
+      assert :ok = AmicCli.run(["--help"])
+      assert :ok = AmicCli.run(["-h"])
+      assert :ok = AmicCli.run(["help"])
+    end
+
+    test "boolean flags do not swallow the following flag" do
+      out = Path.join(@tmp, "amic_cli_communities.json")
+      assert :ok = AmicCli.run(["generate", "--communities", "--out", out, "--actors", "12"])
+      assert File.exists?(out)
+    end
+
     test "unknown command returns an error" do
       assert {:error, msg} = AmicCli.run(["nope"])
       assert String.contains?(msg, "unknown command")

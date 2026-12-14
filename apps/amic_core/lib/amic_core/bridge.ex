@@ -52,25 +52,25 @@ defmodule AmicCore.Bridge do
   """
   @spec suggest(Graph.t(), String.t(), keyword()) :: [{String.t(), float(), [String.t()]}]
   def suggest(%Graph{} = graph, seed, opts \\ []) do
-    limit = Keyword.get(opts, :limit, @default_limit)
+    limit = max(Keyword.get(opts, :limit, @default_limit), 0)
     samples = Keyword.get(opts, :samples, @default_samples)
     max_overlap = Keyword.get(opts, :max_overlap, 0.5)
     langs = Keyword.get(opts, :langs, [])
 
-    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed))
+    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed, :social))
 
     graph
     |> Betweenness.scores(samples)
     |> Enum.map(fn {actor, centrality} ->
       {actor, centrality, overlap(graph, seed_follows, actor)}
     end)
-    |> Enum.reject(fn {actor, _c, _o} -> actor == seed end)
+    |> Enum.reject(fn {actor, _c, _o} -> actor == seed or MapSet.member?(seed_follows, actor) end)
     |> Enum.filter(fn {actor, _c, _o} -> Graph.suggestable?(graph, actor) end)
     |> Enum.filter(fn {actor, _c, _o} -> lang_match?(graph, actor, langs) end)
     |> Enum.reject(fn {_actor, _c, overlap} -> overlap > max_overlap end)
     |> Enum.map(fn {actor, centrality, overlap} ->
       score = centrality * (1.0 - overlap)
-      {actor, score, explain(centrality, overlap, graph, seed)}
+      {actor, score, explain(centrality, overlap, graph, actor)}
     end)
     |> Enum.sort_by(fn {actor, score, _} -> {-score, actor} end)
     |> Enum.take(limit)
@@ -84,7 +84,7 @@ defmodule AmicCore.Bridge do
   """
   @spec overlap(Graph.t(), MapSet.t(), String.t()) :: float()
   def overlap(%Graph{} = graph, seed_follows, actor) do
-    actor_follows = MapSet.new(Graph.out_neighbours(graph, actor))
+    actor_follows = MapSet.new(Graph.out_neighbours(graph, actor, :social))
 
     if MapSet.size(actor_follows) == 0 do
       0.0
@@ -103,7 +103,7 @@ defmodule AmicCore.Bridge do
     end
   end
 
-  defp explain(centrality, overlap, graph, seed) do
+  defp explain(centrality, overlap, graph, actor) do
     base =
       if centrality > 0.5 do
         ["connects otherwise separate parts of the network"]
@@ -118,7 +118,7 @@ defmodule AmicCore.Bridge do
         base
       end
 
-    case Map.get(graph.actors, seed) do
+    case Map.get(graph.actors, actor) do
       %Graph.Actor{topics: topics} when map_size(topics) > 0 ->
         base ++ ["posts about " <> (topics |> Map.keys() |> Enum.sort() |> Enum.join(", "))]
 
@@ -137,10 +137,10 @@ defmodule AmicCore.Bridge do
           [{String.t(), float()}]
   def score(%Graph{} = graph, seed, centrality, opts \\ []) do
     max_overlap = Keyword.get(opts, :max_overlap, 0.5)
-    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed))
+    seed_follows = MapSet.new(Graph.out_neighbours(graph, seed, :social))
 
     centrality
-    |> Enum.reject(fn {actor, _} -> actor == seed end)
+    |> Enum.reject(fn {actor, _} -> actor == seed or MapSet.member?(seed_follows, actor) end)
     |> Enum.filter(fn {actor, _} -> Graph.suggestable?(graph, actor) end)
     |> Enum.map(fn {actor, c} -> {actor, c, overlap(graph, seed_follows, actor)} end)
     |> Enum.reject(fn {_actor, _c, o} -> o > max_overlap end)

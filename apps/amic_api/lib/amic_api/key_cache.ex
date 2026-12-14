@@ -47,8 +47,8 @@ defmodule AmicApi.KeyCache do
 
       :miss ->
         case fetcher.(key_id) do
-          {:ok, pem} = ok when is_binary(pem) ->
-            store(key_id, pem)
+          {:ok, value} = ok when is_binary(value) or is_map(value) ->
+            store(key_id, value)
             ok
 
           {:error, _} = error ->

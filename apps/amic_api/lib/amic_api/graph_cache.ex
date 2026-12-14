@@ -123,12 +123,11 @@ defmodule AmicApi.GraphCache do
   end
 
   @doc """
-  Drop every cached entry whose key mentions `actor_id`.
+  Drop every cached entry whose key or cached value mentions `actor_id`.
 
-  Used when an actor opts out: an hour-old suggestion list that still names them
-  would violate the promise the opt-out makes. Invalidation is by key inspection
-  rather than by tracking dependencies, because the key already contains the
-  actor and the alternative is a reverse index that can drift.
+  Used when an actor opts out: an hour-old suggestion list or graph payload for
+  *another* user that still names this actor would violate FEP-7e9f's opt-out
+  guarantee, so both keys and cached payloads are checked.
   """
   @spec invalidate_actor(String.t()) :: :ok
   def invalidate_actor(actor_id) when is_binary(actor_id) do
@@ -136,8 +135,8 @@ defmodule AmicApi.GraphCache do
 
     keys =
       :ets.foldl(
-        fn {key, _value, _expires}, acc ->
-          if mentions?(key, actor_id), do: [key | acc], else: acc
+        fn {key, value, _expires}, acc ->
+          if mentions?(key, actor_id) or mentions?(value, actor_id), do: [key | acc], else: acc
         end,
         [],
         @table
@@ -147,15 +146,24 @@ defmodule AmicApi.GraphCache do
     :ok
   end
 
+  defp mentions?(value, actor_id) when is_binary(value), do: value == actor_id
+
   defp mentions?(key, actor_id) when is_tuple(key) do
     key |> Tuple.to_list() |> Enum.any?(&mentions?(&1, actor_id))
   end
 
-  defp mentions?(key, actor_id) when is_list(key) do
-    Enum.any?(key, &mentions?(&1, actor_id))
+  defp mentions?(list, actor_id) when is_list(list) do
+    Enum.any?(list, &mentions?(&1, actor_id))
   end
 
-  defp mentions?(value, actor_id) when is_binary(value), do: value == actor_id
+  defp mentions?(%AmicCore.Suggestion{person_of_interest: poi, items: items}, actor_id) do
+    poi == actor_id or Enum.any?(items, &(&1.actor == actor_id))
+  end
+
+  defp mentions?(map, actor_id) when is_map(map) do
+    Enum.any?(map, fn {_k, v} -> mentions?(v, actor_id) end)
+  end
+
   defp mentions?(_value, _actor_id), do: false
 
   @doc "The configured TTL in seconds."

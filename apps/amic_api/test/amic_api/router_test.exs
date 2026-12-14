@@ -181,7 +181,13 @@ defmodule AmicApi.RouterTest do
     end
 
     test "filters by language" do
-      seed_graph()
+      alice = insert_actor(@alice, %{langs: ["ca"]})
+      friend = insert_actor("https://f.example/friend", %{langs: ["ca"]})
+      bob = insert_actor(@bob, %{langs: ["ca"]})
+      carol = insert_actor(@carol, %{langs: ["en"]})
+      follow(alice, friend)
+      follow(friend, bob)
+      follow(friend, carol)
 
       conn =
         post_json("/v1/suggestions", %{
@@ -193,6 +199,29 @@ defmodule AmicApi.RouterTest do
       suggestions = Enum.map(body(conn)["orderedItems"], & &1["suggestion"])
       assert @bob in suggestions
       refute @carol in suggestions
+      refute "https://f.example/friend" in suggestions
+    end
+
+    test "rejects unsigned suggestions for a non-discoverable actor with 401" do
+      insert_actor("https://a.example/private", %{discoverable: false})
+
+      conn =
+        post_json("/v1/suggestions", %{
+          "type" => "amic:SuggestionRequest",
+          "personOfInterest" => "https://a.example/private"
+        })
+
+      assert conn.status == 401
+      assert body(conn)["error"] == "missing_signature"
+    end
+
+    test "serves webfinger, outbox, and followers advertised by /actor" do
+      wf = get_json("/.well-known/webfinger?resource=acct:amic@amic.example")
+      assert wf.status == 200
+      assert body(wf)["subject"] == "acct:amic@amic.example"
+
+      assert get_json("/actor/outbox").status == 200
+      assert get_json("/actor/followers").status == 200
     end
 
     test "every suggestion carries a non-empty reason" do
@@ -833,7 +862,7 @@ defmodule AmicApi.RouterTest do
       bob = insert_actor("https://b.example/bob", %{langs: ["ca"]})
       carol = insert_actor("https://c.example/carol", %{langs: ["ca"]})
       follow(seed, bob)
-      follow(seed, carol)
+      follow(bob, carol)
       seed
     end
 
@@ -933,10 +962,18 @@ defmodule AmicApi.RouterTest do
       assert signed_graph(priv, "https://b.example/bob").status == 200
     end
 
-    test "an unsigned request is refused", %{public_pem: _pub} do
+    test "an unsigned request is allowed for a discoverable actor" do
       graph_fixture()
 
       conn = get_json(graph_url("https://a.example/seed"))
+
+      assert conn.status == 200
+    end
+
+    test "an unsigned request is refused for a non-discoverable actor" do
+      insert_actor("https://a.example/private", %{discoverable: false})
+
+      conn = get_json(graph_url("https://a.example/private"))
 
       assert conn.status == 401
       assert body(conn)["error"] == "missing_signature"

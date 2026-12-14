@@ -33,10 +33,10 @@ defmodule AmicNlp.Topic do
 
   # topic => terms that indicate it. Terms are matched after tokenisation.
   @lexicon %{
-    "rust" => ~w(rust cargo crates borrow-checker rustlang),
+    "rust" => ~w(rust cargo crates borrow rustlang),
     "elixir" => ~w(elixir ecto phoenix beam otp erlang genserver),
     "fediverse" => ~w(fediverse mastodon activitypub pleroma misskey fedi instance),
-    "lisp" => ~w(lisp scheme clojure racket s-expression emacs),
+    "lisp" => ~w(lisp scheme clojure racket sexp emacs),
     "music" => ~w(music album band guitar song concert listening spotify),
     "cooking" => ~w(cooking recipe kitchen bake bread pasta food dinner),
     "photography" => ~w(photography camera lens aperture photo shot iso),
@@ -44,9 +44,9 @@ defmodule AmicNlp.Topic do
     "politics" => ~w(politics election vote policy government parliament),
     "climate" => ~w(climate carbon emissions warming renewable solar),
     "privacy" => ~w(privacy encryption surveillance gdpr tracker security),
-    "accessibility" => ~w(accessibility a11y screenreader wcag alt-text),
+    "accessibility" => ~w(accessibility a11y screenreader wcag alttext),
     "gaming" => ~w(gaming game steam console rpg speedrun),
-    "books" => ~w(book novel reading author fiction library),
+    "books" => ~w(book books novel reading author fiction library),
     "science" => ~w(science research paper study experiment physics biology),
     "art" => ~w(art drawing painting sketch illustration design)
   }

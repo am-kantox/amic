@@ -94,7 +94,7 @@ defmodule AmicCrawl.Worker.CrawlActor do
 
     opts =
       opts
-      |> Keyword.put_new(:queue, queue_for(url))
+      |> Keyword.put_new(:queue, :crawl_default)
       |> Keyword.take([:queue, :scheduled_at, :max_attempts, :unique])
 
     new(args, opts)
