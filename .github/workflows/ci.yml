@@ -131,8 +131,8 @@ jobs:
 
       - name: Set up the database
         run: |
-          mix ecto.create
-          mix ecto.migrate
+          MIX_ENV=dev mix ecto.create
+          MIX_ENV=dev mix ecto.migrate
 
       - name: Seed a fixture graph
         run: |
@@ -158,11 +158,11 @@ jobs:
           SQL
 
       - name: Build the graph view fixture
-        run: mix amic.graph_view_fixture --out /tmp/graph_view.json
+        run: MIX_ENV=dev mix amic.graph_view_fixture --out /tmp/graph_view.json
 
       - name: Start the server
         run: |
-          mix run --no-halt &
+          MIX_ENV=dev mix run --no-halt &
           echo $! > /tmp/amic.pid
 
       - name: Verify the GUI renders
