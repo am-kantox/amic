@@ -1,34 +1,32 @@
 defmodule AmicApi.GraphCache do
   @moduledoc """
-  Hourly cache for publicly requested graphs.
+  Hourly cache for externally requested user graphs.
 
-  ## Why cache
+  An outside client asking for someone's graph triggers a neighbourhood load and
+  a walk. Both are cheap individually, but an unauthenticated endpoint that
+  rebuilds them per request is a denial-of-service vector: one caller in a loop
+  costs the server a graph load per iteration.
 
-  A graph request loads a neighbourhood from Postgres, ranks it, and serialises
-  the result — expensive enough that serving it per-request would let one client
-  pin the database. But the underlying data changes slowly: a person's
-  subscriptions do not shift minute to minute.
+  This cache makes the cost amortise. The first request for a graph computes it;
+  every request within the window gets the same answer for free.
 
-  An hourly window is the right granularity: fresh enough that a new follow
-  appears within the hour, cheap enough that a thousand requests cost one load.
+  ## Why an hour
 
-  ## Why ETS
+  A graph changes slowly — follows are not high-frequency events, and a
+  suggestion that is an hour stale is indistinguishable from a fresh one. An hour
+  also bounds staleness to something a user would not notice, while making the
+  cache genuinely effective: a hundred requests cost one computation.
 
-  Reads dominate writes and the payload is a plain map. ETS gives concurrent
-  reads with no serialisation through a single process, which matters because
-  the whole point is handling many requests.
+  ## What is cached
 
-  ## Single-flight
-
-  Two simultaneous requests for a cold key would both load the graph. The cache
-  serialises them through a `GenServer` call so the second waits for the first
-  rather than duplicating the work — the same reason a stampede guard exists in
-  any cache worth the name.
+  The *rendered* result, not the graph. Caching the graph would keep a large
+  structure alive per actor; caching the answer keeps the entry small and makes
+  eviction cheap.
 
   ## Failure policy
 
-  A failed load is **not** cached. Caching an error would turn a transient
-  database blip into an hour of failed requests.
+  A failed computation is **not** cached. Caching an error would pin a transient
+  database blip for an hour, which is worse than recomputing.
   """
 
   use GenServer
@@ -45,24 +43,34 @@ defmodule AmicApi.GraphCache do
   @doc """
   Return the cached value for `key`, or compute and cache it.
 
-  `fun` is called only on a miss. Returns `{:ok, value}` or `{:error, reason}`;
-  errors are returned but not stored.
+  `fun` is called only on a miss. Returns whatever `fun` returns, so callers keep
+  their own `{:ok, _}` / `{:error, _}` contract.
   """
-  @spec fetch(term(), (-> {:ok, term()} | {:error, term()})) ::
-          {:ok, term()} | {:error, term()}
+  @spec fetch(term(), (-> result)) :: result when result: var
   def fetch(key, fun) when is_function(fun, 0) do
     case lookup(key) do
       {:ok, value} ->
-        {:ok, value}
+        value
 
       :miss ->
-        # Serialise misses so two simultaneous requests do not both load.
-        GenServer.call(__MODULE__, {:compute, key, fun}, 30_000)
+        case fun.() do
+          {:ok, _} = ok ->
+            store(key, ok)
+            ok
+
+          {:error, _} = error ->
+            # Never cache a failure: it would pin a transient blip for the whole
+            # window.
+            error
+
+          other ->
+            other
+        end
     end
   end
 
   @doc """
-  Look up a key without computing. Exposed for tests and diagnostics.
+  Look up a key without computing. Returns `{:ok, value}` or `:miss`.
   """
   @spec lookup(term()) :: {:ok, term()} | :miss
   def lookup(key) do
@@ -83,8 +91,21 @@ defmodule AmicApi.GraphCache do
   end
 
   @doc """
-  Clear the cache. Intended for tests.
+  When the entry for `key` expires, as a Unix timestamp, or `nil` if absent.
+
+  Exposed so the API can send an honest `Cache-Control: max-age`.
   """
+  @spec expires_at(term()) :: non_neg_integer() | nil
+  def expires_at(key) do
+    ensure_table()
+
+    case :ets.lookup(@table, key) do
+      [{^key, _value, expires_at}] -> expires_at
+      [] -> nil
+    end
+  end
+
+  @doc "Clear the cache. Intended for tests."
   @spec clear() :: :ok
   def clear do
     ensure_table()
@@ -92,10 +113,7 @@ defmodule AmicApi.GraphCache do
     :ok
   end
 
-  @doc """
-  The TTL in seconds. Exposed so a response can advertise a matching
-  `Cache-Control` max-age.
-  """
+  @doc "The configured TTL in seconds."
   @spec ttl_seconds() :: pos_integer()
   def ttl_seconds do
     Application.get_env(:amic_api, :graph_cache_ttl_seconds, @default_ttl_seconds)
@@ -119,26 +137,5 @@ defmodule AmicApi.GraphCache do
   def init(_opts) do
     ensure_table()
     {:ok, %{}}
-  end
-
-  @impl true
-  def handle_call({:compute, key, fun}, _from, state) do
-    # Re-check: another caller may have filled it while we waited in the queue.
-    case lookup(key) do
-      {:ok, value} ->
-        {:reply, {:ok, value}, state}
-
-      :miss ->
-        case fun.() do
-          {:ok, value} = ok ->
-            store(key, value)
-            {:reply, ok, state}
-
-          {:error, _} = error ->
-            # Do not cache failures: a transient blip must not become an hour of
-            # failed requests.
-            {:reply, error, state}
-        end
-    end
   end
 end

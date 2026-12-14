@@ -62,6 +62,11 @@ defmodule AmicApi.Web.Page do
       --warn: #d29922;
       --bad: #f85149;
       --radius: 10px;
+      /* Graph rendering: `--fg` aliases the text colour so SVG can reference it
+         without duplicating the palette. */
+      --fg: #e6edf3;
+      --edge: #3a4450;
+      --node: #5f6b7a;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; }
@@ -179,6 +184,14 @@ defmodule AmicApi.Web.Page do
             background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
             margin: 0 6px 6px 0; font-family: ui-monospace, monospace; }
     .node.seed { border-color: var(--accent); color: var(--accent); }
+    .graph-wrap {
+      margin-top: 10px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .graph-wrap svg { display: block; }
     """
   end
 
@@ -300,7 +313,107 @@ defmodule AmicApi.Web.Page do
           html += '<span class="node' + (n.seed ? ' seed' : '') + '">' + esc(shortName(n.id)) + '</span>';
         });
 
+        html += '<h2 style="margin-top:26px">Graph</h2>';
+        html += '<div id="graph-wrap" class="graph-wrap"><svg id="graph" role="img" aria-label="Neighbourhood graph"></svg></div>';
+
         result.innerHTML = html;
+        drawGraph(data);
+      }
+
+      // A small force-directed layout in plain SVG.
+      //
+      // No library: the payload is bounded (a few hundred nodes at most), and
+      // adding a dependency to draw a few circles would be disproportionate.
+      // The simulation is a fixed iteration count rather than an animation, so
+      // the result is stable and screenshot-able.
+      function drawGraph(data) {
+        var svg = document.getElementById('graph');
+        if (!svg) { return; }
+
+        var nodes = (data.nodes || []).slice(0, 120);
+        var edges = (data.edges || []).filter(function (e) {
+          return nodes.some(function (n) { return n.id === e.from; }) &&
+                 nodes.some(function (n) { return n.id === e.to; });
+        });
+
+        if (nodes.length === 0) {
+          svg.outerHTML = '<div class="empty">No actors to draw.</div>';
+          return;
+        }
+
+        var W = svg.parentNode.clientWidth || 720;
+        var H = 420;
+        svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+        svg.setAttribute('width', '100%');
+        svg.setAttribute('height', H);
+
+        var idx = {};
+        var pts = nodes.map(function (n, i) {
+          idx[n.id] = i;
+          // Deterministic start: a circle, so the layout is reproducible.
+          var a = (i / nodes.length) * Math.PI * 2;
+          return { x: W / 2 + Math.cos(a) * (W / 3), y: H / 2 + Math.sin(a) * (H / 3), n: n };
+        });
+
+        var links = edges.map(function (e) {
+          return { a: idx[e.from], b: idx[e.to] };
+        }).filter(function (l) { return l.a !== undefined && l.b !== undefined; });
+
+        // Force simulation: repulsion between all pairs, attraction along links.
+        var k = Math.sqrt((W * H) / Math.max(pts.length, 1)) * 0.6;
+
+        for (var iter = 0; iter < 220; iter++) {
+          var i, j, dx, dy, d;
+
+          for (i = 0; i < pts.length; i++) {
+            for (j = i + 1; j < pts.length; j++) {
+              dx = pts[i].x - pts[j].x;
+              dy = pts[i].y - pts[j].y;
+              d = Math.sqrt(dx * dx + dy * dy) || 0.01;
+              var rep = (k * k) / d / 8;
+              pts[i].x += (dx / d) * rep; pts[i].y += (dy / d) * rep;
+              pts[j].x -= (dx / d) * rep; pts[j].y -= (dy / d) * rep;
+            }
+          }
+
+          for (i = 0; i < links.length; i++) {
+            var a = pts[links[i].a], b = pts[links[i].b];
+            dx = a.x - b.x; dy = a.y - b.y;
+            d = Math.sqrt(dx * dx + dy * dy) || 0.01;
+            var att = (d * d) / k / 40;
+            a.x -= (dx / d) * att; a.y -= (dy / d) * att;
+            b.x += (dx / d) * att; b.y += (dy / d) * att;
+          }
+
+          // Keep everything inside the frame.
+          for (i = 0; i < pts.length; i++) {
+            pts[i].x = Math.max(24, Math.min(W - 24, pts[i].x));
+            pts[i].y = Math.max(24, Math.min(H - 24, pts[i].y));
+          }
+        }
+
+        var ns = 'http://www.w3.org/2000/svg';
+        var parts = [];
+
+        links.forEach(function (l) {
+          parts.push('<line x1="' + pts[l.a].x.toFixed(1) + '" y1="' + pts[l.a].y.toFixed(1) +
+            '" x2="' + pts[l.b].x.toFixed(1) + '" y2="' + pts[l.b].y.toFixed(1) +
+            '" stroke="var(--edge)" stroke-width="1" opacity="0.55"/>');
+        });
+
+        pts.forEach(function (p) {
+          var r = p.n.seed ? 11 : 6;
+          var fill = p.n.seed ? 'var(--accent)' : (p.n.suggestable ? 'var(--node)' : 'var(--muted)');
+          parts.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r +
+            '" fill="' + fill + '"><title>' + esc(p.n.id) + '</title></circle>');
+
+          if (p.n.seed) {
+            parts.push('<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 16).toFixed(1) +
+              '" text-anchor="middle" font-size="12" fill="var(--fg)">' + esc(shortName(p.n.id)) + '</text>');
+          }
+        });
+
+        svg.innerHTML = parts.join('');
       }
 
       form.addEventListener('submit', function (e) {

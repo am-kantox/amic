@@ -31,7 +31,7 @@ defmodule AmicApi.Router do
 
   require Logger
 
-  alias AmicApi.{Delivery, Inbox, Suggestions}
+  alias AmicApi.{Delivery, GraphCache, Inbox, Suggestions}
   alias AmicApi.Plugs.VerifySignature
   alias AmicCore.{Request, Suggestion}
 
@@ -56,6 +56,18 @@ defmodule AmicApi.Router do
     end
   end
 
+  # Suggestions are cached on the request's identity: the same person, languages,
+  # subjects and limit produce the same answer within the window.
+  defp cached_suggestions(request) do
+    key =
+      {:suggestions, request.person_of_interest, request.languages, request.subjects,
+       request.limit}
+
+    GraphCache.fetch(key, fn ->
+      Suggestions.for_request(request, aggregator: aggregator_id())
+    end)
+  end
+
   defp put_json_content_type(conn, _opts) do
     Plug.Conn.put_resp_content_type(conn, "application/activity+json")
   end
@@ -72,8 +84,10 @@ defmodule AmicApi.Router do
     with {:ok, body, conn} <- read_body(conn),
          {:ok, decoded} <- decode(body),
          {:ok, request} <- Request.from_map(decoded),
-         {:ok, collection} <- Suggestions.for_request(request, aggregator: aggregator_id()) do
-      send_json(conn, 200, Suggestion.to_map(collection))
+         {:ok, collection} <- cached_suggestions(request) do
+      conn
+      |> put_resp_header("cache-control", "public, max-age=#{GraphCache.ttl_seconds()}")
+      |> send_json(200, Suggestion.to_map(collection))
     else
       {:error, :invalid_json} ->
         send_error(conn, 400, "invalid_json", "Request body is not valid JSON.")

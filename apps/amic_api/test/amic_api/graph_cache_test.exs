@@ -1,0 +1,133 @@
+defmodule AmicApi.GraphCacheTest do
+  @moduledoc """
+  Tests for the hourly graph cache.
+
+  The cache exists so an unauthenticated endpoint cannot be used to make the
+  server rebuild a graph per request.
+  """
+  use ExUnit.Case, async: false
+
+  alias AmicApi.GraphCache
+
+  setup do
+    GraphCache.clear()
+    on_exit(&GraphCache.clear/0)
+    :ok
+  end
+
+  describe "fetch/2" do
+    test "computes on a miss" do
+      assert {:ok, :computed} = GraphCache.fetch(:key, fn -> {:ok, :computed} end)
+    end
+
+    test "does not recompute on a hit" do
+      parent = self()
+
+      fun = fn ->
+        send(parent, :computed)
+        {:ok, :value}
+      end
+
+      GraphCache.fetch(:key, fun)
+      GraphCache.fetch(:key, fun)
+
+      assert_received :computed
+      refute_received :computed
+    end
+
+    test "returns the cached value on a hit" do
+      GraphCache.fetch(:key, fn -> {:ok, :first} end)
+      assert {:ok, :first} = GraphCache.fetch(:key, fn -> {:ok, :second} end)
+    end
+
+    test "does not cache a failure" do
+      parent = self()
+
+      fun = fn ->
+        send(parent, :computed)
+        {:error, :transient}
+      end
+
+      assert {:error, :transient} = GraphCache.fetch(:key, fun)
+      assert {:error, :transient} = GraphCache.fetch(:key, fun)
+
+      # Both calls reached the function: a transient failure is not pinned.
+      assert_received :computed
+      assert_received :computed
+    end
+
+    test "a failure followed by a success caches the success" do
+      parent = self()
+
+      fun = fn ->
+        send(parent, :computed)
+
+        case Process.get(:attempts, 0) do
+          0 ->
+            Process.put(:attempts, 1)
+            {:error, :transient}
+
+          _ ->
+            {:ok, :value}
+        end
+      end
+
+      assert {:error, :transient} = GraphCache.fetch(:key, fun)
+      assert {:ok, :value} = GraphCache.fetch(:key, fun)
+      assert {:ok, :value} = GraphCache.fetch(:key, fun)
+
+      assert_received :computed
+      assert_received :computed
+      refute_received :computed
+    end
+
+    test "caches distinct keys separately" do
+      GraphCache.fetch(:a, fn -> {:ok, :one} end)
+      GraphCache.fetch(:b, fn -> {:ok, :two} end)
+
+      assert {:ok, :one} = GraphCache.fetch(:a, fn -> {:ok, :wrong} end)
+      assert {:ok, :two} = GraphCache.fetch(:b, fn -> {:ok, :wrong} end)
+    end
+  end
+
+  describe "lookup/1" do
+    test "returns :miss for an unknown key" do
+      assert GraphCache.lookup(:nope) == :miss
+    end
+
+    test "returns the cached value" do
+      GraphCache.fetch(:key, fn -> {:ok, :value} end)
+      assert GraphCache.lookup(:key) == {:ok, {:ok, :value}}
+    end
+
+    test "returns :miss once expired" do
+      Application.put_env(:amic_api, :graph_cache_ttl_seconds, 0)
+      on_exit(fn -> Application.delete_env(:amic_api, :graph_cache_ttl_seconds) end)
+
+      GraphCache.fetch(:key, fn -> {:ok, :value} end)
+      assert GraphCache.lookup(:key) == :miss
+    end
+  end
+
+  describe "ttl_seconds/0" do
+    test "defaults to an hour" do
+      assert GraphCache.ttl_seconds() == 3_600
+    end
+
+    test "honours configuration" do
+      Application.put_env(:amic_api, :graph_cache_ttl_seconds, 60)
+      on_exit(fn -> Application.delete_env(:amic_api, :graph_cache_ttl_seconds) end)
+
+      assert GraphCache.ttl_seconds() == 60
+    end
+  end
+
+  describe "clear/0" do
+    test "empties the cache" do
+      GraphCache.fetch(:key, fn -> {:ok, :value} end)
+      GraphCache.clear()
+
+      assert GraphCache.lookup(:key) == :miss
+    end
+  end
+end
