@@ -32,7 +32,7 @@ defmodule AmicApi.Router do
   require Logger
 
   alias AmicApi.{Delivery, GraphCache, Inbox, Suggestions}
-  alias AmicApi.Plugs.VerifySignature
+  alias AmicApi.Plugs.{Authorize, VerifySignature}
   alias AmicCore.{Request, Suggestion}
 
   plug(:match)
@@ -74,6 +74,22 @@ defmodule AmicApi.Router do
 
   get "/health" do
     send_json(conn, 200, %{"status" => "ok", "service" => "amic"})
+  end
+
+  # Actor lookup for the GUI: turn a handle into an ActivityPub id.
+  #
+  # Unauthenticated on purpose — it returns only what is already public in the
+  # index (id, username, host) and lets a person find themselves before they
+  # sign anything.
+  get "/v1/search" do
+    params = Plug.Conn.fetch_query_params(conn).query_params
+    query = params["q"] || ""
+    limit = parse_limit(params["limit"])
+
+    send_json(conn, 200, %{
+      "query" => query,
+      "actors" => AmicApi.Search.actors(query, limit: limit)
+    })
   end
 
   get "/actor" do
@@ -426,14 +442,28 @@ defmodule AmicApi.Router do
     |> send_resp(200, AmicApi.Web.Page.html())
   end
 
-  # A public graph request: the neighbourhood around one actor, plus their
-  # suggestions, in a shape a browser can render.
+  # A graph request: the neighbourhood around one actor, plus their suggestions,
+  # in a shape a browser can render.
+  #
+  # Authorised by Fediverse identity: the caller signs with their actor's key,
+  # and may see their own graph, or anyone's who is `discoverable: true`. Amic
+  # keeps no accounts and no passwords — the Fediverse already has an identity
+  # system, and this reuses it.
   #
   # Rate limited to once per hour per actor. A caller who asks twice in a minute
   # wants an answer now, so the second is rejected with the time remaining rather
   # than queued — "come back in 47 minutes" is more useful than silence.
   get "/v1/graph/:ap_id" do
-    ap_id = URI.decode(ap_id)
+    conn = Authorize.call(conn, Authorize.init(authorize_opts()))
+
+    if conn.halted do
+      conn
+    else
+      handle_graph(conn, URI.decode(ap_id))
+    end
+  end
+
+  defp handle_graph(conn, ap_id) do
     params = Plug.Conn.fetch_query_params(conn).query_params
 
     case AmicApi.HourlyLimit.acquire(ap_id) do
@@ -452,7 +482,7 @@ defmodule AmicApi.Router do
             conn
             |> put_resp_header(
               "cache-control",
-              "public, max-age=#{AmicApi.GraphCache.ttl_seconds()}"
+              "private, max-age=#{AmicApi.GraphCache.ttl_seconds()}"
             )
             |> send_json(200, payload)
 
@@ -464,6 +494,10 @@ defmodule AmicApi.Router do
             send_error(conn, 500, "internal_error", "Could not build the graph.")
         end
     end
+  end
+
+  defp authorize_opts do
+    Application.get_env(:amic_api, :authorize_opts, [])
   end
 
   # Hourly-cached: the underlying data changes slowly, so a thousand requests

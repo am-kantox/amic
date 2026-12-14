@@ -809,12 +809,23 @@ defmodule AmicApi.RouterTest do
   end
 
   describe "GET /v1/graph/:ap_id" do
-    setup do
+    setup %{private_pem: priv, public_pem: pub} do
       AmicApi.HourlyLimit.clear()
       AmicApi.GraphCache.clear()
-      on_exit(fn -> AmicApi.HourlyLimit.clear() end)
-      on_exit(fn -> AmicApi.GraphCache.clear() end)
-      :ok
+
+      # The graph route authorises by signature, so it needs a key fetcher.
+      Application.put_env(:amic_api, :authorize_opts,
+        key_fetcher: fn _ -> {:ok, pub} end,
+        cache_keys: false
+      )
+
+      on_exit(fn ->
+        Application.delete_env(:amic_api, :authorize_opts)
+        AmicApi.HourlyLimit.clear()
+        AmicApi.GraphCache.clear()
+      end)
+
+      %{priv: priv}
     end
 
     defp graph_fixture do
@@ -828,10 +839,34 @@ defmodule AmicApi.RouterTest do
 
     defp graph_url(ap_id), do: "/v1/graph/" <> URI.encode_www_form(ap_id)
 
-    test "returns the neighbourhood as nodes and edges" do
+    # The graph endpoint is authorised by Fediverse identity, so every request
+    # must be signed. `signer` defaults to the requested actor (own graph).
+    defp signed_graph(priv, ap_id, opts \\ []) do
+      signer = Keyword.get(opts, :signer, ap_id)
+      path = graph_url(ap_id)
+      host = "amic.example"
+      date = Client.http_date()
+
+      headers = %{"host" => host, "date" => date, "digest" => Signature.digest("")}
+
+      {:ok, signature} =
+        Signature.sign("GET", path, headers,
+          key_id: signer <> "#main-key",
+          private_key: priv
+        )
+
+      conn("GET", path)
+      |> Map.put(:host, host)
+      |> Plug.Conn.put_req_header("date", date)
+      |> Plug.Conn.put_req_header("digest", headers["digest"])
+      |> Plug.Conn.put_req_header("signature", signature)
+      |> AmicApi.Router.call(@opts)
+    end
+
+    test "returns the neighbourhood as nodes and edges", %{priv: priv} do
       graph_fixture()
 
-      conn = get_json(graph_url("https://a.example/seed"))
+      conn = signed_graph(priv, "https://a.example/seed")
 
       assert conn.status == 200
       assert body(conn)["personOfInterest"] == "https://a.example/seed"
@@ -840,62 +875,98 @@ defmodule AmicApi.RouterTest do
       assert is_list(body(conn)["suggestions"])
     end
 
-    test "marks the seed node" do
+    test "marks the seed node", %{priv: priv} do
       graph_fixture()
 
-      conn = get_json(graph_url("https://a.example/seed"))
+      conn = signed_graph(priv, "https://a.example/seed")
       seed_node = Enum.find(body(conn)["nodes"], &(&1["id"] == "https://a.example/seed"))
 
       assert seed_node["seed"] == true
     end
 
-    test "includes suggestions" do
+    test "includes suggestions", %{priv: priv} do
       graph_fixture()
 
-      conn = get_json(graph_url("https://a.example/seed"))
+      conn = signed_graph(priv, "https://a.example/seed")
       assert body(conn)["suggestions"] != []
     end
 
-    test "sets a cache-control header matching the TTL" do
+    test "sets a cache-control header matching the TTL", %{priv: priv} do
       graph_fixture()
 
-      conn = get_json(graph_url("https://a.example/seed"))
+      conn = signed_graph(priv, "https://a.example/seed")
       assert [cache_control] = Plug.Conn.get_resp_header(conn, "cache-control")
       assert cache_control =~ "max-age="
     end
 
-    test "404 for an unknown actor" do
-      conn = get_json(graph_url("https://nope.example/x"))
+    test "404 for an unknown actor", %{priv: priv} do
+      conn = signed_graph(priv, "https://nope.example/x")
       assert conn.status == 404
     end
 
-    test "rejects a second request within the hour" do
+    test "rejects a second request within the hour", %{priv: priv} do
       graph_fixture()
       ap_id = "https://a.example/seed"
 
-      assert get_json(graph_url(ap_id)).status == 200
+      assert signed_graph(priv, ap_id).status == 200
 
-      second = get_json(graph_url(ap_id))
+      second = signed_graph(priv, ap_id)
       assert second.status == 429
       assert body(second)["error"] == "rate_limited"
     end
 
-    test "the 429 carries a retry-after header" do
+    test "the 429 carries a retry-after header", %{priv: priv} do
       graph_fixture()
       ap_id = "https://a.example/seed"
 
-      _ = get_json(graph_url(ap_id))
-      second = get_json(graph_url(ap_id))
+      _ = signed_graph(priv, ap_id)
+      second = signed_graph(priv, ap_id)
 
       assert [retry_after] = Plug.Conn.get_resp_header(second, "retry-after")
       assert String.to_integer(retry_after) > 0
     end
 
-    test "different actors are limited independently" do
+    test "different actors are limited independently", %{priv: priv} do
       graph_fixture()
 
-      assert get_json(graph_url("https://a.example/seed")).status == 200
-      assert get_json(graph_url("https://b.example/bob")).status == 200
+      assert signed_graph(priv, "https://a.example/seed").status == 200
+      assert signed_graph(priv, "https://b.example/bob").status == 200
+    end
+
+    test "an unsigned request is refused", %{public_pem: _pub} do
+      graph_fixture()
+
+      conn = get_json(graph_url("https://a.example/seed"))
+
+      assert conn.status == 401
+      assert body(conn)["error"] == "missing_signature"
+    end
+
+    test "a third party may read a discoverable graph", %{priv: priv} do
+      graph_fixture()
+
+      conn =
+        signed_graph(priv, "https://a.example/seed", signer: "https://b.example/bob")
+
+      assert conn.status == 200
+    end
+
+    test "a third party may not read a non-discoverable graph", %{priv: priv} do
+      insert_actor("https://a.example/private", %{discoverable: false})
+
+      conn =
+        signed_graph(priv, "https://a.example/private", signer: "https://b.example/bob")
+
+      assert conn.status == 403
+      assert body(conn)["error"] == "not_discoverable"
+    end
+
+    test "an actor may read their own non-discoverable graph", %{priv: priv} do
+      insert_actor("https://a.example/private", %{discoverable: false})
+
+      conn = signed_graph(priv, "https://a.example/private")
+
+      assert conn.status == 200
     end
   end
 end

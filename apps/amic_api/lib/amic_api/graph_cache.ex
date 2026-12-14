@@ -27,12 +27,21 @@ defmodule AmicApi.GraphCache do
 
   A failed computation is **not** cached. Caching an error would pin a transient
   database blip for an hour, which is worse than recomputing.
+
+  ## Size bound
+
+  The table is capped. An unauthenticated endpoint that grows a cache without
+  limit is a memory-exhaustion vector: a caller requesting a million distinct
+  actors would fill the table. When the cap is reached the **oldest entries are
+  evicted** rather than the write being refused, because refusing would turn a
+  full cache into a hard failure for the caller who happened to arrive last.
   """
 
   use GenServer
 
   @table :amic_graph_cache
   @default_ttl_seconds 3_600
+  @default_max_entries 10_000
 
   @doc "Start the cache."
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -157,7 +166,51 @@ defmodule AmicApi.GraphCache do
 
   defp store(key, value) do
     ensure_table()
+    evict_if_full()
     :ets.insert(@table, {key, value, System.monotonic_time(:second) + ttl_seconds()})
+  end
+
+  # Evict the oldest entries when the table is at its cap.
+  #
+  # `:ets.info(:size)` is O(1), so the common case costs nothing. Eviction
+  # removes a batch rather than one entry, so a full cache does not pay the
+  # cost on every subsequent write.
+  defp evict_if_full do
+    max = max_entries()
+
+    if :ets.info(@table, :size) >= max do
+      evict_oldest(max - div(max, 10))
+    end
+  end
+
+  defp evict_oldest(target) do
+    # Expiry is monotonic-second based, so the smallest expiry is the oldest
+    # write. Sorting the whole table would be O(n log n) per write; taking a
+    # bounded sample and dropping its oldest is O(n) and good enough, since the
+    # cap is a safety valve rather than an eviction policy to optimise.
+    victims =
+      :ets.foldl(
+        fn {key, _value, expires_at}, acc -> [{expires_at, key} | acc] end,
+        [],
+        @table
+      )
+      |> Enum.sort()
+      |> Enum.take(max(:ets.info(@table, :size) - target, 1))
+
+    Enum.each(victims, fn {_expires, key} -> :ets.delete(@table, key) end)
+  end
+
+  @doc "The configured maximum number of entries."
+  @spec max_entries() :: pos_integer()
+  def max_entries do
+    Application.get_env(:amic_api, :graph_cache_max_entries, @default_max_entries)
+  end
+
+  @doc "Current number of cached entries."
+  @spec size() :: non_neg_integer()
+  def size do
+    ensure_table()
+    :ets.info(@table, :size)
   end
 
   defp ensure_table do

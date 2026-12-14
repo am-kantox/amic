@@ -192,6 +192,15 @@ defmodule AmicApi.Web.Page do
       overflow: hidden;
     }
     .graph-wrap svg { display: block; }
+    .matches { position: relative; }
+    .matches .match {
+      display: block; width: 100%; text-align: left; cursor: pointer;
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-top: none; color: var(--text); padding: 9px 12px;
+      font-size: 13px; font-family: inherit;
+    }
+    .matches .match:hover, .matches .match:focus { background: var(--accent-dim); outline: none; }
+    .matches .match .host { color: var(--muted); }
     """
   end
 
@@ -208,9 +217,10 @@ defmodule AmicApi.Web.Page do
         <form id="form">
           <div class="field">
             <label for="ap-id">Person of interest</label>
-            <input id="ap-id" name="ap_id" type="text" required
-                   placeholder="https://mastodon.example/users/alice"
+            <input id="ap-id" name="ap_id" type="text" required autocomplete="off"
+                   placeholder="https://mastodon.example/users/alice or @alice@mastodon.example"
                    value="https://fosstodon.org/users/kev">
+            <div id="matches" class="matches" role="listbox" aria-label="Matching actors"></div>
           </div>
           <div class="row">
             <div class="field">
@@ -415,6 +425,59 @@ defmodule AmicApi.Web.Page do
 
         svg.innerHTML = parts.join('');
       }
+
+      // Actor lookup: turn a handle into an id as the person types.
+      //
+      // Debounced, because firing a request per keystroke is exactly the kind of
+      // unprompted load this project avoids. Two characters minimum, and the
+      // previous request is abandoned when a newer one starts.
+      var apInput = document.getElementById('ap-id');
+      var matches = document.getElementById('matches');
+      var searchTimer = null;
+      var searchSeq = 0;
+
+      function clearMatches() { matches.innerHTML = ''; }
+
+      function showMatches(list) {
+        if (!list || list.length === 0) { clearMatches(); return; }
+
+        matches.innerHTML = list.map(function (a) {
+          return '<button type="button" class="match" role="option" data-id="' + esc(a.id) + '">' +
+            esc(a.username || a.id) + ' <span class="host">' + esc(a.host || '') + '</span></button>';
+        }).join('');
+      }
+
+      matches.addEventListener('click', function (e) {
+        var btn = e.target.closest('.match');
+        if (!btn) { return; }
+        apInput.value = btn.getAttribute('data-id');
+        clearMatches();
+        apInput.focus();
+      });
+
+      apInput.addEventListener('input', function () {
+        var q = apInput.value.trim();
+        clearMatches();
+
+        if (q.length < 2) { return; }
+
+        if (searchTimer) { clearTimeout(searchTimer); }
+
+        searchTimer = setTimeout(function () {
+          var seq = ++searchSeq;
+
+          fetch('/v1/search?q=' + encodeURIComponent(q) + '&limit=6', {
+            headers: { accept: 'application/json' }
+          })
+            .then(function (res) { return res.json(); })
+            .then(function (body) {
+              // Ignore a stale response: a newer keystroke already won.
+              if (seq !== searchSeq) { return; }
+              showMatches(body.actors || []);
+            })
+            .catch(function () { clearMatches(); });
+        }, 250);
+      });
 
       form.addEventListener('submit', function (e) {
         e.preventDefault();

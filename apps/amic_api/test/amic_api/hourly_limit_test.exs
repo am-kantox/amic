@@ -5,9 +5,10 @@ defmodule AmicApi.HourlyLimitTest do
   This protects our own database from external callers, not other people's
   servers — a different concern from `AmicCrawl.RateLimiter`.
   """
-  use ExUnit.Case, async: false
+  use AmicStore.DataCase, async: false
 
   alias AmicApi.HourlyLimit
+  alias AmicStore.RequestWindow
 
   setup do
     # The limiter is started by the application; starting it again would be a
@@ -17,7 +18,13 @@ defmodule AmicApi.HourlyLimitTest do
     end
 
     HourlyLimit.clear()
-    on_exit(&HourlyLimit.clear/0)
+    RequestWindow.clear()
+
+    on_exit(fn ->
+      HourlyLimit.clear()
+      RequestWindow.clear()
+    end)
+
     :ok
   end
 
@@ -42,15 +49,28 @@ defmodule AmicApi.HourlyLimitTest do
     end
 
     test "the window expires" do
+      # Both tiers must be advanced together: the local tier uses the injected
+      # monotonic `now`, the shared tier uses a wall clock.
       now = 1_000_000
-      :ok = HourlyLimit.acquire("k", window_seconds: 60, now: now)
+      wall = ~U[2026-12-14 12:00:00Z]
+
+      :ok = HourlyLimit.acquire("k", window_seconds: 60, now: now, wall_now: wall)
 
       # Still inside the window.
       assert {:error, :rate_limited, _} =
-               HourlyLimit.acquire("k", window_seconds: 60, now: now + 59)
+               HourlyLimit.acquire("k",
+                 window_seconds: 60,
+                 now: now + 59,
+                 wall_now: DateTime.add(wall, 59, :second)
+               )
 
       # Past it.
-      assert :ok = HourlyLimit.acquire("k", window_seconds: 60, now: now + 61)
+      assert :ok =
+               HourlyLimit.acquire("k",
+                 window_seconds: 60,
+                 now: now + 61,
+                 wall_now: DateTime.add(wall, 61, :second)
+               )
     end
 
     test "retry_after counts down" do
@@ -82,13 +102,28 @@ defmodule AmicApi.HourlyLimitTest do
     end
   end
 
-  describe "clear/0" do
-    test "resets every window" do
-      :ok = HourlyLimit.acquire("k")
-      assert {:error, :rate_limited, _} = HourlyLimit.acquire("k")
+  describe "shared tier" do
+    test "a claim in the database blocks a node that has no local state" do
+      # Simulate a second node: clear the local tier only, leaving the shared
+      # row. A node that has never seen this key must still refuse it.
+      :ok = HourlyLimit.acquire("shared-key")
+      :ets.delete_all_objects(:amic_hourly_limit)
 
+      assert {:error, :rate_limited, retry_after} = HourlyLimit.acquire("shared-key")
+      assert retry_after > 0
+    end
+
+    test "the shared row is written on admission" do
+      :ok = HourlyLimit.acquire("written-key")
+      assert AmicStore.RequestWindow.retry_after("written-key") > 0
+    end
+
+    test "clear/0 removes both tiers" do
+      :ok = HourlyLimit.acquire("both-key")
       :ok = HourlyLimit.clear()
-      assert :ok = HourlyLimit.acquire("k")
+
+      assert AmicStore.RequestWindow.retry_after("both-key") == 0
+      assert :ok = HourlyLimit.acquire("both-key")
     end
   end
 end

@@ -27,12 +27,30 @@ defmodule AmicApi.HourlyLimit do
 
   ## Storage
 
-  ETS, because the check happens on every request and must be cheap. State is
-  per-node: in a multi-node deployment each node would admit one request, so a
-  shared store is the upgrade path. That is called out rather than hidden.
+  Two tiers, because they answer different questions:
+
+    * **ETS** — the fast path. A single node's own recent claims are answered
+      without touching the database.
+    * **Postgres** (`AmicStore.RequestWindow`) — the authoritative path. ETS is
+      per-node, so in a multi-node deployment each node would admit one request
+      and the effective limit would multiply by the node count. The table makes
+      the window genuinely shared.
+
+  The database is consulted only when ETS does not already know the answer is
+  "no", so the common rejection is free and the common admission costs one
+  statement.
+
+  ## Failure policy
+
+  If the database is unavailable, `acquire/2` **fails open**: it admits the
+  request. Refusing every request during a blip is worse than briefly exceeding a
+  politeness budget that exists to protect our own capacity. The alternative —
+  failing closed — turns a database hiccup into a total outage.
   """
 
   use GenServer
+
+  require Logger
 
   @table :amic_hourly_limit
   @default_window_seconds 3_600
@@ -54,6 +72,32 @@ defmodule AmicApi.HourlyLimit do
     window = Keyword.get(opts, :window_seconds, window_seconds())
     now = Keyword.get_lazy(opts, :now, &now_seconds/0)
 
+    case local_acquire(key, window, now) do
+      :ok -> shared_acquire(key, window, opts)
+      {:error, :rate_limited, _} = limited -> limited
+    end
+  end
+
+  # The shared check. `now` is a monotonic second locally but a wall clock in the
+  # database, so the two are kept separate.
+  defp shared_acquire(key, window, opts) do
+    now = Keyword.get_lazy(opts, :wall_now, &DateTime.utc_now/0)
+
+    case AmicStore.RequestWindow.acquire(key, window_seconds: window, now: now) do
+      :ok ->
+        :ok
+
+      {:error, :rate_limited, retry_after} ->
+        {:error, :rate_limited, retry_after}
+
+      {:error, :unavailable} ->
+        # Fail open: a database blip must not become a total outage.
+        Logger.warning("amic: shared window unavailable for #{key}; admitting request")
+        :ok
+    end
+  end
+
+  defp local_acquire(key, window, now) do
     GenServer.call(__MODULE__, {:acquire, key, window, now}, 5_000)
   end
 
@@ -68,18 +112,27 @@ defmodule AmicApi.HourlyLimit do
     now = Keyword.get_lazy(opts, :now, &now_seconds/0)
 
     case lookup(key) do
-      {:ok, expires_at} -> max(expires_at - now, 0)
-      :miss -> 0
+      {:ok, expires_at} ->
+        max(expires_at - now, 0)
+
+      :miss ->
+        # Not held locally; ask the shared store, which knows about other nodes.
+        wall_now = Keyword.get_lazy(opts, :wall_now, &DateTime.utc_now/0)
+        AmicStore.RequestWindow.retry_after(key, wall_now)
     end
   end
 
   @doc """
-  Clear all windows. Intended for tests.
+  Clear all windows, local and shared. Intended for tests and operator
+  intervention.
   """
   @spec clear() :: :ok
   def clear do
     ensure_table()
     :ets.delete_all_objects(@table)
+    # Both tiers must go, or the next request is still refused by the one left
+    # behind.
+    AmicStore.RequestWindow.clear()
     :ok
   end
 

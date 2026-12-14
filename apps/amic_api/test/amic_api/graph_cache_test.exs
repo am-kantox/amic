@@ -131,6 +131,33 @@ defmodule AmicApi.GraphCacheTest do
     end
   end
 
+  describe "size bound" do
+    test "the table never exceeds the configured maximum" do
+      Application.put_env(:amic_api, :graph_cache_max_entries, 20)
+      on_exit(fn -> Application.delete_env(:amic_api, :graph_cache_max_entries) end)
+
+      for i <- 1..100 do
+        GraphCache.fetch({:key, i}, fn -> {:ok, i} end)
+      end
+
+      assert GraphCache.size() <= 20
+    end
+
+    test "eviction leaves the cache usable" do
+      Application.put_env(:amic_api, :graph_cache_max_entries, 10)
+      on_exit(fn -> Application.delete_env(:amic_api, :graph_cache_max_entries) end)
+
+      for i <- 1..50, do: GraphCache.fetch({:key, i}, fn -> {:ok, i} end)
+
+      # A fresh key still works after eviction pressure.
+      assert {:ok, :fresh} = GraphCache.fetch(:fresh, fn -> {:ok, :fresh} end)
+    end
+
+    test "max_entries/0 defaults to a bound" do
+      assert GraphCache.max_entries() > 0
+    end
+  end
+
   describe "invalidate_actor/1" do
     test "drops entries mentioning the actor" do
       GraphCache.fetch({:suggestions, "https://a.example/alice", [], [], 10}, fn ->
