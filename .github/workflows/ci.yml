@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      update_baseline:
+        description: "Regenerate the GUI baselines from this runner"
+        type: boolean
+        default: false
 
 env:
   MIX_ENV: test
@@ -174,6 +180,35 @@ jobs:
             --work-dir gui-shots \
             --graph-view /tmp/graph_view.json
 
+      # Baselines are captured on the same platform that verifies them. A
+      # baseline rendered by snap Firefox on a developer machine differs from
+      # Chromium on a runner by ~1-2% of pixels, purely from font rasterisation
+      # — which would fail every run for a reason that is not a regression.
+      #
+      # This job therefore owns the baseline. Regenerate it deliberately by
+      # dispatching the workflow with update_baseline=true, then commit the
+      # artifact. It is never updated automatically.
+      - name: Verify against the committed baseline
+        if: ${{ github.event.inputs.update_baseline != 'true' }}
+        run: |
+          mkdir -p gui-shots
+          python3 scripts/verify_gui.py \
+            --url http://localhost:4000 \
+            --out gui-shots \
+            --work-dir gui-shots \
+            --graph-view /tmp/graph_view.json
+
+      - name: Capture the baseline
+        if: ${{ github.event.inputs.update_baseline == 'true' }}
+        run: |
+          mkdir -p gui-shots
+          python3 scripts/verify_gui.py \
+            --url http://localhost:4000 \
+            --out gui-shots \
+            --work-dir gui-shots \
+            --graph-view /tmp/graph_view.json \
+            --update-baseline
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -181,6 +216,7 @@ jobs:
           name: gui-screenshots
           path: |
             gui-shots/*.png
+            test/gui_baseline/*.png
           if-no-files-found: warn
 
       - name: Stop the server
