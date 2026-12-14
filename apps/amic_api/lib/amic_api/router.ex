@@ -31,7 +31,7 @@ defmodule AmicApi.Router do
 
   require Logger
 
-  alias AmicApi.{Delivery, GraphCache, Inbox, Suggestions}
+  alias AmicApi.{AutoCrawl, Delivery, GraphCache, Inbox, Suggestions}
   alias AmicApi.Plugs.{Authorize, VerifySignature}
   alias AmicCore.{Request, Suggestion}
 
@@ -162,8 +162,13 @@ defmodule AmicApi.Router do
   end
 
   defp handle_suggestions(conn) do
-    with {:ok, body, conn} <- fetch_raw_or_read_body(conn),
-         {:ok, decoded} <- decode(body),
+    with {:ok, body, conn} <- fetch_raw_or_read_body(conn) do
+      do_handle_suggestions(conn, body)
+    end
+  end
+
+  defp do_handle_suggestions(conn, body) do
+    with {:ok, decoded} <- decode(body),
          {:ok, request} <- Request.from_map(decoded),
          :ok <- Authorize.authorize(conn.assigns[:signer], request.person_of_interest),
          {:ok, collection} <- cached_suggestions(request) do
@@ -205,10 +210,10 @@ defmodule AmicApi.Router do
         )
 
       {:error, :unknown_actor} ->
-        send_error(conn, 404, "not_found", "That actor is not in the index.")
+        maybe_queue_or_404(conn, body)
 
       {:error, :person_of_interest_not_found} ->
-        send_error(conn, 404, "not_found", "That actor is not in the index.")
+        maybe_queue_or_404(conn, body)
 
       {:error, {:unknown_seed, _}} ->
         send_error(conn, 404, "not_found", "That actor is not in the index.")
@@ -223,6 +228,27 @@ defmodule AmicApi.Router do
     case conn.assigns[:raw_body] do
       nil -> read_body(conn)
       body -> {:ok, body, conn}
+    end
+  end
+
+  defp maybe_queue_or_404(conn, body) do
+    poi =
+      case decode(body) do
+        {:ok, %{"personOfInterest" => id}} when is_binary(id) -> id
+        _ -> nil
+      end
+
+    case AutoCrawl.maybe_enqueue(poi) do
+      {:queued, actor} ->
+        send_json(conn, 202, %{
+          "status" => "crawl_queued",
+          "actor" => actor,
+          "message" =>
+            "That actor is not in the index yet. A polite crawl has been queued — try again in a minute."
+        })
+
+      :skipped ->
+        send_error(conn, 404, "not_found", "That actor is not in the index.")
     end
   end
 

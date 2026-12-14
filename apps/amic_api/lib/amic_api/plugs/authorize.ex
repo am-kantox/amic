@@ -40,6 +40,7 @@ defmodule AmicApi.Plugs.Authorize do
 
   import Plug.Conn
 
+  alias AmicApi.AutoCrawl
   alias AmicApi.Plugs.VerifySignature
   alias AmicStore.{Actor, Repo}
 
@@ -97,7 +98,24 @@ defmodule AmicApi.Plugs.Authorize do
           )
 
         {:error, :unknown_actor} ->
-          reject(conn, 404, "not_found", "That actor is not in the index.")
+          case AutoCrawl.maybe_enqueue(requested) do
+            {:queued, _} ->
+              conn
+              |> put_resp_content_type("application/activity+json")
+              |> send_resp(
+                202,
+                Jason.encode!(%{
+                  "status" => "crawl_queued",
+                  "actor" => requested,
+                  "message" =>
+                    "That actor is not in the index yet. A polite crawl has been queued — try again in a minute."
+                })
+              )
+              |> halt()
+
+            :skipped ->
+              reject(conn, 404, "not_found", "That actor is not in the index.")
+          end
       end
     end
   end
