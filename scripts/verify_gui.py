@@ -79,10 +79,15 @@ def screenshot(browser: str, url: str, out: str, size: str, work_dir: str) -> st
     """Capture ``url``. Returns the path the file actually landed at, or None.
 
     A snap browser may write outside the requested path, so the caller gets the
-    real location rather than a guess.
+    real location rather than a guess. The output directory is created here
+    because a headless browser will not create it and reports only
+    "No such file or directory".
     """
     name = os.path.basename(browser)
     basename = os.path.basename(out)
+
+    os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
+    os.makedirs(work_dir, exist_ok=True)
 
     if "firefox" in name:
         profile = os.path.join(work_dir, "ff-profile")
@@ -105,6 +110,7 @@ def screenshot(browser: str, url: str, out: str, size: str, work_dir: str) -> st
             "--disable-gpu",
             "--no-sandbox",
             "--hide-scrollbars",
+            "--disable-dev-shm-usage",
             f"--window-size={size}",
             f"--screenshot={out}",
             url,
@@ -125,7 +131,7 @@ def screenshot(browser: str, url: str, out: str, size: str, work_dir: str) -> st
             return candidate
 
     stderr = result.stderr.decode("utf-8", "replace").strip().splitlines()
-    for line in stderr[-3:]:
+    for line in stderr[-5:]:
         print(f"  {line}", file=sys.stderr)
     return None
 

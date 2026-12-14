@@ -31,3 +31,10 @@ erl_crash.dump
 /native/amic_walk/target/
 /apps/amic_core/priv/native/
 
+# Screenshots produced by the GUI visual check.
+/gui-shots/
+
+# Python bytecode from the analysis scripts.
+__pycache__/
+*.pyc
+
