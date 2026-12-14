@@ -85,6 +85,106 @@ jobs:
           name: bench-results
           path: bench-results.json
 
+  gui:
+    name: GUI visual check
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    # Renders the page in a headless browser and measures the result rather than
+    # asserting it. A generic "did something paint?" check cannot tell a working
+    # graph from a page with a header, so this also injects a real graph view and
+    # verifies the SVG specifically.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install a headless browser
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends chromium-browser || \
+            sudo apt-get install -y --no-install-recommends chromium || \
+            sudo apt-get install -y --no-install-recommends firefox-esr
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Set up the database
+        run: |
+          mix ecto.create
+          mix ecto.migrate
+
+      - name: Seed a fixture graph
+        run: |
+          PGPASSWORD=postgres psql -h localhost -U postgres -d amic_dev -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO actors (ap_id, host, preferred_username, langs, discoverable, opted_out, active, inserted_at, updated_at) VALUES
+            ('https://a.example/alice','a.example','alice','{ca}',true,false,true,now(),now()),
+            ('https://a.example/bob','a.example','bob','{ca}',true,false,true,now(),now()),
+            ('https://b.example/carol','b.example','carol','{ca}',true,false,true,now(),now()),
+            ('https://c.example/dave','c.example','dave','{ca}',true,false,true,now(),now()),
+            ('https://d.example/erin','d.example','erin','{ca}',true,false,true,now(),now())
+          ON CONFLICT DO NOTHING;
+
+          INSERT INTO follows (follower_id, followee_id, source, inserted_at, updated_at)
+          SELECT a.id, b.id, 'ap', now(), now() FROM actors a, actors b
+          WHERE (a.ap_id,b.ap_id) IN (
+            ('https://a.example/alice','https://a.example/bob'),
+            ('https://a.example/alice','https://b.example/carol'),
+            ('https://a.example/bob','https://c.example/dave'),
+            ('https://b.example/carol','https://c.example/dave'),
+            ('https://c.example/dave','https://d.example/erin'),
+            ('https://d.example/erin','https://a.example/alice'))
+          ON CONFLICT DO NOTHING;
+          SQL
+
+      - name: Build the graph view fixture
+        run: mix amic.graph_view_fixture --out /tmp/graph_view.json
+
+      - name: Start the server
+        run: |
+          mix run --no-halt &
+          echo $! > /tmp/amic.pid
+
+      - name: Verify the GUI renders
+        run: |
+          python3 scripts/verify_gui.py \
+            --url http://localhost:4000 \
+            --out /tmp/shots \
+            --work-dir /tmp/shots \
+            --graph-view /tmp/graph_view.json
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-screenshots
+          path: /tmp/shots/*.png
+
+      - name: Stop the server
+        if: always()
+        run: kill "$(cat /tmp/amic.pid)" 2>/dev/null || true
+
+
   nif:
     name: Rust NIF (optional)
     runs-on: ubuntu-latest
