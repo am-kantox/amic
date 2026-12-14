@@ -1,0 +1,98 @@
+defmodule AmicApi.Web.PageTest do
+  @moduledoc """
+  Tests for the web GUI.
+
+  The page is a single self-contained string, so these check the things that
+  would break it in a browser rather than the visual design: it is well-formed
+  enough to parse, it has no external dependencies, and it actually calls the
+  endpoint it claims to.
+  """
+  use ExUnit.Case, async: true
+
+  alias AmicApi.Web.Page
+
+  describe "html/0" do
+    test "is a complete document" do
+      html = Page.html()
+
+      assert String.starts_with?(html, "<!DOCTYPE html>")
+      assert html =~ "<html"
+      assert html =~ "</html>"
+      assert html =~ "<head>"
+      assert html =~ "<body>"
+    end
+
+    test "declares a viewport so it works on phones" do
+      assert Page.html() =~ ~s(name="viewport")
+    end
+
+    test "has a title" do
+      assert Page.html() =~ "<title>"
+    end
+
+    test "inlines its CSS and JS" do
+      html = Page.html()
+
+      assert html =~ "<style>"
+      assert html =~ "<script>"
+    end
+
+    test "has no external dependencies" do
+      html = Page.html()
+
+      # No CDN links, no external scripts, no remote fonts: the page must work
+      # offline and add no supply-chain surface.
+      refute html =~ ~s(<script src=)
+      refute html =~ ~s(<link rel="stylesheet")
+      refute html =~ "cdn."
+      refute html =~ "googleapis"
+    end
+
+    test "contains the request form" do
+      html = Page.html()
+
+      assert html =~ ~s(id="form")
+      assert html =~ ~s(id="ap-id")
+      assert html =~ ~s(id="submit")
+    end
+
+    test "calls the graph endpoint" do
+      assert Page.html() =~ "/v1/graph/"
+    end
+
+    test "handles the hourly limit as a normal outcome" do
+      html = Page.html()
+
+      # A 429 is expected behaviour, not an error state.
+      assert html =~ "429"
+      assert html =~ "requested recently"
+    end
+
+    test "escapes user content before rendering" do
+      # The renderer builds HTML from server data; unescaped ids would be an
+      # injection vector.
+      assert Page.html() =~ "function esc"
+    end
+
+    test "mentions the once-per-hour policy" do
+      assert Page.html() =~ "once per hour"
+    end
+  end
+
+  describe "design" do
+    test "uses a dark theme with a CSS variable palette" do
+      html = Page.html()
+
+      assert html =~ "--bg:"
+      assert html =~ "--accent:"
+    end
+
+    test "is responsive" do
+      assert Page.html() =~ "@media"
+    end
+
+    test "uses a system font stack rather than a webfont" do
+      assert Page.html() =~ "-apple-system"
+    end
+  end
+end

@@ -404,6 +404,87 @@ defmodule AmicApi.Router do
     send_json(conn, 200, summary)
   end
 
+  # The web GUI. Served as one self-contained page: no build step, no bundler,
+  # so deploying Amic stays `mix run --no-halt`.
+  get "/" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Page.html())
+  end
+
+  # A public graph request: the neighbourhood around one actor, plus their
+  # suggestions, in a shape a browser can render.
+  #
+  # Rate limited to once per hour per actor. A caller who asks twice in a minute
+  # wants an answer now, so the second is rejected with the time remaining rather
+  # than queued — "come back in 47 minutes" is more useful than silence.
+  get "/v1/graph/:ap_id" do
+    ap_id = URI.decode(ap_id)
+    params = Plug.Conn.fetch_query_params(conn).query_params
+
+    case AmicApi.HourlyLimit.acquire(ap_id) do
+      {:error, :rate_limited, retry_after} ->
+        conn
+        |> put_resp_header("retry-after", to_string(retry_after))
+        |> send_error(
+          429,
+          "rate_limited",
+          "This graph was requested recently. Try again in #{retry_after} seconds."
+        )
+
+      :ok ->
+        case cached_graph(ap_id, params) do
+          {:ok, payload} ->
+            conn
+            |> put_resp_header(
+              "cache-control",
+              "public, max-age=#{AmicApi.GraphCache.ttl_seconds()}"
+            )
+            |> send_json(200, payload)
+
+          {:error, :not_found} ->
+            send_error(conn, 404, "not_found", "That actor is not in the index.")
+
+          {:error, reason} ->
+            Logger.error("amic: graph request failed: #{inspect(reason)}")
+            send_error(conn, 500, "internal_error", "Could not build the graph.")
+        end
+    end
+  end
+
+  # Hourly-cached: the underlying data changes slowly, so a thousand requests
+  # cost one load rather than a thousand.
+  #
+  # The cache key includes the query options, so a request with different
+  # languages is not served a payload built for another.
+  defp cached_graph(ap_id, params) do
+    limit = parse_limit(params["limit"])
+    langs = parse_langs(params["langs"])
+
+    AmicApi.GraphCache.fetch({:graph, ap_id, limit, langs}, fn ->
+      AmicApi.PublicGraph.build(ap_id, limit: limit, langs: langs)
+    end)
+  end
+
+  defp parse_limit(nil), do: 20
+
+  defp parse_limit(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {n, _} when n > 0 -> min(n, 100)
+      _ -> 20
+    end
+  end
+
+  defp parse_limit(_), do: 20
+
+  defp parse_langs(nil), do: []
+
+  defp parse_langs(value) when is_binary(value) do
+    value |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+  end
+
+  defp parse_langs(_), do: []
+
   match _ do
     send_error(conn, 404, "not_found", "No such endpoint.")
   end

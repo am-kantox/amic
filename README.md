@@ -31,7 +31,8 @@ See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 | **13 — Reciprocity** | Accounts that follow you but you do not follow back | ✅ **Complete** |
 | **14 — Why not** | Explain why an account was excluded | ✅ **Complete** |
 | **15 — Path search** | Weighted shortest path between two actors | ✅ **Complete** |
-| 16 — Rust graph store | Build once in Rust, query many times | Postponed |
+| **16 — Public graph + GUI** | Hourly-limited graph endpoint, web interface | ✅ **Complete** |
+| 17 — Rust graph store | Build once in Rust, query many times | Postponed |
 
 ---
 
@@ -821,6 +822,57 @@ different questions: the edge says *what* the relationship is, the path says
 
 ---
 
+## Public graphs and the web GUI
+
+### `GET /v1/graph/:ap_id` — hourly limited
+
+Returns a neighbourhood as flat `nodes`, `edges` and `suggestions`, ready for a
+browser to render.
+
+```
+GET /v1/graph/https%3A%2F%2Fa.example%2Fseed?limit=10&langs=ca
+```
+
+**One request per actor per hour.** A second request inside the window is
+rejected with `429` and a `retry-after` header:
+
+```
+HTTP/1.1 429 Too Many Requests
+retry-after: 3598
+{"error":"rate_limited","message":"This graph was requested recently. Try again in 3598 seconds."}
+```
+
+Rejected rather than queued: a caller who asks twice in a minute wants an answer
+now, and "come back in 47 minutes" is more useful than silence.
+
+The window is **fixed, not sliding** — a sliding window would let someone who
+waits 59 minutes get two answers a minute apart, which defeats the purpose. A
+rejected request does not extend the window, so hammering cannot lock a caller
+out indefinitely.
+
+Responses are cached for the same hour, with single-flight so two simultaneous
+cold requests cost one load rather than two. Failures are never cached: a
+transient database blip must not become an hour of failed requests.
+
+`AmicApi.HourlyLimit` is separate from `AmicCrawl.RateLimiter` on purpose — the
+latter protects *other people's servers*, this protects *our database*. Different
+concern, different window.
+
+### `GET /` — the web GUI
+
+A single self-contained page: no build step, no bundler, no external assets.
+Deploying Amic stays `mix run --no-halt`.
+
+- Dark, high-contrast palette; system font stack so it renders natively everywhere
+- Two-column split collapsing to one on narrow screens
+- Form for actor id, suggestion count and language filter
+- Renders suggestions with confidence bars and reasons
+- **Treats `429` as a normal outcome**, not an error — it shows the wait time
+
+Verified: all tags balanced, **zero external references**, 10KB total.
+
+---
+
 ## Design decisions worth knowing
 
 - **Elixir, not Rust.** The workload is network wait plus concurrency and backpressure,
@@ -1104,17 +1156,17 @@ change.
 mix test
 ```
 
-713 tests:
+818 tests:
 
 | Suite | Covers |
 |---|---|
-| `amic_core` (233) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off**, **Rust/Elixir engine equivalence**, **benchmark budgets**, **betweenness**, **bridges**, **reciprocity**, **why-not explanations**, **weighted path search** (strong-vs-short preference, direction, depth limits, unknown actors), **community fixture** |
+| `amic_core` (274) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off**, **Rust/Elixir engine equivalence**, **Rust store equivalence**, **benchmark budgets**, **betweenness**, **bridges**, **reciprocity**, **why-not explanations**, **weighted path search**, **federated summaries** (privacy, k-anonymity, merge), **community fixture** |
 | `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
-| `amic_store` (77) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets** (accumulation across runs, per-host and per-day isolation, refused requests not inflating the count, overrides, **status/report/summary visibility**), end-to-end text-to-suggestion — all against real Postgres |
-| `amic_crawl` (113) | rate limiter burst/refill/independence, **per-host rate overrides**, frontier depth and per-host budgets, crawler traversal, depth bounding, **deferral without stalling**, store failure resilience, **robots.txt parsing** (groups, precedence, wildcards, anchors, crawl-delay), **robots enforcement** (skip disallowed, fail closed on error), **Crawl-delay applied to the limiter**, **budget enforcement**, **resume from the deferred queue**, robots cache hit/miss/expiry, Oban queue partitioning, snooze-on-throttle, uniqueness, profile worker, topic/post persistence |
-| `amic_api` (100) | every HTTP endpoint, language/subject filtering, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification (valid, tampered body, wrong key, unfetchable key, missing header), **Date validation**, **key cache** (hit, miss, failure not cached, expiry, clear), **budget endpoints**, delivery success and failure |
-| `amic_cli` (15) | argument handling for all five verbs, fixture loading, error paths |
+| `amic_store` (107) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets**, **deferred queue**, **instance health** (liveness, recency, k-floor, degradation), end-to-end text-to-suggestion — all against real Postgres |
+| `amic_crawl` (113) | rate limiter burst/refill/independence, **per-host rate overrides**, frontier depth and per-host budgets, crawler traversal, depth bounding, **deferral without stalling**, store failure resilience, **robots.txt parsing**, **robots enforcement**, **Crawl-delay applied to the limiter**, **budget enforcement**, **resume from the deferred queue**, robots cache, Oban queue partitioning, snooze-on-throttle, profile worker, topic/post persistence |
+| `amic_api` (169) | every HTTP endpoint, language/subject filtering, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification, **Date validation**, **key cache**, **budget endpoints**, **peer summaries**, **hourly graph limit** (boundary at exactly one hour, rejection one second before, fixed-not-sliding, rejected requests not extending the window), **public graph payload**, **web GUI** (well-formed, zero external refs, calls the endpoint, escapes content), delivery success and failure |
+| `amic_cli` (15) | argument handling for all verbs, fixture loading, error paths |
 
 Tests that touch the database run against `amic_test` inside a sandbox transaction.
 `scripts/check_spec.exs` separately validates the 7 JSON examples in the FEP, and

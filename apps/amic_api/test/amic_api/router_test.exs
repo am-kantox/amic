@@ -801,4 +801,95 @@ defmodule AmicApi.RouterTest do
       assert body(conn)["actors"] == 0
     end
   end
+
+  describe "GET /v1/graph/:ap_id" do
+    setup do
+      AmicApi.HourlyLimit.clear()
+      AmicApi.GraphCache.clear()
+      on_exit(fn -> AmicApi.HourlyLimit.clear() end)
+      on_exit(fn -> AmicApi.GraphCache.clear() end)
+      :ok
+    end
+
+    defp graph_fixture do
+      seed = insert_actor("https://a.example/seed", %{langs: ["ca"]})
+      bob = insert_actor("https://b.example/bob", %{langs: ["ca"]})
+      carol = insert_actor("https://c.example/carol", %{langs: ["ca"]})
+      follow(seed, bob)
+      follow(seed, carol)
+      seed
+    end
+
+    defp graph_url(ap_id), do: "/v1/graph/" <> URI.encode_www_form(ap_id)
+
+    test "returns the neighbourhood as nodes and edges" do
+      graph_fixture()
+
+      conn = get_json(graph_url("https://a.example/seed"))
+
+      assert conn.status == 200
+      assert body(conn)["personOfInterest"] == "https://a.example/seed"
+      assert is_list(body(conn)["nodes"])
+      assert is_list(body(conn)["edges"])
+      assert is_list(body(conn)["suggestions"])
+    end
+
+    test "marks the seed node" do
+      graph_fixture()
+
+      conn = get_json(graph_url("https://a.example/seed"))
+      seed_node = Enum.find(body(conn)["nodes"], &(&1["id"] == "https://a.example/seed"))
+
+      assert seed_node["seed"] == true
+    end
+
+    test "includes suggestions" do
+      graph_fixture()
+
+      conn = get_json(graph_url("https://a.example/seed"))
+      assert body(conn)["suggestions"] != []
+    end
+
+    test "sets a cache-control header matching the TTL" do
+      graph_fixture()
+
+      conn = get_json(graph_url("https://a.example/seed"))
+      assert [cache_control] = Plug.Conn.get_resp_header(conn, "cache-control")
+      assert cache_control =~ "max-age="
+    end
+
+    test "404 for an unknown actor" do
+      conn = get_json(graph_url("https://nope.example/x"))
+      assert conn.status == 404
+    end
+
+    test "rejects a second request within the hour" do
+      graph_fixture()
+      ap_id = "https://a.example/seed"
+
+      assert get_json(graph_url(ap_id)).status == 200
+
+      second = get_json(graph_url(ap_id))
+      assert second.status == 429
+      assert body(second)["error"] == "rate_limited"
+    end
+
+    test "the 429 carries a retry-after header" do
+      graph_fixture()
+      ap_id = "https://a.example/seed"
+
+      _ = get_json(graph_url(ap_id))
+      second = get_json(graph_url(ap_id))
+
+      assert [retry_after] = Plug.Conn.get_resp_header(second, "retry-after")
+      assert String.to_integer(retry_after) > 0
+    end
+
+    test "different actors are limited independently" do
+      graph_fixture()
+
+      assert get_json(graph_url("https://a.example/seed")).status == 200
+      assert get_json(graph_url("https://b.example/bob")).status == 200
+    end
+  end
 end
