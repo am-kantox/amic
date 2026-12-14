@@ -29,6 +29,10 @@ defmodule AmicApi.RouterTest do
 
   setup %{public_pem: public_pem} do
     KeyCache.clear()
+    # The suggestion cache would otherwise serve a previous test's answer, which
+    # is exactly the staleness the opt-out invalidation exists to prevent.
+    AmicApi.GraphCache.clear()
+    AmicApi.HourlyLimit.clear()
 
     Application.put_env(:amic_api, :verify_opts,
       key_fetcher: fn _key_id -> {:ok, public_pem} end,
@@ -38,6 +42,8 @@ defmodule AmicApi.RouterTest do
     on_exit(fn ->
       Application.delete_env(:amic_api, :verify_opts)
       KeyCache.clear()
+      AmicApi.GraphCache.clear()
+      AmicApi.HourlyLimit.clear()
     end)
 
     :ok

@@ -130,4 +130,42 @@ defmodule AmicApi.GraphCacheTest do
       assert GraphCache.lookup(:key) == :miss
     end
   end
+
+  describe "invalidate_actor/1" do
+    test "drops entries mentioning the actor" do
+      GraphCache.fetch({:suggestions, "https://a.example/alice", [], [], 10}, fn ->
+        {:ok, :alice}
+      end)
+
+      GraphCache.fetch({:suggestions, "https://b.example/bob", [], [], 10}, fn ->
+        {:ok, :bob}
+      end)
+
+      GraphCache.invalidate_actor("https://a.example/alice")
+
+      assert GraphCache.lookup({:suggestions, "https://a.example/alice", [], [], 10}) == :miss
+      assert {:ok, _} = GraphCache.lookup({:suggestions, "https://b.example/bob", [], [], 10})
+    end
+
+    test "drops entries where the actor appears in a nested list" do
+      GraphCache.fetch({:graph, "https://a.example/alice", ["ca"]}, fn -> {:ok, :view} end)
+      GraphCache.invalidate_actor("https://a.example/alice")
+
+      assert GraphCache.lookup({:graph, "https://a.example/alice", ["ca"]}) == :miss
+    end
+
+    test "leaves unrelated entries alone" do
+      GraphCache.fetch(:unrelated, fn -> {:ok, :value} end)
+      GraphCache.invalidate_actor("https://a.example/alice")
+
+      assert {:ok, _} = GraphCache.lookup(:unrelated)
+    end
+
+    test "is a no-op for an actor with no entries" do
+      GraphCache.fetch(:key, fn -> {:ok, :value} end)
+      :ok = GraphCache.invalidate_actor("https://nobody.example/x")
+
+      assert {:ok, _} = GraphCache.lookup(:key)
+    end
+  end
 end

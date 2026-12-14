@@ -113,6 +113,42 @@ defmodule AmicApi.GraphCache do
     :ok
   end
 
+  @doc """
+  Drop every cached entry whose key mentions `actor_id`.
+
+  Used when an actor opts out: an hour-old suggestion list that still names them
+  would violate the promise the opt-out makes. Invalidation is by key inspection
+  rather than by tracking dependencies, because the key already contains the
+  actor and the alternative is a reverse index that can drift.
+  """
+  @spec invalidate_actor(String.t()) :: :ok
+  def invalidate_actor(actor_id) when is_binary(actor_id) do
+    ensure_table()
+
+    keys =
+      :ets.foldl(
+        fn {key, _value, _expires}, acc ->
+          if mentions?(key, actor_id), do: [key | acc], else: acc
+        end,
+        [],
+        @table
+      )
+
+    Enum.each(keys, &:ets.delete(@table, &1))
+    :ok
+  end
+
+  defp mentions?(key, actor_id) when is_tuple(key) do
+    key |> Tuple.to_list() |> Enum.any?(&mentions?(&1, actor_id))
+  end
+
+  defp mentions?(key, actor_id) when is_list(key) do
+    Enum.any?(key, &mentions?(&1, actor_id))
+  end
+
+  defp mentions?(value, actor_id) when is_binary(value), do: value == actor_id
+  defp mentions?(_value, _actor_id), do: false
+
   @doc "The configured TTL in seconds."
   @spec ttl_seconds() :: pos_integer()
   def ttl_seconds do

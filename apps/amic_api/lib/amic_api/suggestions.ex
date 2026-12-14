@@ -86,7 +86,13 @@ defmodule AmicApi.Suggestions do
   """
   @spec opt_out(String.t()) :: :ok | {:error, term()}
   def opt_out(actor_id) when is_binary(actor_id) do
-    AmicStore.OptOut.register(actor_id)
+    with :ok <- AmicStore.OptOut.register(actor_id) do
+      # An hour-old suggestion list that still names this actor would break the
+      # promise the opt-out makes, so cached answers mentioning them go now
+      # rather than at the next expiry.
+      AmicApi.GraphCache.invalidate_actor(actor_id)
+      :ok
+    end
   end
 
   @doc """
