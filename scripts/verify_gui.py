@@ -104,6 +104,9 @@ def screenshot(browser: str, url: str, out: str, size: str, work_dir: str) -> st
             url,
         ]
     else:
+        # Chromium's `--screenshot=` must precede the URL, and a `file://` URL
+        # with a path containing spaces or unusual characters is rejected as
+        # ERR_INVALID_URL unless percent-encoded.
         command = [
             browser,
             "--headless",
@@ -209,9 +212,14 @@ def main() -> int:
         with open(standalone, "w", encoding="utf-8") as handle:
             handle.write(build_standalone(fetch(args.url.rstrip("/") + "/"), view))
 
+        # Percent-encode the path: Chromium rejects a `file://` URL containing
+        # characters it does not expect with ERR_INVALID_URL. `pathname2url`
+        # already yields a leading slash, so no extra one is added.
+        file_url = "file:" + urllib.request.pathname2url(os.path.abspath(standalone))
+
         graph_shot = screenshot(
             browser,
-            "file://" + standalone,
+            file_url,
             os.path.join(args.out, "graph.png"),
             args.size,
             work_dir,
