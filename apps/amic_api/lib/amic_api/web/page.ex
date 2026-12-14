@@ -520,6 +520,14 @@ defmodule AmicApi.Web.Page do
             submit.textContent = 'Request graph';
           });
       });
+
+      // `?actor=<ap_id>` loads that graph on page load, so a result can be
+      // linked to, bookmarked, or captured without a manual click.
+      var initial = new URLSearchParams(window.location.search).get('actor');
+      if (initial) {
+        document.getElementById('ap-id').value = initial;
+        form.dispatchEvent(new Event('submit'));
+      }
     })();
     """
   end
