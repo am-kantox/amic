@@ -21,6 +21,8 @@
 //!
 //! The build is the same work the NIF did per call, paid once instead.
 
+use std::collections::HashMap;
+
 use crate::{Csr, Options};
 
 /// A graph held in Rust, indexed for repeated queries.
@@ -31,6 +33,8 @@ pub struct GraphStore {
     csr: Csr,
     /// Reverse index: node index -> original id, for results.
     ids: Vec<String>,
+    /// Forward index: original id -> node index, for O(1) lookups.
+    id_to_index: HashMap<String, u32>,
 }
 
 impl GraphStore {
@@ -41,11 +45,16 @@ impl GraphStore {
     pub fn build(ids: Vec<String>, edges: &[(u32, u32, f64)]) -> Self {
         let node_count = ids.len();
         let csr = Csr::build(node_count, edges);
+        let mut id_to_index = HashMap::with_capacity(node_count);
+        for (i, id) in ids.iter().enumerate() {
+            id_to_index.entry(id.clone()).or_insert(i as u32);
+        }
 
         GraphStore {
             node_count,
             csr,
             ids,
+            id_to_index,
         }
     }
 
@@ -61,10 +70,7 @@ impl GraphStore {
 
     /// Resolve an id to its index, if present.
     pub fn index_of(&self, id: &str) -> Option<u32> {
-        self.ids
-            .iter()
-            .position(|candidate| candidate == id)
-            .map(|i| i as u32)
+        self.id_to_index.get(id).copied()
     }
 
     /// Rank from `seed_index`, returning `(node_index, score)` pairs.

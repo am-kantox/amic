@@ -218,5 +218,8 @@ defmodule AmicStore.RequestWindow do
       {:ok, %{rows: []}} -> :not_won
       {:error, reason} -> {:error, reason}
     end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      {:error, error}
   end
 end

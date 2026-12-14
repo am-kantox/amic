@@ -23,7 +23,10 @@ defmodule AmicStore.GraphLoader do
   import Ecto.Query
 
   alias AmicCore.Graph
-  alias AmicStore.{Actor, ActorTopic, Follow, Repo}
+  alias AmicStore.{Actor, ActorTopic, Follow, OptOutEntry, Repo}
+
+  @default_max_topic_neighbours 200
+  @default_max_topic_bucket 100
 
   @doc """
   Load the whole store as an `AmicCore.Graph`.
@@ -44,7 +47,7 @@ defmodule AmicStore.GraphLoader do
     follows = Repo.all(Follow)
     id_to_ap = Map.new(actors, fn a -> {a.id, a.ap_id} end)
     topics = load_topics(actors, opts)
-    opted_out = opted_out_set()
+    opted_out = opted_out_set(Enum.map(actors, & &1.ap_id))
 
     graph =
       Enum.reduce(actors, Graph.new(), fn actor, acc ->
@@ -65,9 +68,13 @@ defmodule AmicStore.GraphLoader do
   end
 
   # The opt-out registry is authoritative: an actor whose row predates the
-  # opt-out must still be excluded.
-  defp opted_out_set do
-    AmicStore.OptOut.all() |> MapSet.new()
+  # opt-out must still be excluded. Scoped to the loaded actor ids so a large
+  # registry is never scanned in full on every neighbourhood load.
+  defp opted_out_set([]), do: MapSet.new()
+
+  defp opted_out_set(ap_ids) do
+    Repo.all(from(o in OptOutEntry, where: o.ap_id in ^ap_ids, select: o.ap_id))
+    |> MapSet.new()
   end
 
   defp add_follow_edges(graph, follows, id_to_ap) do
@@ -86,23 +93,33 @@ defmodule AmicStore.GraphLoader do
 
   defp add_semantic_edges(graph, actors, topics, opts) do
     min_sim = Keyword.get(opts, :semantic_edge_min, 0.5)
+    max_bucket = Keyword.get(opts, :max_topic_bucket, @default_max_topic_bucket)
 
     with_topics =
       actors
       |> Enum.map(fn a -> {a.ap_id, Map.get(topics, a.id, %{})} end)
       |> Enum.reject(fn {_ap, vec} -> map_size(vec) == 0 end)
 
-    # Group by shared topic to avoid the O(n^2) all-pairs comparison.
+    # Group by shared topic to avoid the O(n^2) all-pairs comparison, and cap
+    # each topic bucket so a common topic cannot trigger O(k^2) memory blow-up.
     by_topic =
       Enum.reduce(with_topics, %{}, fn {ap_id, vec}, acc ->
-        Enum.reduce(Map.keys(vec), acc, fn topic, inner ->
-          Map.update(inner, topic, [ap_id], &[ap_id | &1])
+        Enum.reduce(vec, acc, fn {topic, weight}, inner ->
+          Map.update(inner, topic, [{weight, ap_id}], &[{weight, ap_id} | &1])
         end)
       end)
 
     pairs =
       by_topic
-      |> Enum.flat_map(fn {_topic, ids} -> unordered_pairs(ids) end)
+      |> Enum.flat_map(fn {_topic, weighted_ids} ->
+        ids =
+          weighted_ids
+          |> Enum.sort_by(fn {w, id} -> {-w, id} end)
+          |> Enum.take(max_bucket)
+          |> Enum.map(&elem(&1, 1))
+
+        unordered_pairs(ids)
+      end)
       |> Enum.uniq()
 
     vectors = Map.new(with_topics)
@@ -166,7 +183,7 @@ defmodule AmicStore.GraphLoader do
         follows =
           Repo.all(
             from(f in Follow,
-              where: f.follower_id in ^id_list or f.followee_id in ^id_list
+              where: f.follower_id in ^id_list and f.followee_id in ^id_list
             )
           )
 
@@ -210,7 +227,9 @@ defmodule AmicStore.GraphLoader do
 
   defp topic_neighbours(_fresh, include_topics: false), do: []
 
-  defp topic_neighbours(fresh, _opts) do
+  defp topic_neighbours(fresh, opts) do
+    max_neighbours = Keyword.get(opts, :max_topic_neighbours, @default_max_topic_neighbours)
+
     topics =
       Repo.all(
         from(t in ActorTopic,
@@ -226,8 +245,10 @@ defmodule AmicStore.GraphLoader do
       Repo.all(
         from(t in ActorTopic,
           where: t.topic in ^topics and t.actor_id not in ^fresh,
-          select: t.actor_id,
-          distinct: true
+          group_by: t.actor_id,
+          order_by: [desc: max(t.weight), asc: t.actor_id],
+          limit: ^max_neighbours,
+          select: t.actor_id
         )
       )
     end
@@ -235,7 +256,7 @@ defmodule AmicStore.GraphLoader do
 
   defp build(actors, follows, topics, opts) do
     id_to_ap = Map.new(actors, fn a -> {a.id, a.ap_id} end)
-    opted_out = opted_out_set()
+    opted_out = opted_out_set(Enum.map(actors, & &1.ap_id))
 
     graph =
       Enum.reduce(actors, Graph.new(), fn actor, acc ->

@@ -82,6 +82,24 @@ defmodule AmicCore.Graph.PathsTest do
       assert {:ok, _} = Paths.find(chain(), "a", "d", max_depth: 3)
     end
 
+    test "does not miss a valid max_depth path when a cheaper route exhausts depth" do
+      # a -> x -> y (2 hops, very cheap) reaches y at depth 2, while a -> y (1 hop,
+      # costlier) reaches y at depth 1 and can still reach z in 2 total hops.
+      g =
+        Graph.new()
+        |> Graph.put_actor(id: "a")
+        |> Graph.put_actor(id: "x")
+        |> Graph.put_actor(id: "y")
+        |> Graph.put_actor(id: "z")
+        |> Graph.add_edge("a", "x", :social, 10.0)
+        |> Graph.add_edge("x", "y", :social, 10.0)
+        |> Graph.add_edge("a", "y", :social, 0.5)
+        |> Graph.add_edge("y", "z", :social, 1.0)
+
+      assert {:ok, path} = Paths.find(g, "a", "z", max_depth: 2, directed: true)
+      assert Paths.format(path) == "a -> y -> z"
+    end
+
     test "is deterministic" do
       assert Paths.find(chain(), "a", "d") == Paths.find(chain(), "a", "d")
     end

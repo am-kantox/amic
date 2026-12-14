@@ -41,19 +41,20 @@ defmodule AmicStore.CrawlBudget do
     limit = Keyword.get_lazy(opts, :limit, fn -> daily_limit(host) end)
     day = Keyword.get_lazy(opts, :day, &today/0)
 
-    case increment(host, day) do
-      {:ok, used} when used <= limit ->
-        :ok
+    if limit <= 0 do
+      {:error, {:budget_exhausted, used(host, opts), limit}}
+    else
+      case atomic_consume(host, day, limit) do
+        :ok ->
+          :ok
 
-      {:ok, used} ->
-        # Over budget: give the token back so repeated checks do not inflate the
-        # counter without bound.
-        decrement(host, day)
-        {:error, {:budget_exhausted, used - 1, limit}}
+        :exhausted ->
+          {:error, {:budget_exhausted, used(host, opts), limit}}
 
-      {:error, reason} ->
-        # Fail closed: an outage must not become an unbounded crawl.
-        {:error, {:budget_unavailable, reason}}
+        {:error, reason} ->
+          # Fail closed: an outage must not become an unbounded crawl.
+          {:error, {:budget_unavailable, reason}}
+      end
     end
   end
 
@@ -189,27 +190,28 @@ defmodule AmicStore.CrawlBudget do
     end
   end
 
-  defp increment(host, day) do
+  # Single-statement atomic conditional upsert: increments only when
+  # `count < limit`, so concurrent callers can never race past the daily cap.
+  defp atomic_consume(host, day, limit) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-    Repo.insert(
-      %CrawlBudgetEntry{host: host, day: day, count: 1, inserted_at: now, updated_at: now},
-      on_conflict: [inc: [count: 1], set: [updated_at: now]],
-      conflict_target: [:host, :day],
-      returning: [:count]
-    )
-    |> case do
-      {:ok, %CrawlBudgetEntry{count: count}} -> {:ok, count}
+    sql = """
+    INSERT INTO crawl_budgets (host, day, count, inserted_at, updated_at)
+    VALUES ($1, $2, 1, $3, $3)
+    ON CONFLICT (host, day) DO UPDATE
+      SET count = crawl_budgets.count + 1,
+          updated_at = $3
+      WHERE crawl_budgets.count < $4
+    RETURNING count
+    """
+
+    case Repo.query(sql, [host, day, now, limit]) do
+      {:ok, %{num_rows: 1}} -> :ok
+      {:ok, %{num_rows: 0}} -> :exhausted
       {:error, reason} -> {:error, reason}
     end
-  end
-
-  defp decrement(host, day) do
-    Repo.update_all(
-      from(b in CrawlBudgetEntry, where: b.host == ^host and b.day == ^day and b.count > 0),
-      inc: [count: -1]
-    )
-
-    :ok
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      {:error, error}
   end
 end

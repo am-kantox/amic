@@ -76,7 +76,11 @@ defmodule AmicCore.Graph.BetweennessTest do
         |> Graph.add_edge("centre", "l3", :social)
         |> Graph.add_edge("centre", "l4", :social)
 
-      assert Betweenness.scores(graph)["centre"] == 1.0
+      scores = Betweenness.scores(graph)
+      assert scores["centre"] == 1.0
+      # True Brandes: leaves lie on zero shortest paths and must score 0.0.
+      assert scores["l1"] == 0.0
+      assert scores["l2"] == 0.0
     end
   end
 

@@ -26,6 +26,7 @@ defmodule AmicApi.KeyCache do
 
   @table :amic_key_cache
   @default_ttl_seconds 300
+  @default_max_entries 10_000
 
   @doc "Start the cache."
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -93,9 +94,29 @@ defmodule AmicApi.KeyCache do
 
   defp store(key_id, pem) do
     ensure_table()
+    evict_if_full()
     ttl = Application.get_env(:amic_api, :key_cache_ttl_seconds, @default_ttl_seconds)
     expires_at = System.monotonic_time(:second) + ttl
     :ets.insert(@table, {key_id, pem, expires_at})
+  end
+
+  defp evict_if_full do
+    max = Application.get_env(:amic_api, :key_cache_max_entries, @default_max_entries)
+
+    if :ets.info(@table, :size) >= max do
+      target = max - div(max, 10)
+
+      victims =
+        :ets.foldl(
+          fn {k, _v, expires_at}, acc -> [{expires_at, k} | acc] end,
+          [],
+          @table
+        )
+        |> Enum.sort()
+        |> Enum.take(max(:ets.info(@table, :size) - target, 1))
+
+      Enum.each(victims, fn {_exp, k} -> :ets.delete(@table, k) end)
+    end
   end
 
   defp ensure_table do

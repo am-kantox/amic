@@ -529,11 +529,16 @@ defmodule AmicApi.Router do
   # boundary — only topic and language distributions, with hosts below the
   # k-anonymity floor bucketed into "other".
   get "/v1/summary" do
-    summary =
-      AmicApi.Peer.ours(aggregator: aggregator_id())
-      |> AmicCore.Summary.to_map()
+    {:ok, summary} =
+      GraphCache.fetch({:summary, aggregator_id()}, fn ->
+        {:ok,
+         AmicApi.Peer.ours(aggregator: aggregator_id())
+         |> AmicCore.Summary.to_map()}
+      end)
 
-    send_json(conn, 200, summary)
+    conn
+    |> put_resp_header("cache-control", "public, max-age=#{GraphCache.ttl_seconds()}")
+    |> send_json(200, summary)
   end
 
   # The web GUI. Served as one self-contained page: no build step, no bundler,

@@ -93,18 +93,31 @@ defmodule AmicCore.Rank.Store do
         {:error, {:unknown_seed, seed}}
 
       seed_index ->
+        graph = Keyword.get(opts, :graph)
+        limit = max(Keyword.get(opts, :limit, 200), 0)
+
+        followed =
+          if graph && Keyword.get(opts, :exclude_followed, false) do
+            Graph.out_neighbours(graph, seed, :social)
+          else
+            []
+          end
+
+        raw_limit = if graph, do: Nif.store_size(store), else: limit
+
         nif_opts = %Nif.Opts{
-          limit: Keyword.get(opts, :limit, 200),
+          limit: raw_limit,
           restart: Keyword.get(opts, :restart, 0.15),
           iterations: Keyword.get(opts, :iterations, 20),
           tolerance: Keyword.get(opts, :tolerance, 1.0e-6),
-          exclude: resolve_excludes(store, Keyword.get(opts, :exclude, [])),
+          exclude: resolve_excludes(store, Keyword.get(opts, :exclude, []) ++ followed),
           prune_ratio: Application.get_env(:amic_core, :walk_prune_ratio, 1.0e-3)
         }
 
         case Nif.store_rank(store, seed_index, nif_opts) do
           {:ok, results} ->
-            {:ok, Enum.map(results, fn {i, score} -> {Nif.store_id_at(store, i), score} end)}
+            mapped = Enum.map(results, fn {i, score} -> {Nif.store_id_at(store, i), score} end)
+            {:ok, maybe_filter_domain(mapped, graph, opts, limit)}
 
           {:error, {:unknown_seed, _}} ->
             {:error, {:unknown_seed, seed}}
@@ -112,6 +125,47 @@ defmodule AmicCore.Rank.Store do
           {:error, reason} ->
             {:error, reason}
         end
+    end
+  end
+
+  defp maybe_filter_domain(results, nil, _opts, limit), do: Enum.take(results, limit)
+
+  defp maybe_filter_domain(results, %Graph{} = graph, opts, limit) do
+    langs = Keyword.get(opts, :langs, [])
+    subjects = Keyword.get(opts, :subjects, [])
+
+    results
+    |> Enum.filter(fn {actor, _} -> Graph.suggestable?(graph, actor) end)
+    |> Enum.filter(fn {actor, _} -> lang_match?(graph, actor, langs) end)
+    |> Enum.filter(fn {actor, _} -> subject_match?(graph, actor, subjects) end)
+    |> Enum.take(limit)
+  end
+
+  defp lang_match?(_graph, _actor, []), do: true
+
+  defp lang_match?(graph, actor, langs) do
+    normalised = Enum.map(langs, &String.downcase/1)
+
+    case Map.get(graph.actors, actor) do
+      nil ->
+        false
+
+      %Graph.Actor{langs: actor_langs} ->
+        Enum.any?(actor_langs, fn al ->
+          al_down = String.downcase(al)
+          al_primary = al_down |> String.split("-", parts: 2) |> hd()
+          Enum.any?(normalised, fn rl -> rl == al_down or rl == al_primary end)
+        end)
+    end
+  end
+
+  defp subject_match?(_graph, _actor, []), do: true
+
+  defp subject_match?(graph, actor, subjects) do
+    case Map.get(graph.actors, actor) do
+      nil -> false
+      %Graph.Actor{topics: topics} when map_size(topics) == 0 -> true
+      %Graph.Actor{topics: topics} -> Enum.any?(subjects, &Map.has_key?(topics, &1))
     end
   end
 

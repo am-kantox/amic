@@ -51,13 +51,13 @@ defmodule AmicCore.Graph.Paths do
     end
   end
 
-  # Dijkstra with a simple priority list. Graphs here are neighbourhood-sized,
-  # so the O(n) extract-min is not worth replacing with a heap.
+  # Dijkstra over `{node, depth}` states so a cheaper path at `max_depth` never
+  # blocks a slightly more expensive path with remaining hop budget.
   defp search(graph, from, to, opts) do
     max_depth = Keyword.get(opts, :max_depth, @default_max_depth)
     directed = Keyword.get(opts, :directed, false)
 
-    initial = %{from => {0.0, 0, nil}}
+    initial = %{{from, 0} => {0.0, nil}}
 
     do_search(graph, to, directed, max_depth, [{0.0, 0, from}], initial)
   end
@@ -68,14 +68,13 @@ defmodule AmicCore.Graph.Paths do
     {cost, depth, node} = Enum.min_by(queue, fn {c, d, n} -> {c, d, n} end)
     queue = List.delete(queue, {cost, depth, node})
 
-    case Map.get(best, node) do
-      {known_cost, _known_depth, _pred} when known_cost < cost ->
-        # A cheaper route to this node was found after it was queued.
+    case Map.get(best, {node, depth}) do
+      {known_cost, _pred} when known_cost < cost ->
         do_search(graph, to, directed, max_depth, queue, best)
 
       _ ->
         if node == to do
-          {:ok, reconstruct(graph, best, to)}
+          {:ok, reconstruct(graph, best, {to, depth})}
         else
           expand(graph, to, directed, max_depth, queue, best, node, cost, depth)
         end
@@ -86,15 +85,18 @@ defmodule AmicCore.Graph.Paths do
     if depth >= max_depth do
       do_search(graph, to, directed, max_depth, queue, best)
     else
+      next_depth = depth + 1
+
       {queue, best} =
         graph
         |> neighbours(node, directed)
         |> Enum.reduce({queue, best}, fn {neighbour, weight}, {q, b} ->
           step = cost + edge_cost(weight)
-          current = Map.get(b, neighbour)
+          current = Map.get(b, {neighbour, next_depth})
 
           if is_nil(current) or step < elem(current, 0) do
-            {[{step, depth + 1, neighbour} | q], Map.put(b, neighbour, {step, depth + 1, node})}
+            {[{step, next_depth, neighbour} | q],
+             Map.put(b, {neighbour, next_depth}, {step, {node, depth}})}
           else
             {q, b}
           end
@@ -120,7 +122,11 @@ defmodule AmicCore.Graph.Paths do
           {from, edge_weight(graph, from, node)}
         end)
 
-      Enum.uniq_by(forward ++ backward, &elem(&1, 0))
+      (forward ++ backward)
+      |> Enum.reduce(%{}, fn {id, w}, acc ->
+        Map.update(acc, id, w, &max(&1, w))
+      end)
+      |> Map.to_list()
     end
   end
 
@@ -131,28 +137,28 @@ defmodule AmicCore.Graph.Paths do
     end
   end
 
-  defp reconstruct(graph, best, to) do
-    hops = walk_back(graph, best, to, [])
+  defp reconstruct(graph, best, state) do
+    hops = walk_back(graph, best, state, [])
 
     %{
       hops: hops,
       length: length(hops),
-      cost: best |> Map.fetch!(to) |> elem(0)
+      cost: best |> Map.fetch!(state) |> elem(0)
     }
   end
 
   defp walk_back(_graph, _best, nil, acc), do: acc
 
-  defp walk_back(graph, best, node, acc) do
-    case Map.get(best, node) do
+  defp walk_back(graph, best, {node, _depth} = state, acc) do
+    case Map.get(best, state) do
       nil ->
         acc
 
-      {_cost, _depth, nil} ->
+      {_cost, nil} ->
         acc
 
-      {_cost, _depth, pred} ->
-        walk_back(graph, best, pred, [hop(graph, pred, node) | acc])
+      {_cost, {pred, _pred_depth} = pred_state} ->
+        walk_back(graph, best, pred_state, [hop(graph, pred, node) | acc])
     end
   end
 

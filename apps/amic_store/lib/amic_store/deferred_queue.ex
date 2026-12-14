@@ -42,40 +42,31 @@ defmodule AmicStore.DeferredQueue do
     depth = Keyword.get(opts, :depth, 0)
     reason = Keyword.get(opts, :reason, "rate_limited")
     now = DateTime.utc_now() |> DateTime.truncate(:second)
+    first_next = DateTime.add(now, @default_backoff_seconds, :second)
 
-    case Repo.get_by(DeferredUrl, url: url, seed: seed) do
-      nil ->
-        %DeferredUrl{}
-        |> DeferredUrl.changeset(%{
-          url: url,
-          seed: seed,
-          depth: depth,
-          reason: reason,
-          attempts: 1,
-          next_attempt_at: backoff_at(1)
-        })
-        |> Repo.insert(on_conflict: :nothing)
-        |> case do
-          {:ok, _} -> :ok
-          {:error, reason} -> {:error, reason}
-        end
+    sql = """
+    INSERT INTO deferred_urls (url, seed, depth, reason, attempts, next_attempt_at, inserted_at, updated_at)
+    VALUES ($1, $2, $3, $4, 1, $5, $6, $6)
+    ON CONFLICT (url, seed) DO UPDATE
+      SET depth = EXCLUDED.depth,
+          reason = EXCLUDED.reason,
+          attempts = deferred_urls.attempts + 1,
+          next_attempt_at = $6 + (LEAST($7 * POWER(2, LEAST(deferred_urls.attempts, 20)), $8) * INTERVAL '1 second'),
+          updated_at = $6
+    """
 
-      existing ->
-        attempts = existing.attempts + 1
-
-        existing
-        |> DeferredUrl.changeset(%{
-          depth: depth,
-          reason: reason,
-          attempts: attempts,
-          next_attempt_at: backoff_at(attempts),
-          updated_at: now
-        })
-        |> Repo.update()
-        |> case do
-          {:ok, _} -> :ok
-          {:error, reason} -> {:error, reason}
-        end
+    case Repo.query(sql, [
+           url,
+           seed,
+           depth,
+           reason,
+           first_next,
+           now,
+           @default_backoff_seconds,
+           @max_backoff_seconds
+         ]) do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -135,12 +126,7 @@ defmodule AmicStore.DeferredQueue do
   """
   @spec backoff_seconds(pos_integer()) :: pos_integer()
   def backoff_seconds(attempts) when attempts >= 1 do
-    min(@default_backoff_seconds * Integer.pow(2, attempts - 1), @max_backoff_seconds)
-  end
-
-  defp backoff_at(attempts) do
-    DateTime.utc_now()
-    |> DateTime.add(backoff_seconds(attempts), :second)
-    |> DateTime.truncate(:second)
+    exp = min(attempts - 1, 20)
+    min(@default_backoff_seconds * Integer.pow(2, exp), @max_backoff_seconds)
   end
 end

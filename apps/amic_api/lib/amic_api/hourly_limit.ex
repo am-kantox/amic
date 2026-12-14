@@ -54,6 +54,7 @@ defmodule AmicApi.HourlyLimit do
 
   @table :amic_hourly_limit
   @default_window_seconds 3_600
+  @default_max_entries 50_000
 
   @doc "Start the limiter."
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -73,8 +74,21 @@ defmodule AmicApi.HourlyLimit do
     now = Keyword.get_lazy(opts, :now, &now_seconds/0)
 
     case local_acquire(key, window, now) do
-      :ok -> shared_acquire(key, window, opts)
-      {:error, :rate_limited, _} = limited -> limited
+      :ok ->
+        case shared_acquire(key, window, opts) do
+          :ok ->
+            :ok
+
+          {:error, :rate_limited, retry_after} = limited ->
+            # Align local ETS expiry with the authoritative shared window so
+            # this node does not reject longer than the remaining shared TTL.
+            ensure_table()
+            :ets.insert(@table, {key, now + retry_after})
+            limited
+        end
+
+      {:error, :rate_limited, _} = limited ->
+        limited
     end
   end
 
@@ -178,8 +192,35 @@ defmodule AmicApi.HourlyLimit do
 
       _expired_or_missing ->
         ensure_table()
+        evict_if_full(now)
         :ets.insert(@table, {key, now + window})
         {:reply, :ok, state}
+    end
+  end
+
+  defp evict_if_full(now) do
+    max = Application.get_env(:amic_api, :hourly_limit_max_entries, @default_max_entries)
+
+    if :ets.info(@table, :size) >= max do
+      expired =
+        :ets.foldl(
+          fn {k, expires_at}, acc -> if expires_at <= now, do: [k | acc], else: acc end,
+          [],
+          @table
+        )
+
+      Enum.each(expired, &:ets.delete(@table, &1))
+
+      if :ets.info(@table, :size) >= max do
+        target = max - div(max, 10)
+
+        victims =
+          :ets.foldl(fn {k, exp}, acc -> [{exp, k} | acc] end, [], @table)
+          |> Enum.sort()
+          |> Enum.take(max(:ets.info(@table, :size) - target, 1))
+
+        Enum.each(victims, fn {_exp, k} -> :ets.delete(@table, k) end)
+      end
     end
   end
 end

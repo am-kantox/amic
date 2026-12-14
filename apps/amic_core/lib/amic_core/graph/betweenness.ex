@@ -43,9 +43,10 @@ defmodule AmicCore.Graph.Betweenness do
       %{}
     else
       sources = sample(nodes, samples)
+      initial = Map.new(nodes, &{&1, 0.0})
 
       raw =
-        Enum.reduce(sources, %{}, fn source, acc ->
+        Enum.reduce(sources, initial, fn source, acc ->
           accumulate(adjacency, source, acc)
         end)
 
@@ -102,68 +103,75 @@ defmodule AmicCore.Graph.Betweenness do
     |> Enum.take(samples)
   end
 
-  # Brandes: BFS from `source`, then accumulate dependencies back up the
-  # shortest-path DAG.
+  # Brandes' algorithm: unweighted BFS from `source` tracking shortest-path
+  # distances `dist` and path counts `sigma`, then accumulating dependencies
+  # `delta` back up the shortest-path DAG.
   defp accumulate(adjacency, source, acc) do
-    {order, preds} = bfs(adjacency, source)
+    {order, preds, sigma} = bfs(adjacency, source)
     delta = Map.new(order, fn node -> {node, 0.0} end)
 
     order
     |> Enum.reverse()
-    |> Enum.reduce({delta, acc}, fn node, {delta, scores} ->
-      {delta, scores} = credit(node, source, delta, scores, preds, order)
+    |> Enum.reduce({delta, acc}, fn w, {delta, scores} ->
+      delta_w = Map.get(delta, w, 0.0)
+      sigma_w = Map.get(sigma, w, 1)
+
+      delta =
+        preds
+        |> Map.get(w, [])
+        |> Enum.reduce(delta, fn v, d ->
+          sigma_v = Map.get(sigma, v, 1)
+          contrib = sigma_v / sigma_w * (1.0 + delta_w)
+          Map.update(d, v, contrib, &(&1 + contrib))
+        end)
+
+      # Undirected projection: each unordered pair is counted twice, so half
+      # of `delta[w]` is added to `scores[w]`. Leaves have `delta[w] == 0.0`
+      # and correctly receive 0 centrality.
+      scores =
+        if w != source do
+          Map.update(scores, w, delta_w / 2.0, &(&1 + delta_w / 2.0))
+        else
+          scores
+        end
+
       {delta, scores}
     end)
     |> elem(1)
   end
 
-  defp credit(node, source, delta, scores, preds, _order) do
-    predecessors = Map.get(preds, node, [])
-    paths = length(predecessors)
-
-    cond do
-      node == source or predecessors == [] ->
-        {delta, scores}
-
-      true ->
-        share = (1.0 + Map.get(delta, node, 0.0)) / paths
-
-        delta =
-          Enum.reduce(predecessors, delta, fn pred, d ->
-            Map.update(d, pred, share, &(&1 + share))
-          end)
-
-        # Undirected projection: each unordered pair is counted twice, so half
-        # the accumulated dependency is the pair's contribution.
-        scores = Map.update(scores, node, share / 2, &(&1 + share / 2))
-        {delta, scores}
-    end
-  end
-
-  # Breadth-first search recording visit order and predecessors on shortest
-  # paths.
   defp bfs(adjacency, source) do
-    do_bfs(adjacency, [source], MapSet.new([source]), [source], %{})
+    do_bfs(adjacency, [source], %{source => 0}, %{source => 1}, %{}, [])
   end
 
-  defp do_bfs(_adjacency, [], _seen, order, preds), do: {Enum.reverse(order), preds}
+  defp do_bfs(_adjacency, [], _dist, sigma, preds, order) do
+    {Enum.reverse(order), preds, sigma}
+  end
 
-  defp do_bfs(adjacency, frontier, seen, order, preds) do
-    {next, seen, order, preds} =
-      Enum.reduce(frontier, {[], seen, order, preds}, fn node, {nxt, sn, ord, pr} ->
-        neighbours = adjacency |> Map.get(node, %{}) |> Map.keys() |> Enum.sort()
+  defp do_bfs(adjacency, frontier, dist, sigma, preds, order) do
+    {next, dist, sigma, preds, order} =
+      Enum.reduce(frontier, {[], dist, sigma, preds, order}, fn v, {nxt, d, s, p, ord} ->
+        ord = [v | ord]
+        dv = Map.fetch!(d, v)
+        sv = Map.fetch!(s, v)
+        neighbours = adjacency |> Map.get(v, %{}) |> Map.keys() |> Enum.sort()
 
-        Enum.reduce(neighbours, {nxt, sn, ord, pr}, fn neighbour, {n2, s2, o2, p2} ->
-          if MapSet.member?(s2, neighbour) do
-            {n2, s2, o2, p2}
-          else
-            {[neighbour | n2], MapSet.put(s2, neighbour), [neighbour | o2],
-             Map.update(p2, neighbour, [node], &[node | &1])}
+        Enum.reduce(neighbours, {nxt, d, s, p, ord}, fn w, {n2, d2, s2, p2, o2} ->
+          case Map.get(d2, w) do
+            nil ->
+              {[w | n2], Map.put(d2, w, dv + 1), Map.put(s2, w, sv),
+               Map.update(p2, w, [v], &[v | &1]), o2}
+
+            dw when dw == dv + 1 ->
+              {n2, d2, Map.update!(s2, w, &(&1 + sv)), Map.update(p2, w, [v], &[v | &1]), o2}
+
+            _ ->
+              {n2, d2, s2, p2, o2}
           end
         end)
       end)
 
-    do_bfs(adjacency, Enum.reverse(next), seen, order, preds)
+    do_bfs(adjacency, Enum.reverse(next), dist, sigma, preds, order)
   end
 
   defp normalise(scores) when map_size(scores) == 0, do: %{}

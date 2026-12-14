@@ -74,8 +74,16 @@ defmodule AmicApi.Suggestions do
   # out entirely rather than penalising everyone equally.
   defp instance_health(opts) do
     case Keyword.get(opts, :instance_health) do
-      nil -> AmicStore.InstanceHealth.scores()
-      health -> health
+      nil ->
+        case AmicApi.GraphCache.fetch(:instance_health, fn ->
+               {:ok, AmicStore.InstanceHealth.scores()}
+             end) do
+          {:ok, scores} -> scores
+          _ -> %{}
+        end
+
+      health ->
+        health
     end
   end
 
