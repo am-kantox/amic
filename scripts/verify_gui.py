@@ -45,8 +45,13 @@ sys.path.insert(0, HERE)
 
 import analyze_screenshot  # noqa: E402
 import verify_graph_render  # noqa: E402
+import visual_diff  # noqa: E402
 
 BROWSERS = ["chromium", "chromium-browser", "google-chrome", "firefox"]
+
+# Committed baselines. Regenerated deliberately, never automatically: an
+# auto-updating baseline is a test that always passes.
+BASELINE_DIR = os.path.join(HERE, "..", "test", "gui_baseline")
 
 
 def find_browser() -> str | None:
@@ -164,6 +169,31 @@ def fetch(url: str) -> str:
         return response.read().decode("utf-8")
 
 
+def compare_to_baseline(shot: str, name: str, args) -> int:
+    """Compare a screenshot to its committed baseline.
+
+    Returns 0 when it matches or the baseline was updated, 1 when it differs.
+    A missing baseline is not a failure: the first run on a new platform has
+    nothing to compare against, and failing there would block every new
+    contributor. It is reported loudly instead.
+    """
+    baseline = os.path.join(args.baseline_dir, name)
+
+    if args.update_baseline:
+        os.makedirs(args.baseline_dir, exist_ok=True)
+        with open(shot, "rb") as src, open(baseline, "wb") as dst:
+            dst.write(src.read())
+        print(f"  baseline updated: {baseline}")
+        return 0
+
+    if not os.path.exists(baseline):
+        print(f"  no baseline for {name} — run with --update-baseline to create one")
+        return 0
+
+    diff_out = os.path.join(args.out, "diff-" + name)
+    return visual_diff.main([shot, baseline, "--diff-out", diff_out])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify the Amic GUI renders.")
     parser.add_argument("--url", default="http://localhost:4000")
@@ -171,6 +201,16 @@ def main() -> int:
     parser.add_argument("--work-dir", help="writable dir the browser can reach")
     parser.add_argument("--size", default="1280,1800")
     parser.add_argument("--graph-view", help="JSON file with an AmicApi.GraphView payload")
+    parser.add_argument(
+        "--baseline-dir",
+        default=BASELINE_DIR,
+        help="directory holding the committed baseline images",
+    )
+    parser.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="overwrite the baselines with this run's screenshots",
+    )
     args = parser.parse_args()
 
     work_dir = args.work_dir or args.out
@@ -200,6 +240,7 @@ def main() -> int:
     if page_shot:
         print("\n--- page render ---")
         failures += analyze_screenshot.main(page_shot)
+        failures += compare_to_baseline(page_shot, "gui.png", args)
     else:
         print("could not screenshot the page", file=sys.stderr)
         failures += 1
@@ -228,6 +269,7 @@ def main() -> int:
         if graph_shot:
             print("\n--- graph render ---")
             failures += verify_graph_render.main(graph_shot)
+            failures += compare_to_baseline(graph_shot, "graph.png", args)
         else:
             print("could not screenshot the graph", file=sys.stderr)
             failures += 1
