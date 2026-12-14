@@ -10,6 +10,12 @@ Usage:
 
 Exits 0 when the page looks rendered, 1 when it looks blank or broken, 2 on bad
 usage.
+
+## Supported PNG shapes
+
+Bit depth 8 with colour type 2 (RGB) or 6 (RGBA). Firefox emits RGBA; Chromium
+emits RGB — discovered when CI failed with "unsupported PNG: colour type 2".
+Both are normalised to a 4-byte RGBA buffer so the analysis is shape-agnostic.
 """
 
 import struct
@@ -17,6 +23,9 @@ import sys
 import zlib
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+COLOUR_TYPE_RGB = 2
+COLOUR_TYPE_RGBA = 6
 
 # The page's own palette, from `AmicApi.Web.Page`.
 BACKGROUND = (11, 13, 16)   # --bg   #0b0d10
@@ -34,11 +43,10 @@ class PngError(Exception):
 
 
 def load_png(path: str) -> tuple[int, int, bytearray]:
-    """Decode an 8-bit RGBA PNG into raw RGB bytes.
+    """Decode an 8-bit PNG into a flat RGBA buffer.
 
-    Returns ``(width, height, pixels)`` where ``pixels`` is a flat RGBA buffer.
-    Only colour type 6 (RGBA) at bit depth 8 is supported, which is what a
-    Firefox screenshot produces.
+    Returns ``(width, height, pixels)``. RGB input is expanded to RGBA with an
+    opaque alpha channel so callers always see the same layout.
     """
     with open(path, "rb") as handle:
         data = handle.read()
@@ -64,14 +72,14 @@ def load_png(path: str) -> tuple[int, int, bytearray]:
         elif kind == b"IEND":
             break
 
-    if bit_depth != 8 or colour_type != 6:
+    if bit_depth != 8 or colour_type not in (COLOUR_TYPE_RGB, COLOUR_TYPE_RGBA):
         raise PngError(f"unsupported PNG: bit depth {bit_depth}, colour type {colour_type}")
 
+    source_bpp = 3 if colour_type == COLOUR_TYPE_RGB else 4
     raw = zlib.decompress(idat)
 
-    bpp = 4
-    stride = width * bpp
-    out = bytearray(height * stride)
+    stride = width * source_bpp
+    decoded = bytearray(height * stride)
     prev = bytearray(stride)
 
     src = 0
@@ -82,29 +90,38 @@ def load_png(path: str) -> tuple[int, int, bytearray]:
         src += stride
 
         if filter_type == 1:
-            for i in range(bpp, stride):
-                line[i] = (line[i] + line[i - bpp]) & 0xFF
+            for i in range(source_bpp, stride):
+                line[i] = (line[i] + line[i - source_bpp]) & 0xFF
         elif filter_type == 2:
             for i in range(stride):
                 line[i] = (line[i] + prev[i]) & 0xFF
         elif filter_type == 3:
             for i in range(stride):
-                left = line[i - bpp] if i >= bpp else 0
+                left = line[i - source_bpp] if i >= source_bpp else 0
                 line[i] = (line[i] + ((left + prev[i]) >> 1)) & 0xFF
         elif filter_type == 4:
             for i in range(stride):
-                a = line[i - bpp] if i >= bpp else 0
+                a = line[i - source_bpp] if i >= source_bpp else 0
                 b = prev[i]
-                c = prev[i - bpp] if i >= bpp else 0
+                c = prev[i - source_bpp] if i >= source_bpp else 0
                 p = a + b - c
                 pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
                 predictor = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
                 line[i] = (line[i] + predictor) & 0xFF
 
-        out[y * stride : (y + 1) * stride] = line
+        decoded[y * stride : (y + 1) * stride] = line
         prev = line
 
-    return width, height, out
+    if source_bpp == 4:
+        return width, height, decoded
+
+    # Expand RGB to RGBA so callers index every pixel the same way.
+    rgba = bytearray(width * height * 4)
+    for i in range(width * height):
+        rgba[i * 4 : i * 4 + 3] = decoded[i * 3 : i * 3 + 3]
+        rgba[i * 4 + 3] = 0xFF
+
+    return width, height, rgba
 
 
 def main(path: str) -> int:
