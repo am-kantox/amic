@@ -76,6 +76,23 @@ defmodule AmicApi.Router do
     send_json(conn, 200, %{"status" => "ok", "service" => "amic"})
   end
 
+  get "/ready" do
+    ready =
+      try do
+        match?({:ok, _}, Ecto.Adapters.SQL.query(AmicStore.Repo, "SELECT 1", [], timeout: 2_000))
+      rescue
+        _ -> false
+      catch
+        :exit, _ -> false
+      end
+
+    if ready do
+      send_json(conn, 200, %{"status" => "ok", "service" => "amic"})
+    else
+      send_json(conn, 503, %{"status" => "unavailable", "service" => "amic"})
+    end
+  end
+
   # Actor lookup for the GUI: turn a handle into an ActivityPub id.
   #
   # Unauthenticated on purpose — it returns only what is already public in the

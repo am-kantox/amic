@@ -18,6 +18,39 @@ env:
   AMIC_DB_HOST: localhost
 
 jobs:
+  release:
+    name: Production release smoke test
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: amic_release_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MIX_ENV: prod
+      AMIC_DB_NAME: amic_release_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+      - name: Build and smoke-test the production release
+        run: |
+          mix deps.get --only prod
+          mix compile --warnings-as-errors
+          mix release amic --overwrite
+          sh ops/scripts/smoke-release.sh
+
   test:
     name: Test and benchmark
     runs-on: ubuntu-latest
@@ -66,11 +99,16 @@ jobs:
         run: |
           mix ecto.create
           mix ecto.migrate
-          MIX_ENV=test mix ecto.create
-          MIX_ENV=test mix ecto.migrate
+          MIX_ENV="test" mix ecto.create
+          MIX_ENV="test" mix ecto.migrate
 
       - name: Run tests
         run: mix test
+
+      - name: Validate deployment tooling
+        run: |
+          shellcheck ops/scripts/*.sh rel/overlays/bin/server rel/overlays/bin/migrate
+          python3 -m unittest discover -s test -p '*_test.py' -v
 
       - name: Validate the FEP examples
         run: mix run --no-start scripts/check_spec.exs
@@ -289,8 +327,8 @@ jobs:
 
       - name: Set up the test database
         run: |
-          MIX_ENV=test mix ecto.create
-          MIX_ENV=test mix ecto.migrate
+          MIX_ENV="test" mix ecto.create
+          MIX_ENV="test" mix ecto.migrate
 
       - name: Run the NIF equivalence tests
         run: mix test --include nif

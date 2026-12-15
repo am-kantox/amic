@@ -321,6 +321,8 @@ defmodule AmicActivitypub.Client do
   """
   @spec get_json(String.t(), keyword()) :: {:ok, term()} | {:error, term()}
   def get_json(url, opts \\ []) do
+    opts = AmicActivitypub.Signing.merge(opts)
+
     with {:ok, headers} <- request_headers(url, opts),
          {:ok, response} <- do_get(url, headers, opts) do
       decode(response)
@@ -430,7 +432,7 @@ defmodule AmicActivitypub.Client do
 
         headers =
           Map.merge(base, %{
-            "host" => uri.host,
+            "host" => if(uri.port in [80, 443], do: uri.host, else: "#{uri.host}:#{uri.port}"),
             "date" => http_date(),
             "digest" => Signature.digest("")
           })

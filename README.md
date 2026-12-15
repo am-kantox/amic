@@ -9,6 +9,164 @@ subscriptions, shared subject matter, and conversations, and answers:
 
 See [`docs/PLAN.md`](docs/PLAN.md) for the full design and phase breakdown.
 
+## Production deployment
+
+Production is **https://amic.oeditus.com**, on the existing `oeditus.com`
+Ubuntu 24.04 x86_64 host. nginx terminates HTTPS and proxies to
+`127.0.0.1:4000`. Amic runs as the separate `amic` system user, with its own
+`amic_prod` PostgreSQL database. Other sites and their databases are independent.
+
+### DNS and one-time provisioning
+
+In the existing Route 53 **public hosted zone** for `oeditus.com`, create an
+`A` record for `amic.oeditus.com` pointing to `44.252.183.238`, TTL 300.
+Use a stable/Elastic IP for the host; no IPv6 record is needed without working
+IPv6 routing. Do not create another hosted zone for this subdomain.
+
+Upload `ops/` and `systemd/` to an administrator-owned directory on the host,
+preserving their relative layout, then run `sudo sh ops/scripts/provision-host.sh`
+there. The host needs PostgreSQL, nginx, Certbot, Python 3, OpenSSL, curl, tar,
+and `flock` (util-linux). The script creates:
+
+- A non-login `amic` runtime account and restricted `amic` database role.
+- `/opt/amic/releases` and `/opt/amic/incoming`, writable by the existing
+  `oeditus` deployment account.
+- `/etc/amic/env` and `/etc/amic/actor.pem`, readable only by root and the
+  runtime group. Passwords and the 3072-bit RSA key are generated on the host,
+  never in GitHub Actions.
+- `amic.service`, with migrations before startup, bounded BEAM schedulers,
+  disabled Erlang distribution, loopback-only HTTP, and private-network/EC2
+  metadata egress restrictions. Local PostgreSQL and DNS remain reachable.
+- Permission for `oeditus` to restart or stop **Amic**, in addition to its
+  pre-existing Yoke Cloud restart permission; no new general sudo permission.
+- A daily `amic-backup.timer`, described below.
+
+Provisioning does not start the application or configure nginx. It refuses to
+overwrite an existing database identity and preserves existing runtime secrets.
+If a configured deployment loses its signing key, restore the key from backup;
+reprovisioning deliberately does not silently generate a replacement.
+
+### nginx and certificates
+
+Install `ops/nginx/amic-http.conf` as
+`/etc/nginx/sites-available/amic.conf`, enable it with a symlink under
+`sites-enabled`, and create `/var/www/letsencrypt`. This bootstrap virtual host
+serves ACME challenges and returns 503 elsewhere. Verify `sudo nginx -t` before
+reloading nginx. Do not replace the existing Oeditus virtual host.
+
+Once public DNS resolves, issue the dedicated certificate:
+
+```sh
+sudo certbot certonly --webroot -w /var/www/letsencrypt \
+  -d amic.oeditus.com --cert-name amic.oeditus.com \
+  --deploy-hook "/usr/sbin/nginx -t && /usr/bin/systemctl reload nginx"
+```
+
+Then replace only the Amic virtual-host file with `ops/nginx/amic.conf`, test,
+and reload nginx. `certbot.timer` renews the certificate; validate with
+`sudo certbot renew --cert-name amic.oeditus.com --dry-run --run-deploy-hooks`.
+The proxy preserves signed paths, query strings, Host, Date, Digest, and
+Signature headers and does not cache API responses.
+
+### Persistent federation identity
+
+`AMIC_ACTOR_ID=https://amic.oeditus.com/actor` and
+`AMIC_PRIVATE_KEY_PATH=/etc/amic/actor.pem` are set in `/etc/amic/env`.
+Production refuses missing credentials, invalid actor URLs, and unreadable or
+invalid RSA keys. The public key is derived from that private key at startup
+and advertised at `/actor` as
+`https://amic.oeditus.com/actor#main-key`.
+
+Background crawls and actor/key fetches automatically sign with the deployment
+identity, as do inbox deliveries. Explicit client signing options remain
+available; `private_key: nil` deliberately makes an unsigned GET. A missing
+configured key fails rather than falling back to unsigned traffic.
+
+Keep the signing key outside releases and retain it across every redeployment.
+The public identity is also discoverable as `acct:amic@amic.oeditus.com`.
+Public HTTPS and key discovery are prerequisites for strict Mastodon servers,
+not a guarantee of access: instance policy, robots rules, and budgets still
+apply.
+
+### Continuous deployment
+
+`.github/workflows/deploy.yml` runs after a successful **push** CI run on
+`main`. It deploys only the current `main` SHA, and checks that the latest push
+CI run for that exact SHA succeeded. PR code and superseded commits cannot be
+deployed. Manual dispatch has the same CI/revision requirements.
+
+The `production` GitHub environment permits only `main` and contains:
+
+- `DEPLOY_SSH_HOST`: `oeditus.com`
+- `DEPLOY_SSH_USER`: `oeditus`
+- `DEPLOY_SSH_PRIVATE_KEY`: dedicated deployment identity
+- `DEPLOY_SSH_KNOWN_HOSTS`: pinned host key obtained over trusted administrator SSH
+
+The operator's identity files are `~/.ssh/amic-github-actions` and
+`~/.ssh/amic-github-actions.known_hosts`. The public key is installed with SSH
+`restrict` (no PTY/forwarding). This is still the existing shared deployment
+account, not a forced-command/app-isolated SSH account. Runtime files are not
+directly readable by it. Upload secrets with `gh secret set --repo
+am-kantox/amic --env production NAME` through protected stdin, never inline.
+
+CI builds on Ubuntu 24.04 with OTP 29 / Elixir 1.20 and runs the production
+release smoke test against PostgreSQL 16, matching the host's database major.
+The optional Rust NIF is not built for production; the pure-Elixir engine is
+used.
+
+Each deployment uploads an immutable release directory identified by the
+tested SHA, run ID, and attempt. `ops/scripts/deploy-release.sh` takes a
+host-side lock, atomically switches `/opt/amic/current`, restarts systemd,
+and waits for database readiness at `/ready`. Startup/readiness failures
+restore the previous code release. A failed first deployment is stopped for
+operator diagnosis. Five recent releases plus the rollback target are retained.
+**Database migrations are not rolled back:** keep them backward-compatible
+and back up before destructive changes.
+
+The initial production release was installed manually from a locally tested
+Ubuntu 24.04 build. Automatic deployment becomes active only when these
+repository changes are committed and pushed; provisioning GitHub secrets alone
+does not publish workflows.
+
+### Operations, backups, and rollback
+
+```sh
+sudo systemctl status amic --no-pager
+sudo journalctl -u amic -n 100 --no-pager
+curl --fail https://amic.oeditus.com/health
+curl --fail https://amic.oeditus.com/ready
+curl --fail https://amic.oeditus.com/actor
+sudo systemctl start amic-backup.service
+sudo systemctl list-timers amic-backup.timer --no-pager
+```
+
+`/health` reports HTTP liveness; `/ready` also queries PostgreSQL.
+`amic-backup.timer` runs daily at approximately 04:30 UTC. Root-only
+`/var/backups/amic/<UTC timestamp>/` directories contain a custom-format
+database dump, the protected runtime configuration/signing key archive, and
+the current release path. Backups are written to a temporary directory before
+being published; local copies older than 30 days are pruned. **These backups
+contain secrets. Replicate them to protected off-host storage separately**;
+local backups do not protect against loss of the server.
+
+To roll code back manually, atomically repoint `/opt/amic/current` to a known
+retained release, restart `amic`, and check `/ready`. Do not run an old release
+against an incompatible newer database schema. Full recovery requires stopping
+Amic, restoring the database with `pg_restore` as its owner, and restoring the
+matching `/etc/amic` files with root ownership, `amic` group, directory mode
+0750 and file mode 0640 before restarting. Never restore over other databases.
+
+The nginx configuration before initial setup was saved under
+`/var/backups/amic-bootstrap-20261215/`. Release code is stored separately in
+`/opt/amic/releases`; keep repository history and workflow artifacts available
+for rebuilding it.
+
+Validate deployment tooling with `shellcheck ops/scripts/*.sh
+rel/overlays/bin/server rel/overlays/bin/migrate` and
+`python3 -m unittest discover -s test -p '*_test.py' -v`. To smoke-test a built
+release, provide an **empty disposable** database through `AMIC_DB_*` and run
+`sh ops/scripts/smoke-release.sh`; never point this test at production.
+
 ---
 
 ## Status

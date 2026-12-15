@@ -1,0 +1,126 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    environment: production
+    env:
+      MIX_ENV: prod
+      DEPLOY_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_SSH_USER }}
+    steps:
+      - name: Resolve the tested main revision
+        id: revision
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const {data: branch} = await github.rest.repos.getBranch({owner, repo, branch: "main"});
+            const sha = context.eventName === "workflow_run"
+              ? context.payload.workflow_run.head_sha : context.sha;
+            if (sha !== branch.commit.sha) {
+              core.setFailed("Only the current main revision may be deployed.");
+              return;
+            }
+            const {data} = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: "ci.yml", branch: "main",
+              event: "push", head_sha: sha, per_page: 1
+            });
+            const run = data.workflow_runs[0];
+            if (!run || run.status !== "completed" || run.conclusion !== "success") {
+              core.setFailed("The latest push CI run for this revision must pass before deployment.");
+              return;
+            }
+            core.setOutput("sha", sha);
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.revision.outputs.sha }}
+          persist-credentials: false
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: amic-prod-ubuntu24-otp29-elixir120-${{ hashFiles('mix.lock') }}
+
+      - name: Build the release
+        run: |
+          mix deps.get --only prod
+          mix compile --warnings-as-errors
+          mix release amic --overwrite
+          tar -czf "$RUNNER_TEMP/amic-release.tar.gz" -C _build/prod/rel/amic .
+
+      - name: Configure pinned SSH credentials
+        env:
+          DEPLOY_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          test -n "$DEPLOY_HOST"
+          test -n "$DEPLOY_USER"
+          test -n "$DEPLOY_PRIVATE_KEY"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_PRIVATE_KEY" > "$RUNNER_TEMP/amic-deploy-key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/amic-known-hosts"
+          printf '%s\n' \
+            'Host production' \
+            "  HostName $DEPLOY_HOST" \
+            "  User $DEPLOY_USER" \
+            "  IdentityFile $RUNNER_TEMP/amic-deploy-key" \
+            "  UserKnownHostsFile $RUNNER_TEMP/amic-known-hosts" \
+            '  StrictHostKeyChecking yes' \
+            '  IdentitiesOnly yes' \
+            '  BatchMode yes' \
+            '  ConnectTimeout 15' > "$RUNNER_TEMP/amic-ssh-config"
+
+      - name: Upload and activate the tested release
+        env:
+          RELEASE_ID: ${{ steps.revision.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          ssh -F "$RUNNER_TEMP/amic-ssh-config" production \
+            "umask 077; mkdir -m 700 /opt/amic/incoming/$RELEASE_ID"
+          scp -F "$RUNNER_TEMP/amic-ssh-config" \
+            "$RUNNER_TEMP/amic-release.tar.gz" ops/scripts/deploy-release.sh \
+            "production:/opt/amic/incoming/$RELEASE_ID/"
+          ssh -F "$RUNNER_TEMP/amic-ssh-config" production \
+            "sh /opt/amic/incoming/$RELEASE_ID/deploy-release.sh $RELEASE_ID"
+
+      - name: Verify public HTTPS
+        run: |
+          curl --fail --silent --show-error --retry 3 \
+            --connect-timeout 5 --max-time 15 https://amic.oeditus.com/ready
+          curl --fail --silent --show-error \
+            --connect-timeout 5 --max-time 15 https://amic.oeditus.com/actor \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); a="https://amic.oeditus.com/actor"; assert d["id"] == a and d["publicKey"]["id"] == a+"#main-key" and d["publicKey"]["owner"] == a'
+
+      - name: Remove runner credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/amic-deploy-key" "$RUNNER_TEMP/amic-known-hosts" "$RUNNER_TEMP/amic-ssh-config"

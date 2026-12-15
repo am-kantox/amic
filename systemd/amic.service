@@ -1,0 +1,42 @@
+[Unit]
+Description=Amic federated subscription suggestions
+Wants=network-online.target postgresql.service
+After=network-online.target postgresql.service
+
+[Service]
+Type=exec
+User=amic
+Group=amic
+WorkingDirectory=/opt/amic/current
+EnvironmentFile=/etc/amic/env
+Environment=RELEASE_DISTRIBUTION=none
+Environment="ERL_FLAGS=+S 2:2 +SDcpu 1 +SDio 1"
+Environment=RELEASE_TMP=/run/amic
+Environment=ERL_CRASH_DUMP=/var/lib/amic/erl_crash.dump
+RuntimeDirectory=amic
+StateDirectory=amic
+UMask=0077
+ExecStartPre=/opt/amic/current/bin/migrate
+ExecStart=/opt/amic/current/bin/server
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=120
+TimeoutStopSec=45
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+# Prevent crawled URLs/redirects from reaching EC2 metadata or private networks.
+# Loopback is required for PostgreSQL and the local readiness probe.
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16
+IPAddressDeny=fc00::/7 fe80::/10
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

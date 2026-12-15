@@ -23,7 +23,10 @@ defmodule AmicApi.Application do
     if Application.get_env(:amic_api, :start_server, true) do
       [
         {Bandit,
-         plug: AmicApi.Router, scheme: :http, port: Application.get_env(:amic_api, :port, 4000)}
+         plug: AmicApi.Router,
+         scheme: :http,
+         ip: Application.get_env(:amic_api, :ip, {0, 0, 0, 0}),
+         port: Application.get_env(:amic_api, :port, 4000)}
       ]
     else
       []

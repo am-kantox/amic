@@ -27,12 +27,34 @@ parse_float = fn env_var, default ->
 end
 
 if config_env() != :test do
+  required = fn name ->
+    case System.get_env(name) do
+      value when is_binary(value) and value != "" -> value
+      _ -> raise "#{name} must be configured in production"
+    end
+  end
+
+  production = config_env() == :prod
+
   config :amic_store, AmicStore.Repo,
-    database: System.get_env("AMIC_DB_NAME", "amic_dev"),
-    username: System.get_env("AMIC_DB_USER", "postgres"),
-    password: System.get_env("AMIC_DB_PASS", "postgres"),
+    database:
+      if(production,
+        do: required.("AMIC_DB_NAME"),
+        else: System.get_env("AMIC_DB_NAME", "amic_dev")
+      ),
+    username:
+      if(production,
+        do: required.("AMIC_DB_USER"),
+        else: System.get_env("AMIC_DB_USER", "postgres")
+      ),
+    password:
+      if(production,
+        do: required.("AMIC_DB_PASS"),
+        else: System.get_env("AMIC_DB_PASS", "postgres")
+      ),
     hostname: System.get_env("AMIC_DB_HOST", "localhost"),
-    port: parse_int.("AMIC_DB_PORT", 5432)
+    port: parse_int.("AMIC_DB_PORT", 5432),
+    pool_size: parse_int.("AMIC_DB_POOL_SIZE", 5)
 
   config :amic_crawl,
     rate_limit_per_host: parse_float.("AMIC_RATE_PER_HOST", 1.0),
@@ -43,7 +65,59 @@ if config_env() != :test do
     robots_failure_ttl_seconds: parse_int.("AMIC_ROBOTS_FAILURE_TTL", 300),
     default_daily_limit: parse_int.("AMIC_DAILY_LIMIT", 500)
 
+  actor_id =
+    if production,
+      do: required.("AMIC_ACTOR_ID"),
+      else: System.get_env("AMIC_ACTOR_ID", "https://amic.example/actor")
+
+  if production do
+    case URI.parse(actor_id) do
+      %URI{scheme: "https", host: host, path: "/actor", query: nil, fragment: nil, userinfo: nil}
+      when is_binary(host) and host != "" and host != "amic.example" ->
+        :ok
+
+      _ ->
+        raise "AMIC_ACTOR_ID must be a public HTTPS URL ending in /actor"
+    end
+  end
+
   config :amic_api,
+    ip: if(production, do: {127, 0, 0, 1}, else: {0, 0, 0, 0}),
     port: parse_int.("AMIC_PORT", 4000),
-    aggregator_id: System.get_env("AMIC_ACTOR_ID", "https://amic.example/actor")
+    aggregator_id: actor_id
+
+  key_path =
+    if production,
+      do: required.("AMIC_PRIVATE_KEY_PATH"),
+      else: System.get_env("AMIC_PRIVATE_KEY_PATH")
+
+  if key_path do
+    # Validate once at boot, derive the advertised key from the signing key,
+    # and never include PEM data in an exception or log message.
+    public_pem =
+      try do
+        [entry] = key_path |> File.read!() |> :public_key.pem_decode()
+
+        {:RSAPrivateKey, _, modulus, exponent, _, _, _, _, _, _, _} =
+          :public_key.pem_entry_decode(entry)
+
+        true = bit_size(:binary.encode_unsigned(modulus)) >= 2048
+
+        :public_key.pem_encode([
+          :public_key.pem_entry_encode(:SubjectPublicKeyInfo, {:RSAPublicKey, modulus, exponent})
+        ])
+      rescue
+        _ ->
+          raise "AMIC_PRIVATE_KEY_PATH must reference a readable, unencrypted RSA key (2048+ bits)"
+      end
+
+    config :amic_activitypub, :signing,
+      private_key_path: key_path,
+      key_id: actor_id <> "#main-key"
+
+    config :amic_api,
+      private_key_path: key_path,
+      public_key_pem: public_pem,
+      key_id: actor_id <> "#main-key"
+  end
 end

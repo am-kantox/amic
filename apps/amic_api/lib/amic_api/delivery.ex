@@ -207,7 +207,7 @@ defmodule AmicApi.Delivery do
         nil
 
       path ->
-        if File.exists?(path), do: File.read!(path), else: nil
+        File.read!(path)
     end
   end
 

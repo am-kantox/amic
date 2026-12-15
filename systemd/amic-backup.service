@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up Amic database and persistent signing identity
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/amic-backup
+UMask=0077
+Nice=10
+IOSchedulingClass=idle

@@ -27,6 +27,14 @@ defmodule AmicApi.RouterTest do
     %{private_pem: private_pem, public_pem: public_pem}
   end
 
+  describe "GET /ready" do
+    test "returns ok when the database can be queried" do
+      conn = get_json("/ready")
+      assert conn.status == 200
+      assert body(conn)["status"] == "ok"
+    end
+  end
+
   setup %{public_pem: public_pem} do
     KeyCache.clear()
     # The suggestion cache would otherwise serve a previous test's answer, which
