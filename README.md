@@ -1080,7 +1080,7 @@ rejected with `429` and a `retry-after` header:
 ```
 HTTP/1.1 429 Too Many Requests
 retry-after: 3598
-{"error":"rate_limited","message":"This graph was requested recently. Try again in 3598 seconds."}
+{"error":"rate_limited","message":"This graph was requested recently. Try again in 1 hour."}
 ```
 
 Rejected rather than queued: a caller who asks twice in a minute wants an answer

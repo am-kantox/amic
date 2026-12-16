@@ -59,6 +59,7 @@ defmodule AmicApi.Web.Page do
       --accent: #4f9cf9;
       --accent-dim: #1f3a5f;
       --good: #3fb950;
+      --followed: #f0883e;
       --warn: #d29922;
       --bad: #f85149;
       --radius: 10px;
@@ -362,14 +363,13 @@ defmodule AmicApi.Web.Page do
         html += '<div class="stat"><div class="n">' + suggestions.length + '</div><div class="l">suggestions</div></div>';
         html += '</div>';
 
-        if (data.note) {
-          html += '<div class="note-banner">' + esc(data.note) + '</div>';
-        }
-
         if (suggestions.length === 0) {
-          html += '<div class="empty"><strong>No suggestions</strong>' +
-                  'This neighbourhood is too small to rank, or everyone is already followed.</div>';
+          var emptyMsg = data.note || 'This neighbourhood is too small to rank, or everyone is already followed.';
+          html += '<div class="empty"><strong>No suggestions</strong>' + esc(emptyMsg) + '</div>';
         } else {
+          if (data.note) {
+            html += '<div class="note-banner">' + esc(data.note) + '</div>';
+          }
           var max = Math.max.apply(null, suggestions.map(function (s) { return Math.abs(s.confidence) || 0; })) || 1;
 
           suggestions.forEach(function (s, i) {
@@ -393,6 +393,7 @@ defmodule AmicApi.Web.Page do
         html += '<h2 style="margin-top:26px">Graph</h2>';
         html += '<div class="graph-legend">' +
                 '<span><i style="background:var(--accent)"></i>Seed</span>' +
+                '<span><i style="background:var(--followed)"></i>Followed</span>' +
                 '<span><i style="background:var(--good)"></i>Suggested</span>' +
                 '<span><i style="background:var(--node)"></i>Neighbour</span>' +
                 '</div>';
@@ -428,6 +429,14 @@ defmodule AmicApi.Web.Page do
 
         var suggSet = {};
         (data.suggestions || []).forEach(function (s, idxS) { suggSet[s.actor] = idxS + 1; });
+
+        var followedSet = {};
+        nodes.forEach(function (n) { if (n.followed) { followedSet[n.id] = true; } });
+        edges.forEach(function (e) {
+          if (e.from === data.personOfInterest && e.to !== data.personOfInterest) {
+            followedSet[e.to] = true;
+          }
+        });
 
         var W = svg.parentNode.clientWidth || 720;
         var H = 500;
@@ -537,9 +546,14 @@ defmodule AmicApi.Web.Page do
 
         pts.forEach(function (p) {
           var isSugg = !!suggSet[p.n.id];
-          var r = p.n.seed ? 11 : (isSugg ? 7.5 : 5);
-          var fill = p.n.seed ? 'var(--accent)' : (isSugg ? 'var(--good)' : 'var(--node)');
-          var stroke = p.n.seed ? ' stroke="#ffffff" stroke-width="2"' : (isSugg ? ' stroke="#0b0d10" stroke-width="1.5"' : '');
+          var isFollowed = !p.n.seed && !!followedSet[p.n.id];
+          var r = p.n.seed ? 11 : (isSugg ? 7.5 : (isFollowed ? 6.5 : 5));
+          var fill = p.n.seed
+            ? 'var(--accent)'
+            : (isFollowed ? 'var(--followed)' : (isSugg ? 'var(--good)' : 'var(--node)'));
+          var stroke = p.n.seed
+            ? ' stroke="#ffffff" stroke-width="2"'
+            : ((isSugg || isFollowed) ? ' stroke="#0b0d10" stroke-width="1.5"' : '');
           parts.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r +
             '" fill="' + fill + '"' + stroke + '><title>' + esc(p.n.id) + '</title></circle>');
 

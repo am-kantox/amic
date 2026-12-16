@@ -69,4 +69,36 @@ defmodule AmicApi.PublicGraphTest do
     assert fan.ap_id in actors
     refute opted_out.ap_id in actors
   end
+
+  test "queues first-circle direct neighbours and sets note when no suggestions exist" do
+    seed = insert_actor("https://a.example/users/seed")
+    friend1 = insert_actor("https://b.example/users/friend1")
+    friend2 = insert_actor("https://c.example/users/friend2")
+
+    follow(seed, friend1)
+    follow(seed, friend2)
+
+    parent = self()
+
+    enqueuer = fn url ->
+      send(parent, {:queued_neighbor, url})
+      {:queued, url}
+    end
+
+    {:ok, payload} = PublicGraph.build(seed.ap_id, limit: 10, enqueue: enqueuer)
+
+    assert payload["suggestions"] == []
+
+    assert payload["note"] ==
+             "The neighbourhood is too small, but we started to crawl the first circle."
+
+    assert_received {:queued_neighbor, "https://b.example/users/friend1"}
+    assert_received {:queued_neighbor, "https://c.example/users/friend2"}
+
+    # Direct neighbours are marked as followed in the nodes payload.
+    by_id = Map.new(payload["nodes"], &{&1["id"], &1})
+    assert by_id[friend1.ap_id]["followed"] == true
+    assert by_id[friend2.ap_id]["followed"] == true
+    assert by_id[seed.ap_id]["followed"] == false
+  end
 end

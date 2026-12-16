@@ -961,6 +961,7 @@ defmodule AmicApi.RouterTest do
 
       assert [retry_after] = Plug.Conn.get_resp_header(second, "retry-after")
       assert String.to_integer(retry_after) > 0
+      assert body(second)["message"] =~ ~r/Try again in (1 hour|\d+ minutes)\./
     end
 
     test "different actors are limited independently", %{priv: priv} do

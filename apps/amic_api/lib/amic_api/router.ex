@@ -769,7 +769,7 @@ defmodule AmicApi.Router do
         |> send_error(
           429,
           "rate_limited",
-          "This graph was requested recently. Try again in #{retry_after} seconds."
+          "This graph was requested recently. Try again in #{format_wait(retry_after)}."
         )
 
       :ok ->
@@ -833,6 +833,24 @@ defmodule AmicApi.Router do
   end
 
   defp parse_langs(_), do: []
+
+  defp format_wait(seconds) when is_integer(seconds) and seconds <= 1, do: "1 second"
+  defp format_wait(seconds) when is_integer(seconds) and seconds < 60, do: "#{seconds} seconds"
+
+  defp format_wait(seconds) when is_integer(seconds) and seconds < 3_600 do
+    case ceil(seconds / 60) do
+      1 -> "1 minute"
+      60 -> "1 hour"
+      minutes -> "#{minutes} minutes"
+    end
+  end
+
+  defp format_wait(seconds) when is_integer(seconds) do
+    case ceil(seconds / 3_600) do
+      1 -> "1 hour"
+      hours -> "#{hours} hours"
+    end
+  end
 
   get "/:at_user" do
     case at_user do

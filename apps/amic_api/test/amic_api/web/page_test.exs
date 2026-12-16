@@ -93,6 +93,8 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ "var tempStart"
       assert html =~ "var minX = Infinity"
       assert html =~ "var scale = Math.min"
+      assert html =~ "--followed:"
+      assert html =~ "Followed"
     end
   end
 

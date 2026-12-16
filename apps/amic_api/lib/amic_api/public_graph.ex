@@ -30,12 +30,14 @@ defmodule AmicApi.PublicGraph do
   a flat list is what graph libraries expect.
   """
 
+  alias AmicApi.AutoCrawl
   alias AmicCore.{Graph, Reciprocity, Score, Suggestion}
   alias AmicCore.Rank.Walk
 
   @default_depth 2
   @max_fallback_depth 3
   @default_limit 20
+  @max_first_circle_crawl 20
 
   @doc """
   Build the payload for `ap_id`.
@@ -68,13 +70,13 @@ defmodule AmicApi.PublicGraph do
 
       {:ok, graph} ->
         {graph, sug, note} =
-          resolve_suggestions_with_fallback(graph, ap_id, depth, limit, langs)
+          resolve_suggestions_with_fallback(graph, ap_id, depth, limit, langs, opts)
 
         {:ok, render(graph, ap_id, sug, note, now)}
     end
   end
 
-  defp resolve_suggestions_with_fallback(graph, ap_id, depth, limit, langs) do
+  defp resolve_suggestions_with_fallback(graph, ap_id, depth, limit, langs, opts) do
     case suggestions(graph, ap_id, limit, langs) do
       [_ | _] = found ->
         {graph, found, nil}
@@ -97,12 +99,12 @@ defmodule AmicApi.PublicGraph do
              "Looked deeper (3 hops) to find suggestions in your extended neighbourhood."}
 
           [] ->
-            fallback_without_lang_or_walk(wider_graph, ap_id, limit, langs)
+            fallback_without_lang_or_walk(wider_graph, ap_id, limit, langs, opts)
         end
     end
   end
 
-  defp fallback_without_lang_or_walk(graph, ap_id, limit, langs) do
+  defp fallback_without_lang_or_walk(graph, ap_id, limit, langs, opts) do
     # 2. If a language filter was supplied and crawled actors have no matching
     #    language tags yet, relax the language filter so we still return real
     #    structural suggestions.
@@ -128,9 +130,46 @@ defmodule AmicApi.PublicGraph do
             {graph, found, "Showing accounts that already follow you."}
 
           [] ->
-            {graph, neighbourhood_fallback(graph, ap_id, limit), nil}
+            case neighbourhood_fallback(graph, ap_id, limit) do
+              [_ | _] = found ->
+                {graph, found, nil}
+
+              [] ->
+                queued = enqueue_first_circle(graph, ap_id, opts)
+
+                note =
+                  if queued > 0 do
+                    "The neighbourhood is too small, but we started to crawl the first circle."
+                  else
+                    nil
+                  end
+
+                {graph, [], note}
+            end
         end
     end
+  end
+
+  defp enqueue_first_circle(graph, ap_id, opts) do
+    enqueuer =
+      Keyword.get(opts, :enqueue, fn url ->
+        AutoCrawl.maybe_enqueue(url, max_depth: 1, max_actors: 40)
+      end)
+
+    targets =
+      case Graph.out_neighbours(graph, ap_id, :social) do
+        [_ | _] = out -> out
+        [] -> Graph.in_neighbours(graph, ap_id, :social)
+      end
+      |> Enum.reject(&(&1 == ap_id))
+      |> Enum.uniq()
+      |> Enum.take(@max_first_circle_crawl)
+
+    targets = if targets == [], do: [ap_id], else: targets
+
+    Enum.count(targets, fn url ->
+      match?({:queued, _}, enqueuer.(url))
+    end)
   end
 
   defp reciprocal_fallback(graph, ap_id, limit) do
@@ -204,6 +243,8 @@ defmodule AmicApi.PublicGraph do
   end
 
   defp nodes(graph, visible, ap_id) do
+    followed = MapSet.new(Graph.out_neighbours(graph, ap_id, :social))
+
     graph.actors
     |> Enum.filter(fn {id, _} -> MapSet.member?(visible, id) end)
     |> Enum.sort_by(fn {id, _} -> id end)
@@ -214,7 +255,8 @@ defmodule AmicApi.PublicGraph do
         "host" => actor.host,
         "langs" => actor.langs,
         "topics" => Map.keys(actor.topics) |> Enum.sort(),
-        "seed" => id == ap_id
+        "seed" => id == ap_id,
+        "followed" => MapSet.member?(followed, id)
       }
     end)
   end
@@ -269,7 +311,7 @@ defmodule AmicApi.PublicGraph do
     {graph, sug, note} =
       case suggestions(graph, ap_id, limit, langs) do
         [_ | _] = found -> {graph, found, nil}
-        [] -> fallback_without_lang_or_walk(graph, ap_id, limit, langs)
+        [] -> fallback_without_lang_or_walk(graph, ap_id, limit, langs, opts)
       end
 
     render(graph, ap_id, sug, note, now)
