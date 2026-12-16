@@ -60,9 +60,10 @@ defmodule AmicApi.Router do
   # Suggestions are cached on the request's identity: the same person, languages,
   # subjects and limit produce the same answer within the window.
   defp cached_suggestions(request) do
-    key =
-      {:suggestions, request.person_of_interest, request.languages, request.subjects,
-       request.limit}
+    langs = request.languages |> Enum.map(&String.downcase/1) |> Enum.uniq() |> Enum.sort()
+    subjects = request.subjects |> Enum.map(&String.downcase/1) |> Enum.uniq() |> Enum.sort()
+
+    key = {:suggestions, request.person_of_interest, langs, subjects, request.limit}
 
     GraphCache.fetch(key, fn ->
       Suggestions.for_request(request, aggregator: aggregator_id())
@@ -572,7 +573,7 @@ defmodule AmicApi.Router do
   defp query_langs(conn) do
     case Plug.Conn.fetch_query_params(conn).query_params do
       %{"langs" => langs} when is_binary(langs) ->
-        langs |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+        parse_langs(langs)
 
       _ ->
         []
@@ -829,7 +830,12 @@ defmodule AmicApi.Router do
   defp parse_langs(nil), do: []
 
   defp parse_langs(value) when is_binary(value) do
-    value |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+    value
+    |> String.split(",", trim: true)
+    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> Enum.sort()
   end
 
   defp parse_langs(_), do: []

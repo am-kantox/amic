@@ -880,7 +880,15 @@ defmodule AmicApi.RouterTest do
     # must be signed. `signer` defaults to the requested actor (own graph).
     defp signed_graph(priv, ap_id, opts \\ []) do
       signer = Keyword.get(opts, :signer, ap_id)
-      path = graph_url(ap_id)
+      base_path = graph_url(ap_id)
+
+      path =
+        case Keyword.get(opts, :query) do
+          nil -> base_path
+          "" -> base_path
+          q -> base_path <> "?" <> q
+        end
+
       host = "amic.example"
       date = Client.http_date()
 
@@ -969,6 +977,24 @@ defmodule AmicApi.RouterTest do
 
       assert signed_graph(priv, "https://a.example/seed").status == 200
       assert signed_graph(priv, "https://b.example/bob").status == 200
+    end
+
+    test "language order in langs does not affect graph caching", %{priv: priv} do
+      graph_fixture()
+      ap_id = "https://a.example/seed"
+
+      first = signed_graph(priv, ap_id, query: "langs=ru,en,es")
+      assert first.status == 200
+      first_generated = body(first)["generatedAt"]
+
+      # Reset hourly limit only (keep GraphCache intact) to verify cache hit
+      # with reordered/duplicated/uppercase languages.
+      AmicApi.HourlyLimit.clear()
+      Process.sleep(1_100)
+
+      second = signed_graph(priv, ap_id, query: "langs=ES,%20ru,%20en,%20ru")
+      assert second.status == 200
+      assert body(second)["generatedAt"] == first_generated
     end
 
     test "an unsigned request is allowed for a discoverable actor" do

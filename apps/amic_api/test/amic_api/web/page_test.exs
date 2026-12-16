@@ -95,6 +95,8 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ "var scale = Math.min"
       assert html =~ "--followed:"
       assert html =~ "Followed"
+      assert html =~ ~s(<a class="node)
+      assert html =~ ~s(<a class="graph-node")
     end
   end
 

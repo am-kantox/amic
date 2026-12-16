@@ -220,8 +220,12 @@ defmodule AmicApi.Web.Page do
     .bar span { display: block; height: 100%; background: var(--accent); }
     .node { display: inline-block; font-size: 12px; padding: 3px 9px; border-radius: 999px;
             background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
-            margin: 0 6px 6px 0; font-family: ui-monospace, monospace; }
+            margin: 0 6px 6px 0; font-family: ui-monospace, monospace; text-decoration: none;
+            transition: border-color .15s, color .15s; }
+    .node:hover { border-color: var(--accent); color: var(--text); }
     .node.seed { border-color: var(--accent); color: var(--accent); }
+    .graph-node { cursor: pointer; }
+    .graph-node:hover circle { filter: brightness(1.2); }
     .graph-wrap {
       margin-top: 10px;
       background: var(--panel-2);
@@ -401,7 +405,8 @@ defmodule AmicApi.Web.Page do
 
         html += '<h2 style="margin-top:26px">Actors in the neighbourhood</h2>';
         nodes.slice(0, 60).forEach(function (n) {
-          html += '<span class="node' + (n.seed ? ' seed' : '') + '">' + esc(shortName(n.id)) + '</span>';
+          html += '<a class="node' + (n.seed ? ' seed' : '') + '" href="' + esc(safeHref(n.id)) +
+            '" target="_blank" rel="noopener">' + esc(shortName(n.id)) + '</a>';
         });
 
         result.innerHTML = html;
@@ -554,6 +559,7 @@ defmodule AmicApi.Web.Page do
           var stroke = p.n.seed
             ? ' stroke="#ffffff" stroke-width="2"'
             : ((isSugg || isFollowed) ? ' stroke="#0b0d10" stroke-width="1.5"' : '');
+          parts.push('<a class="graph-node" href="' + esc(safeHref(p.n.id)) + '" target="_blank" rel="noopener">');
           parts.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r +
             '" fill="' + fill + '"' + stroke + '><title>' + esc(p.n.id) + '</title></circle>');
 
@@ -564,6 +570,7 @@ defmodule AmicApi.Web.Page do
               '" fill="var(--fg)" stroke="var(--panel-2)" stroke-width="3" paint-order="stroke">' +
               esc(shortName(p.n.id)) + '</text>');
           }
+          parts.push('</a>');
         });
 
         svg.innerHTML = parts.join('');
