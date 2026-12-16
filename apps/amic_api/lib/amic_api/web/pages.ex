@@ -1,0 +1,750 @@
+defmodule AmicApi.Web.Pages do
+  @moduledoc """
+  Self-contained server-rendered HTML pages for local Fediverse registration,
+  sign-in, user account/history/federation, public user profiles, and the
+  dedicated instance admin approval & invite-code panel.
+  """
+
+  defp base_css do
+    """
+    :root {
+      --bg: #0b0d10;
+      --panel: #14181d;
+      --panel-2: #1b2027;
+      --border: #262d36;
+      --text: #e6edf3;
+      --muted: #8b98a5;
+      --accent: #4f9cf9;
+      --accent-dim: #1f3a5f;
+      --good: #3fb950;
+      --warn: #d29922;
+      --bad: #f85149;
+      --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+            "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 18px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: var(--panel);
+      flex-wrap: wrap;
+    }
+    header .brand { display: flex; align-items: baseline; gap: 12px; }
+    header h1 { font-size: 19px; margin: 0; font-weight: 600; }
+    header h1 a { color: var(--text); text-decoration: none; }
+    header .tag { color: var(--muted); font-size: 13px; }
+    nav { display: flex; align-items: center; gap: 14px; font-size: 13px; flex-wrap: wrap; }
+    nav a, nav button.link {
+      color: var(--muted); text-decoration: none; background: none; border: none;
+      padding: 0; font: inherit; cursor: pointer; width: auto;
+    }
+    nav a:hover, nav button.link:hover { color: var(--text); }
+    nav a.active { color: var(--accent); font-weight: 600; }
+    main { max-width: 960px; margin: 0 auto; padding: 32px; }
+    main.narrow { max-width: 480px; }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .panel h2 {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin: 0 0 16px;
+      font-weight: 600;
+    }
+    label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; font-weight: 500; }
+    input[type="text"], input[type="password"], input[type="number"], textarea {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      padding: 10px 12px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+    textarea { min-height: 84px; resize: vertical; }
+    input.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-dim);
+    }
+    .field { margin-bottom: 16px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    button {
+      background: var(--accent);
+      color: #04101f;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.full { width: 100%; }
+    button.sec { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+    button.good { background: var(--good); color: #04101f; }
+    button.bad { background: rgba(248,81,73,.15); color: #ffb3ae; border: 1px solid rgba(248,81,73,.4); }
+    button.sm { padding: 6px 11px; font-size: 12px; }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.5; }
+    .status { margin-top: 14px; font-size: 13px; padding: 11px 14px; border-radius: 8px; display: none; }
+    .status.show { display: block; }
+    .status.err { background: rgba(248,81,73,.1); border: 1px solid rgba(248,81,73,.35); color: #ffb3ae; }
+    .status.warn { background: rgba(210,153,34,.1); border: 1px solid rgba(210,153,34,.35); color: #f0c674; }
+    .status.ok { background: rgba(63,185,80,.1); border: 1px solid rgba(63,185,80,.35); color: #7ee787; }
+    .item {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      background: var(--panel-2);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .item .meta { font-size: 12px; color: var(--muted); }
+    .item .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .badge.active { border-color: rgba(63,185,80,.5); color: #7ee787; }
+    .badge.pending { border-color: rgba(210,153,34,.5); color: #f0c674; }
+    .badge.rejected, .badge.suspended { border-color: rgba(248,81,73,.5); color: #ffb3ae; }
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+    a { color: var(--accent); }
+    """
+  end
+
+  defp shell(title, active_nav, body_html, script_js, main_class \\ "") do
+    """
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>#{escape_html(title)} — Amic</title>
+    <style>#{base_css()}</style>
+    </head>
+    <body>
+    <header>
+      <div class="brand">
+        <h1><a href="/">Amic</a></h1>
+        <span class="tag">federated subscription suggestions</span>
+      </div>
+      <nav id="nav">
+        <a href="/" class="#{if active_nav == :home, do: "active"}">Graph</a>
+        <a href="/account" id="nav-account" class="#{if active_nav == :account, do: "active"}" style="display:none">Account</a>
+        <a href="/admin" id="nav-admin" class="#{if active_nav == :admin, do: "active"}" style="display:none">Admin</a>
+        <a href="/login" id="nav-login" class="#{if active_nav == :login, do: "active"}">Sign in</a>
+        <a href="/register" id="nav-register" class="#{if active_nav == :register, do: "active"}">Register</a>
+        <button type="button" id="nav-logout" class="link" style="display:none">Sign out</button>
+      </nav>
+    </header>
+    <main class="#{main_class}">
+    #{body_html}
+    </main>
+    <script>
+    window.AmicAuth = (function () {
+      var state = { authenticated: false, user: null, csrf: null };
+      function updateNav() {
+        var acct = document.getElementById('nav-account');
+        var adm = document.getElementById('nav-admin');
+        var lin = document.getElementById('nav-login');
+        var reg = document.getElementById('nav-register');
+        var lout = document.getElementById('nav-logout');
+        if (state.authenticated && state.user) {
+          if (acct) { acct.style.display = ''; acct.textContent = '@' + state.user.username; }
+          if (adm) { adm.style.display = state.user.role === 'admin' ? '' : 'none'; }
+          if (lin) { lin.style.display = 'none'; }
+          if (reg) { reg.style.display = 'none'; }
+          if (lout) { lout.style.display = ''; }
+        } else {
+          if (acct) { acct.style.display = 'none'; }
+          if (adm) { adm.style.display = 'none'; }
+          if (lin) { lin.style.display = ''; }
+          if (reg) { reg.style.display = ''; }
+          if (lout) { lout.style.display = 'none'; }
+        }
+      }
+      var loutBtn = document.getElementById('nav-logout');
+      if (loutBtn) {
+        loutBtn.addEventListener('click', function () {
+          fetch('/v1/auth/logout', { method: 'POST', headers: { 'x-csrf-token': state.csrf || '' } })
+            .then(function () { window.location.href = '/'; });
+        });
+      }
+      var ready = fetch('/v1/me', { headers: { accept: 'application/json' } })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          state.authenticated = !!d.authenticated;
+          state.user = d.user || null;
+          state.csrf = d.csrf_token || null;
+          state.raw = d;
+          updateNav();
+          return state;
+        })
+        .catch(function () { updateNav(); return state; });
+      return { ready: ready, state: state };
+    })();
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    #{script_js}
+    </script>
+    </body>
+    </html>
+    """
+  end
+
+  @spec login_html() :: String.t()
+  def login_html do
+    body = """
+    <section class="panel">
+      <h2>Sign in</h2>
+      <form id="login-form">
+        <div class="field">
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" class="mono" required autocomplete="username">
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" required autocomplete="current-password">
+        </div>
+        <button type="submit" class="full">Sign in</button>
+        <div id="status" class="status"></div>
+        <p class="hint">Need an account? <a href="/register">Register on this Amic node</a>.</p>
+      </form>
+    </section>
+    """
+
+    js = """
+    (function () {
+      var form = document.getElementById('login-form');
+      var status = document.getElementById('status');
+      function show(kind, msg) { status.className = 'status show ' + kind; status.textContent = msg; }
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        fetch('/v1/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('username').value.trim(),
+            password: document.getElementById('password').value
+          })
+        })
+          .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s === 200) {
+              window.location.href = (r.b.user && r.b.user.role === 'admin') ? '/admin' : '/account';
+            } else {
+              show(r.s === 403 ? 'warn' : 'err', (r.b && r.b.message) || 'Sign in failed.');
+            }
+          })
+          .catch(function () { show('err', 'Could not reach the server.'); });
+      });
+    })();
+    """
+
+    shell("Sign in", :login, body, js, "narrow")
+  end
+
+  @spec register_html() :: String.t()
+  def register_html do
+    body = """
+    <section class="panel">
+      <h2>Register a Fediverse account</h2>
+      <form id="register-form">
+        <div class="field">
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" class="mono" required autocomplete="username" placeholder="alice">
+          <p class="hint">3–30 lowercase letters, digits, or underscores. Your Fediverse handle will be <code>@username@this-host</code>.</p>
+        </div>
+        <div class="field">
+          <label for="display-name">Display name (optional)</label>
+          <input id="display-name" name="display_name" type="text" placeholder="Alice">
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" required minlength="10" autocomplete="new-password">
+          <p class="hint">At least 10 characters.</p>
+        </div>
+        <div class="field">
+          <label for="invite-code">Invite code (optional)</label>
+          <input id="invite-code" name="invite_code" type="text" class="mono" placeholder="amic-...">
+          <p class="hint">With a valid invite code, your account is activated immediately. Without one, your registration is queued for admin approval.</p>
+        </div>
+        <div class="field">
+          <label for="note">Note for the admin (optional, when no invite code)</label>
+          <textarea id="note" name="note" placeholder="Tell the admin why you'd like to join"></textarea>
+        </div>
+        <button type="submit" class="full">Create account</button>
+        <div id="status" class="status"></div>
+        <p class="hint">Already registered? <a href="/login">Sign in</a>.</p>
+      </form>
+    </section>
+    """
+
+    js = """
+    (function () {
+      var form = document.getElementById('register-form');
+      var status = document.getElementById('status');
+      function show(kind, msg) { status.className = 'status show ' + kind; status.textContent = msg; }
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        fetch('/v1/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('username').value.trim(),
+            display_name: document.getElementById('display-name').value.trim(),
+            password: document.getElementById('password').value,
+            invite_code: document.getElementById('invite-code').value.trim(),
+            note: document.getElementById('note').value.trim()
+          })
+        })
+          .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s === 201) {
+              show('ok', r.b.message || 'Account activated!');
+              setTimeout(function () { window.location.href = '/account'; }, 600);
+            } else if (r.s === 202) {
+              show('warn', r.b.message || 'Registration pending admin approval.');
+              form.reset();
+            } else {
+              show('err', (r.b && r.b.message) || 'Registration failed.');
+            }
+          })
+          .catch(function () { show('err', 'Could not reach the server.'); });
+      });
+    })();
+    """
+
+    shell("Register", :register, body, js, "narrow")
+  end
+
+  @spec account_html() :: String.t()
+  def account_html do
+    body = """
+    <div id="auth-gate" class="panel" style="display:none">
+      <h2>Sign in required</h2>
+      <p class="hint">Please <a href="/login">sign in</a> or <a href="/register">register</a> to view your Fediverse identity, history, and bookmarks.</p>
+    </div>
+
+    <div id="account-app" style="display:none">
+      <section class="panel">
+        <h2>Your Fediverse Identity</h2>
+        <div id="identity-info"></div>
+        <form id="profile-form" style="margin-top:16px">
+          <div class="row">
+            <div class="field">
+              <label for="p-name">Display name</label>
+              <input id="p-name" type="text">
+            </div>
+            <div class="field">
+              <label for="p-bio">Bio</label>
+              <input id="p-bio" type="text">
+            </div>
+          </div>
+          <button type="submit" class="sm">Save profile</button>
+          <div id="profile-status" class="status"></div>
+        </form>
+      </section>
+
+      <section class="panel">
+        <h2>Publish a Fediverse Note</h2>
+        <form id="note-form">
+          <div class="field">
+            <textarea id="note-content" placeholder="Share a public ActivityPub note with your followers…"></textarea>
+          </div>
+          <button type="submit" class="sm">Publish note</button>
+          <div id="note-status" class="status"></div>
+        </form>
+        <div id="notes-list" style="margin-top:14px"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Follow a Remote Fediverse Actor</h2>
+        <form id="follow-form" style="display:flex;gap:10px;align-items:center">
+          <input id="follow-actor" type="text" class="mono" placeholder="https://mastodon.social/users/alice or @alice@mastodon.social">
+          <button type="submit" class="sm">Follow</button>
+        </form>
+        <div id="follow-status" class="status"></div>
+        <div id="follows-list" style="margin-top:14px"></div>
+      </section>
+
+      <section class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <h2 style="margin:0">History &amp; Bookmarks</h2>
+          <button type="button" id="clear-history" class="sec sm">Clear history</button>
+        </div>
+        <div id="history-list"></div>
+      </section>
+    </div>
+    """
+
+    js = """
+    (function () {
+      var csrf = '';
+      function show(id, kind, msg) {
+        var el = document.getElementById(id);
+        el.className = 'status show ' + kind;
+        el.textContent = msg;
+      }
+      function loadAll() {
+        fetch('/v1/me', { headers: { accept: 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (!d.authenticated) {
+              document.getElementById('auth-gate').style.display = '';
+              document.getElementById('account-app').style.display = 'none';
+              return;
+            }
+            csrf = d.csrf_token || '';
+            document.getElementById('auth-gate').style.display = 'none';
+            document.getElementById('account-app').style.display = '';
+            var u = d.user;
+            document.getElementById('identity-info').innerHTML =
+              '<div class="item"><div><div class="code">' + esc(u.handle) + '</div>' +
+              '<div class="meta">Actor ID: <a href="' + esc(u.profile_url) + '">' + esc(u.actor_id) + '</a></div></div>' +
+              '<span class="badge active">' + esc(u.status) + '</span></div>';
+            document.getElementById('p-name').value = u.display_name || '';
+            document.getElementById('p-bio').value = u.bio || '';
+
+            var notes = d.notes || [];
+            document.getElementById('notes-list').innerHTML = notes.length
+              ? notes.map(function (n) {
+                  return '<div class="item"><div><div>' + esc(n.content) + '</div><div class="meta">' + esc(n.published_at) + '</div></div></div>';
+                }).join('')
+              : '<div class="empty">No notes published yet.</div>';
+
+            var following = d.following || [];
+            document.getElementById('follows-list').innerHTML = following.length
+              ? following.map(function (f) {
+                  return '<div class="item"><div><div class="code">' + esc(f.actor) + '</div><div class="meta">' + esc(f.state) + '</div></div>' +
+                    '<button type="button" class="bad sm unfollow-btn" data-actor="' + esc(f.actor) + '">Unfollow</button></div>';
+                }).join('')
+              : '<div class="empty">Not following anyone from this node yet.</div>';
+
+            loadHistory();
+          });
+      }
+      function loadHistory() {
+        fetch('/v1/me/history?limit=50', { headers: { accept: 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            var items = d.items || [];
+            document.getElementById('history-list').innerHTML = items.length
+              ? items.map(function (h) {
+                  var href = '/?actor=' + encodeURIComponent(h.query);
+                  return '<div class="item"><div><span class="badge">' + esc(h.kind) + '</span> ' +
+                    '<a class="code" href="' + href + '">' + esc(h.query) + '</a>' +
+                    '<div class="meta">' + esc(h.inserted_at) + '</div></div>' +
+                    '<button type="button" class="sec sm del-hist" data-id="' + h.id + '">Remove</button></div>';
+                }).join('')
+              : '<div class="empty">No saved history yet. Request a graph on the home page to record it here.</div>';
+          });
+      }
+      document.getElementById('profile-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        fetch('/v1/me', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+          body: JSON.stringify({
+            display_name: document.getElementById('p-name').value.trim(),
+            bio: document.getElementById('p-bio').value.trim()
+          })
+        }).then(function (r) { return r.json(); }).then(function () {
+          show('profile-status', 'ok', 'Profile updated.');
+          loadAll();
+        });
+      });
+      document.getElementById('note-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        fetch('/v1/me/notes', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+          body: JSON.stringify({ content: document.getElementById('note-content').value.trim() })
+        }).then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s === 201) {
+              document.getElementById('note-content').value = '';
+              show('note-status', 'ok', 'Note published to your ActivityPub outbox.');
+              loadAll();
+            } else {
+              show('note-status', 'err', (r.b && r.b.message) || 'Could not publish note.');
+            }
+          });
+      });
+      document.getElementById('follow-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        fetch('/v1/me/follow', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+          body: JSON.stringify({ actor: document.getElementById('follow-actor').value.trim() })
+        }).then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s === 202) {
+              document.getElementById('follow-actor').value = '';
+              show('follow-status', 'ok', 'Follow request queued for ' + r.b.actor);
+              loadAll();
+            } else {
+              show('follow-status', 'err', (r.b && r.b.message) || 'Could not follow actor.');
+            }
+          });
+      });
+      document.getElementById('follows-list').addEventListener('click', function (e) {
+        var btn = e.target.closest('.unfollow-btn');
+        if (!btn) return;
+        fetch('/v1/me/follow', {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+          body: JSON.stringify({ actor: btn.getAttribute('data-actor') })
+        }).then(function () { loadAll(); });
+      });
+      document.getElementById('history-list').addEventListener('click', function (e) {
+        var btn = e.target.closest('.del-hist');
+        if (!btn) return;
+        fetch('/v1/me/history/' + btn.getAttribute('data-id'), {
+          method: 'DELETE',
+          headers: { 'x-csrf-token': csrf }
+        }).then(function () { loadHistory(); });
+      });
+      document.getElementById('clear-history').addEventListener('click', function () {
+        fetch('/v1/me/history', { method: 'DELETE', headers: { 'x-csrf-token': csrf } })
+          .then(function () { loadHistory(); });
+      });
+      window.AmicAuth.ready.then(loadAll);
+    })();
+    """
+
+    shell("Account", :account, body, js)
+  end
+
+  @spec admin_html() :: String.t()
+  def admin_html do
+    body = """
+    <div id="admin-gate" class="panel" style="display:none">
+      <h2>Admin access required</h2>
+      <p id="admin-gate-msg" class="hint">Sign in with an instance admin account to approve registrations and manage invite codes.</p>
+      <p><a href="/login">Go to Sign in</a></p>
+    </div>
+
+    <div id="admin-app" style="display:none">
+      <section class="panel">
+        <h2>Pending Approvals</h2>
+        <div id="pending-list"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Invite Codes</h2>
+        <form id="invite-form" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px">
+          <div style="flex:1;min-width:180px">
+            <label for="inv-note">Note (optional)</label>
+            <input id="inv-note" type="text" placeholder="e.g. For Alice">
+          </div>
+          <div style="width:110px">
+            <label for="inv-max">Max uses</label>
+            <input id="inv-max" type="number" min="1" max="1000" value="1">
+          </div>
+          <button type="submit" class="sm">Create invite</button>
+        </form>
+        <div id="invite-status" class="status"></div>
+        <div id="invites-list" style="margin-top:12px"></div>
+      </section>
+
+      <section class="panel">
+        <h2>All Registered Users</h2>
+        <div id="users-list"></div>
+      </section>
+    </div>
+    """
+
+    js = """
+    (function () {
+      var csrf = '';
+      function showInviteStatus(kind, msg) {
+        var el = document.getElementById('invite-status');
+        el.className = 'status show ' + kind;
+        el.textContent = msg;
+      }
+      function loadAdmin() {
+        fetch('/v1/admin/overview', { headers: { accept: 'application/json' } })
+          .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s !== 200) {
+              document.getElementById('admin-gate').style.display = '';
+              document.getElementById('admin-app').style.display = 'none';
+              if (r.b && r.b.message) { document.getElementById('admin-gate-msg').textContent = r.b.message; }
+              return;
+            }
+            csrf = r.b.csrf_token || '';
+            document.getElementById('admin-gate').style.display = 'none';
+            document.getElementById('admin-app').style.display = '';
+
+            var pending = r.b.pending_users || [];
+            document.getElementById('pending-list').innerHTML = pending.length
+              ? pending.map(function (u) {
+                  return '<div class="item"><div><div class="code">' + esc(u.handle) + '</div>' +
+                    '<div class="meta">' + esc(u.registration_note || 'No registration note') + ' · ' + esc(u.inserted_at) + '</div></div>' +
+                    '<div class="actions">' +
+                    '<button type="button" class="good sm user-act" data-action="approve" data-id="' + u.id + '">Approve</button>' +
+                    '<button type="button" class="bad sm user-act" data-action="reject" data-id="' + u.id + '">Reject</button>' +
+                    '</div></div>';
+                }).join('')
+              : '<div class="empty">No pending registrations.</div>';
+
+            var invites = r.b.invites || [];
+            document.getElementById('invites-list').innerHTML = invites.length
+              ? invites.map(function (inv) {
+                  var badge = inv.active ? '<span class="badge active">active</span>' : '<span class="badge rejected">inactive</span>';
+                  var revokeBtn = inv.active ? '<button type="button" class="bad sm revoke-inv" data-id="' + inv.id + '">Revoke</button>' : '';
+                  return '<div class="item"><div><div class="code">' + esc(inv.code) + ' ' + badge + '</div>' +
+                    '<div class="meta">Used ' + inv.uses_count + '/' + inv.max_uses + (inv.note ? ' · ' + esc(inv.note) : '') + '</div></div>' +
+                    '<div class="actions">' + revokeBtn + '</div></div>';
+                }).join('')
+              : '<div class="empty">No invite codes created yet.</div>';
+
+            var users = r.b.users || [];
+            document.getElementById('users-list').innerHTML = users.length
+              ? users.map(function (u) {
+                  var act = (u.status === 'active' && u.role !== 'admin')
+                    ? '<button type="button" class="bad sm user-act" data-action="suspend" data-id="' + u.id + '">Suspend</button>'
+                    : (u.status !== 'active' ? '<button type="button" class="good sm user-act" data-action="approve" data-id="' + u.id + '">Activate</button>' : '');
+                  return '<div class="item"><div><div class="code">' + esc(u.handle) + ' <span class="badge ' + esc(u.status) + '">' + esc(u.status) + '</span>' +
+                    (u.role === 'admin' ? ' <span class="badge">admin</span>' : '') + '</div>' +
+                    '<div class="meta">Joined ' + esc(u.inserted_at) + '</div></div>' +
+                    '<div class="actions">' + act + '</div></div>';
+                }).join('')
+              : '<div class="empty">No registered users.</div>';
+          });
+      }
+      document.getElementById('invite-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        fetch('/v1/admin/invites', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+          body: JSON.stringify({
+            note: document.getElementById('inv-note').value.trim(),
+            max_uses: parseInt(document.getElementById('inv-max').value, 10) || 1
+          })
+        }).then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s === 201) {
+              document.getElementById('inv-note').value = '';
+              showInviteStatus('ok', 'Created invite code: ' + r.b.invite.code);
+              loadAdmin();
+            } else {
+              showInviteStatus('err', (r.b && r.b.message) || 'Could not create invite.');
+            }
+          });
+      });
+      document.getElementById('admin-app').addEventListener('click', function (e) {
+        var actBtn = e.target.closest('.user-act');
+        if (actBtn) {
+          fetch('/v1/admin/users/' + actBtn.getAttribute('data-id') + '/' + actBtn.getAttribute('data-action'), {
+            method: 'POST',
+            headers: { 'x-csrf-token': csrf }
+          }).then(function () { loadAdmin(); });
+          return;
+        }
+        var revBtn = e.target.closest('.revoke-inv');
+        if (revBtn) {
+          fetch('/v1/admin/invites/' + revBtn.getAttribute('data-id'), {
+            method: 'DELETE',
+            headers: { 'x-csrf-token': csrf }
+          }).then(function () { loadAdmin(); });
+        }
+      });
+      window.AmicAuth.ready.then(loadAdmin);
+    })();
+    """
+
+    shell("Admin", :admin, body, js)
+  end
+
+  @spec profile_html(AmicStore.LocalUser.t(), keyword()) :: String.t()
+  def profile_html(user, opts) do
+    handle = Keyword.fetch!(opts, :handle)
+    actor_id = Keyword.fetch!(opts, :actor_id)
+    followers = Keyword.get(opts, :followers, 0)
+    following = Keyword.get(opts, :following, 0)
+    notes = Keyword.get(opts, :notes, [])
+
+    notes_html =
+      if notes == [] do
+        ~s(<div class="empty">No public notes yet.</div>)
+      else
+        Enum.map_join(notes, "", fn n ->
+          """
+          <div class="item">
+            <div>
+              <div>#{escape_html(n.content)}</div>
+              <div class="meta">#{escape_html(DateTime.to_iso8601(n.published_at))}</div>
+            </div>
+          </div>
+          """
+        end)
+      end
+
+    body = """
+    <section class="panel">
+      <h2>Fediverse Profile</h2>
+      <div class="item">
+        <div>
+          <div style="font-size:17px;font-weight:600">#{escape_html(user.display_name || user.username)}</div>
+          <div class="code" style="color:var(--muted)">#{escape_html(handle)}</div>
+          #{if user.bio && user.bio != "", do: "<p style=\"margin:10px 0 0\">#{escape_html(user.bio)}</p>", else: ""}
+          <div class="meta" style="margin-top:8px">#{followers} followers · #{following} following · ActivityPub ID: <code>#{escape_html(actor_id)}</code></div>
+        </div>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Public Notes</h2>
+      #{notes_html}
+    </section>
+    """
+
+    shell(handle, :none, body, "")
+  end
+
+  defp escape_html(str) do
+    str
+    |> to_string()
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
+    |> String.replace("\"", "&quot;")
+    |> String.replace("'", "&#39;")
+  end
+end

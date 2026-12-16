@@ -119,5 +119,23 @@ if config_env() != :test do
       private_key_path: key_path,
       public_key_pem: public_pem,
       key_id: actor_id <> "#main-key"
+
+    secret_key_base =
+      case System.get_env("AMIC_SECRET_KEY_BASE") do
+        val when is_binary(val) and byte_size(val) >= 32 ->
+          val
+
+        _ ->
+          # Derive a stable encryption secret from the host's persistent signing
+          # key when AMIC_SECRET_KEY_BASE is not explicitly set.
+          :crypto.hash(:sha256, "amic:secret-key-base:" <> File.read!(key_path))
+          |> Base.encode64()
+      end
+
+    config :amic_store, secret_key_base: secret_key_base
+  else
+    if val = System.get_env("AMIC_SECRET_KEY_BASE") do
+      config :amic_store, secret_key_base: val
+    end
   end
 end

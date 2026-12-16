@@ -80,14 +80,32 @@ defmodule AmicApi.Web.Page do
     }
     header {
       border-bottom: 1px solid var(--border);
-      padding: 20px 32px;
+      padding: 18px 32px;
       display: flex;
-      align-items: baseline;
+      align-items: center;
+      justify-content: space-between;
       gap: 14px;
       background: var(--panel);
+      flex-wrap: wrap;
     }
+    header .brand { display: flex; align-items: baseline; gap: 14px; }
     header h1 { font-size: 19px; margin: 0; letter-spacing: -0.01em; font-weight: 600; }
     header .tag { color: var(--muted); font-size: 13px; }
+    header nav { display: flex; align-items: center; gap: 14px; font-size: 13px; }
+    header nav a, header nav button.link {
+      color: var(--muted); text-decoration: none; background: none; border: none;
+      padding: 0; font: inherit; cursor: pointer; width: auto; font-weight: 500;
+    }
+    header nav a:hover, header nav button.link:hover { color: var(--text); }
+    .hist-box { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); display: none; }
+    .hist-box.show { display: block; }
+    .hist-item {
+      display: block; width: 100%; text-align: left; background: var(--panel-2);
+      border: 1px solid var(--border); border-radius: 6px; color: var(--text);
+      padding: 7px 10px; margin-bottom: 6px; font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer;
+    }
+    .hist-item:hover { border-color: var(--accent); }
     main {
       max-width: 1180px;
       margin: 0 auto;
@@ -207,8 +225,17 @@ defmodule AmicApi.Web.Page do
   defp body do
     """
     <header>
-      <h1>Amic</h1>
-      <span class="tag">federated subscription suggestions</span>
+      <div class="brand">
+        <h1>Amic</h1>
+        <span class="tag">federated subscription suggestions</span>
+      </div>
+      <nav id="nav">
+        <a href="/account" id="nav-account" style="display:none">Account</a>
+        <a href="/admin" id="nav-admin" style="display:none">Admin</a>
+        <a href="/login" id="nav-login">Sign in</a>
+        <a href="/register" id="nav-register">Register</a>
+        <button type="button" id="nav-logout" class="link" style="display:none">Sign out</button>
+      </nav>
     </header>
 
     <main>
@@ -239,6 +266,10 @@ defmodule AmicApi.Web.Page do
           </p>
           <div id="status" class="status"></div>
         </form>
+        <div id="hist-box" class="hist-box">
+          <h2>Recent history</h2>
+          <div id="hist-list"></div>
+        </div>
       </section>
 
       <section class="panel" id="result">
@@ -508,6 +539,7 @@ defmodule AmicApi.Web.Page do
             if (r.status === 200) {
               showStatus('ok', 'Graph loaded.');
               render(r.body);
+              loadHistory();
             } else if (r.status === 202) {
               showStatus('warn', (r.body && r.body.message) || 'Crawl queued — try again in an hour.');
             } else if (r.status === 429) {
@@ -527,6 +559,58 @@ defmodule AmicApi.Web.Page do
             submit.textContent = 'Request graph';
           });
       });
+
+      // Session navigation & signed-in history.
+      var authCsrf = '';
+      var histBox = document.getElementById('hist-box');
+      var histList = document.getElementById('hist-list');
+
+      function loadHistory() {
+        if (!authCsrf) { return; }
+        fetch('/v1/me/history?limit=8', { headers: { accept: 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            var items = d.items || [];
+            if (items.length === 0) { histBox.className = 'hist-box'; return; }
+            histBox.className = 'hist-box show';
+            histList.innerHTML = items.map(function (h) {
+              return '<button type="button" class="hist-item" data-q="' + esc(h.query) + '">' +
+                esc(h.query) + '</button>';
+            }).join('');
+          })
+          .catch(function () {});
+      }
+
+      if (histList) {
+        histList.addEventListener('click', function (e) {
+          var btn = e.target.closest('.hist-item');
+          if (!btn) { return; }
+          document.getElementById('ap-id').value = btn.getAttribute('data-q');
+          form.dispatchEvent(new Event('submit'));
+        });
+      }
+
+      fetch('/v1/me', { headers: { accept: 'application/json' } })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d.authenticated && d.user) {
+            authCsrf = d.csrf_token || '';
+            var acct = document.getElementById('nav-account');
+            acct.textContent = '@' + d.user.username;
+            acct.style.display = '';
+            if (d.user.role === 'admin') { document.getElementById('nav-admin').style.display = ''; }
+            document.getElementById('nav-login').style.display = 'none';
+            document.getElementById('nav-register').style.display = 'none';
+            var lout = document.getElementById('nav-logout');
+            lout.style.display = '';
+            lout.addEventListener('click', function () {
+              fetch('/v1/auth/logout', { method: 'POST', headers: { 'x-csrf-token': authCsrf } })
+                .then(function () { window.location.reload(); });
+            });
+            loadHistory();
+          }
+        })
+        .catch(function () {});
 
       // `?actor=<ap_id>` loads that graph on page load, so a result can be
       // linked to, bookmarked, or captured without a manual click.

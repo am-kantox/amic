@@ -1,21 +1,15 @@
 # AmicStore
 
-**TODO: Add description**
+PostgreSQL persistence layer (`AmicStore.Repo`) for Amic.
 
-## Installation
+## Responsibilities
 
-If [available in Hex](https://hex.pm/docs/publish), the package can be installed
-by adding `amic_store` to your list of dependencies in `mix.exs`:
+- **Graph & semantic storage:** `Actor`, `Follow`, `Post`, `ActorTopic`, `GraphLoader`.
+- **Politeness & compliance:** `OptOut`, `CrawlBudget`, `DeferredQueue`, `InstanceHealth`, `RequestWindow`.
+- **Local Fediverse accounts (`AmicStore.Accounts` & `AmicStore.Crypto`):** `LocalUser` (PBKDF2-HMAC-SHA256 passwords, AES-256-GCM encrypted RSA-2048 keys), `InviteCode`, `UserSession`, `UserHistory`, `LocalUserFollow`, and `LocalUserNote`.
 
-```elixir
-def deps do
-  [
-    {:amic_store, "~> 0.1.0"}
-  ]
-end
+Bootstrap an admin account from a Mix release with:
+
+```sh
+bin/amic eval 'AmicStore.Release.create_admin("yourhandle", "a-strong-password")'
 ```
-
-Documentation can be generated with [ExDoc](https://github.com/elixir-lang/ex_doc)
-and published on [HexDocs](https://hexdocs.pm). Once published, the docs can
-be found at <https://hexdocs.pm/amic_store>.
-

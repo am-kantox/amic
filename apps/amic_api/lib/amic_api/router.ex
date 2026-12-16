@@ -31,11 +31,12 @@ defmodule AmicApi.Router do
 
   require Logger
 
-  alias AmicApi.{ActorId, AutoCrawl, Delivery, GraphCache, Inbox, Suggestions}
-  alias AmicApi.Plugs.{Authorize, VerifySignature}
+  alias AmicApi.{AccountHandlers, ActorId, AutoCrawl, Delivery, GraphCache, Inbox, Suggestions}
+  alias AmicApi.Plugs.{Authorize, Session, VerifySignature}
   alias AmicCore.{Request, Suggestion}
 
   plug(:match)
+  plug(Session)
   plug(:put_json_content_type)
   plug(:dispatch)
 
@@ -120,21 +121,30 @@ defmodule AmicApi.Router do
     uri = URI.parse(id)
     expected = "acct:amic@#{uri.host}"
 
-    if resource in [expected, id] do
-      conn
-      |> Plug.Conn.put_resp_content_type("application/jrd+json")
-      |> send_json(200, %{
-        "subject" => expected,
-        "links" => [
-          %{
-            "rel" => "self",
-            "type" => "application/activity+json",
-            "href" => id
-          }
-        ]
-      })
-    else
-      send_error(conn, 404, "not_found", "Resource not found.")
+    cond do
+      resource in [expected, id] ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/jrd+json")
+        |> send_json(200, %{
+          "subject" => expected,
+          "links" => [
+            %{
+              "rel" => "self",
+              "type" => "application/activity+json",
+              "href" => id
+            }
+          ]
+        })
+
+      match?({:ok, _}, AccountHandlers.resolve_webfinger(resource)) ->
+        {:ok, doc} = AccountHandlers.resolve_webfinger(resource)
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/jrd+json")
+        |> send_json(200, doc)
+
+      true ->
+        send_error(conn, 404, "not_found", "Resource not found.")
     end
   end
 
@@ -598,6 +608,132 @@ defmodule AmicApi.Router do
     |> send_resp(200, AmicApi.Web.Page.html())
   end
 
+  get "/login" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Pages.login_html())
+  end
+
+  get "/register" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Pages.register_html())
+  end
+
+  get "/account" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Pages.account_html())
+  end
+
+  get "/admin" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Pages.admin_html())
+  end
+
+  # Local Fediverse accounts, authentication, personal history, and admin API.
+  post "/v1/auth/register" do
+    AccountHandlers.register(conn)
+  end
+
+  post "/v1/auth/login" do
+    AccountHandlers.login(conn)
+  end
+
+  post "/v1/auth/logout" do
+    AccountHandlers.logout(conn)
+  end
+
+  get "/v1/me" do
+    AccountHandlers.me(conn)
+  end
+
+  patch "/v1/me" do
+    AccountHandlers.update_me(conn)
+  end
+
+  get "/v1/me/history" do
+    AccountHandlers.list_history(conn)
+  end
+
+  post "/v1/me/history" do
+    AccountHandlers.add_history(conn)
+  end
+
+  post "/v1/me/bookmarks" do
+    AccountHandlers.add_history(conn, "bookmark")
+  end
+
+  delete "/v1/me/history/:id" do
+    AccountHandlers.delete_history_item(conn, id)
+  end
+
+  delete "/v1/me/history" do
+    AccountHandlers.clear_history(conn)
+  end
+
+  post "/v1/me/follow" do
+    AccountHandlers.follow_remote(conn)
+  end
+
+  delete "/v1/me/follow" do
+    AccountHandlers.unfollow_remote(conn)
+  end
+
+  post "/v1/me/notes" do
+    AccountHandlers.publish_note(conn)
+  end
+
+  get "/v1/admin/overview" do
+    AccountHandlers.admin_overview(conn)
+  end
+
+  post "/v1/admin/users/:id/approve" do
+    AccountHandlers.admin_user_action(conn, id, :approve)
+  end
+
+  post "/v1/admin/users/:id/reject" do
+    AccountHandlers.admin_user_action(conn, id, :reject)
+  end
+
+  post "/v1/admin/users/:id/suspend" do
+    AccountHandlers.admin_user_action(conn, id, :suspend)
+  end
+
+  post "/v1/admin/invites" do
+    AccountHandlers.admin_create_invite(conn)
+  end
+
+  delete "/v1/admin/invites/:id" do
+    AccountHandlers.admin_revoke_invite(conn, id)
+  end
+
+  # Per-user ActivityPub actor endpoints.
+  get "/users/:username" do
+    AccountHandlers.serve_user_actor(conn, username)
+  end
+
+  post "/users/:username/inbox" do
+    AccountHandlers.handle_user_inbox(conn, username, verify_opts())
+  end
+
+  get "/users/:username/outbox" do
+    AccountHandlers.serve_user_outbox(conn, username)
+  end
+
+  get "/users/:username/followers" do
+    AccountHandlers.serve_user_followers(conn, username)
+  end
+
+  get "/users/:username/following" do
+    AccountHandlers.serve_user_following(conn, username)
+  end
+
+  get "/users/:username/statuses/:status_id" do
+    AccountHandlers.serve_user_note(conn, username, status_id)
+  end
+
   # A graph request: the neighbourhood around one actor, plus their suggestions,
   # in a shape a browser can render.
   #
@@ -635,6 +771,11 @@ defmodule AmicApi.Router do
       :ok ->
         case cached_graph(ap_id, params) do
           {:ok, payload} ->
+            AccountHandlers.maybe_record_graph_history(conn, ap_id, %{
+              "langs" => params["langs"] || "",
+              "limit" => parse_limit(params["limit"])
+            })
+
             conn
             |> put_resp_header(
               "cache-control",
@@ -688,6 +829,16 @@ defmodule AmicApi.Router do
   end
 
   defp parse_langs(_), do: []
+
+  get "/:at_user" do
+    case at_user do
+      "@" <> username when username != "" ->
+        AccountHandlers.serve_user_actor(conn, username)
+
+      _ ->
+        send_error(conn, 404, "not_found", "No such endpoint.")
+    end
+  end
 
   match _ do
     send_error(conn, 404, "not_found", "No such endpoint.")

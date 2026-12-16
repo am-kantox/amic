@@ -19,6 +19,10 @@ config :amic_crawl, Oban,
   plugins: false,
   testing: :manual
 
+config :amic_store,
+  pbkdf2_iterations: 1_000,
+  secret_key_base: "amic-test-secret-key-base-only-for-exunit"
+
 # Tests exercise the router with Plug.Test; binding a port would make the suite
 # depend on a free port and slow it down.
 config :amic_api, start_server: false, auto_crawl_on_miss: false

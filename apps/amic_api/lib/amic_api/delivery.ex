@@ -83,6 +83,49 @@ defmodule AmicApi.Delivery do
   end
 
   @doc """
+  Enqueue asynchronous delivery of an arbitrary ActivityPub activity signed by
+  a local registered user (`sender_user_id` is stored in Oban args, never the
+  raw private key).
+  """
+  @spec enqueue_activity_as_user(AmicStore.LocalUser.t(), String.t(), map(), keyword()) ::
+          :ok | {:error, term()}
+  def enqueue_activity_as_user(%{id: user_id} = user, actor_id, activity, opts \\ [])
+      when is_binary(actor_id) do
+    job =
+      AmicApi.Worker.DeliverActivity.new(%{
+        "actor_id" => actor_id,
+        "activity" => activity,
+        "sender_user_id" => user_id
+      })
+
+    case Oban.insert(job) do
+      {:ok, _job} ->
+        :ok
+
+      {:error, _reason} ->
+        deliver_activity_as_user(user, actor_id, activity, opts)
+    end
+  rescue
+    _ -> deliver_activity_as_user(user, actor_id, activity, opts)
+  end
+
+  @doc """
+  Sign with `user`'s RSA key and POST `activity` to `actor_id`'s inbox.
+  """
+  @spec deliver_activity_as_user(AmicStore.LocalUser.t(), String.t(), map(), keyword()) ::
+          :ok | {:error, term()}
+  def deliver_activity_as_user(user, actor_id, activity, opts \\ []) when is_binary(actor_id) do
+    with {:ok, private_key} <- AmicStore.Accounts.decrypt_private_key(user) do
+      opts =
+        opts
+        |> Keyword.put(:private_key, private_key)
+        |> Keyword.put(:key_id, AmicApi.UserFederation.key_id(user))
+
+      deliver_activity(actor_id, activity, opts)
+    end
+  end
+
+  @doc """
   Sign and POST an arbitrary ActivityPub `activity` map to `actor_id`'s inbox.
   """
   @spec deliver_activity(String.t(), map(), keyword()) :: :ok | {:error, term()}

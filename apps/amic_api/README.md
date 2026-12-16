@@ -1,21 +1,15 @@
 # AmicApi
 
-**TODO: Add description**
+HTTP API, ActivityPub inbox/federation layer, and self-contained web GUI for Amic.
 
-## Installation
+## Highlights
 
-If [available in Hex](https://hex.pm/docs/publish), the package can be installed
-by adding `amic_api` to your list of dependencies in `mix.exs`:
+- **FEP-7e9f aggregator:** `/actor`, `/.well-known/webfinger`, `/inbox`, `/v1/suggestions`, `/v1/optout`, `/v1/bridges`, `/v1/reciprocal`, `/v1/why-not/:ap_id/:actor`, `/v1/graph/:ap_id`, `/v1/search`.
+- **Fediverse actor canonicalization:** `AmicApi.ActorId` resolves handles (`@user@host`, `!comm@host`) and profile URLs across Mastodon, Misskey, Lemmy, Friendica, PeerTube, BookWyrm, Pixelfed, Pleroma/Akkoma, GoToSocial, WordPress, and WriteFreely.
+- **Local Fediverse node:** registration with invite codes (instant) or admin approval (`/admin`), per-user ActivityPub `Person` actors (`/users/:username`, `/@:username`, per-user `/inbox`, `/outbox`, `/followers`, `/following`, `/statuses/:id`), cookie sessions with CSRF protection, and personal graph/search history & bookmarks (`/account`, `/v1/me/*`).
 
-```elixir
-def deps do
-  [
-    {:amic_api, "~> 0.1.0"}
-  ]
-end
+Bootstrap an admin account in development with:
+
+```sh
+mix amic.create_admin <username> <password>
 ```
-
-Documentation can be generated with [ExDoc](https://github.com/elixir-lang/ex_doc)
-and published on [HexDocs](https://hexdocs.pm). Once published, the docs can
-be found at <https://hexdocs.pm/amic_api>.
-

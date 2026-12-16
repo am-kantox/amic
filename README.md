@@ -270,6 +270,7 @@ release, provide an **empty disposable** database through `AMIC_DB_*` and run
 | **15 — Path search** | Weighted shortest path between two actors | ✅ **Complete** |
 | **16 — Public graph + GUI** | Hourly-limited graph endpoint, web interface | ✅ **Complete** |
 | 17 — Rust graph store | Build once in Rust, query many times | Postponed |
+| **18 — Local Fediverse node** | Invite-code & admin-approved registration, per-user AP actors, history/bookmarks, `/admin` panel | ✅ **Complete** |
 
 ---
 
@@ -400,7 +401,7 @@ default, `AMIC_PORT` to override).
 |---|---|
 | `GET /health` | Liveness |
 | `GET /actor` | The `amic:Aggregator` document |
-| `GET /.well-known/webfinger` | WebFinger discovery (`acct:amic@<host>`) |
+| `GET /.well-known/webfinger` | WebFinger discovery (`acct:amic@<host>` and active local users `acct:<username>@<host>`) |
 | `GET /actor/outbox`, `GET /actor/followers` | Aggregator ActivityPub collections |
 | `POST /inbox`, `POST /actor/inbox` | Signed ActivityPub inbox (`Create(SuggestionRequest)`, `Create(OptOut)`, `Follow`, `Undo`) |
 | `POST /v1/suggestions` | Body: `amic:SuggestionRequest` → `amic:SuggestionCollection` (unsigned allowed for `discoverable: true`; HTTP Signature required for `discoverable: false`) |
@@ -1113,6 +1114,56 @@ Verified: all tags balanced, **zero external references**, 10KB total.
 
 ---
 
+## Local Fediverse accounts, approvals, and per-user history
+
+Amic can also act as a lightweight Fediverse node for locally registered users,
+giving each approved account an ActivityPub `Person` identity (`@username@<host>`)
+alongside private search/graph history and bookmarks.
+
+### Registration: invite codes vs. admin approval
+
+- **With a valid invite code** (`/register` or `POST /v1/auth/register`): the
+  invite is consumed atomically and the account is activated immediately (`201 Created`).
+- **Without an invite code**: the account is created in `pending` state (`202 Accepted`).
+  It cannot sign in and is not exposed over WebFinger or ActivityPub until an
+  instance admin approves it on the dedicated **`/admin`** page.
+
+### Bootstrapping the first admin
+
+```sh
+# Development
+mix amic.create_admin yourhandle "a-strong-password"
+
+# Production release (on the host, as the amic user)
+/opt/amic/current/bin/amic eval 'AmicStore.Release.create_admin("yourhandle", "a-strong-password")'
+```
+
+Once signed in at `/login`, visit `/admin` to approve or reject pending
+registrations, suspend accounts, and create or revoke single-/multi-use invite
+codes.
+
+### Per-user ActivityPub endpoints & personal history
+
+Every active local user gets their own RSA-2048 keypair (private key encrypted at
+rest with AES-256-GCM using `AMIC_SECRET_KEY_BASE`, or derived from
+`AMIC_PRIVATE_KEY_PATH` if unset) and full ActivityPub endpoints:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /users/:username`, `GET /@:username` | ActivityPub `Person` JSON-LD (or HTML profile page for browsers) |
+| `GET /.well-known/webfinger` | Resolves `acct:<username>@<host>` for active users |
+| `POST /users/:username/inbox` | Signed inbound `Follow`, `Undo`, `Accept`, `Reject`, `Create`, etc. |
+| `GET /users/:username/outbox`, `/followers`, `/following` | User ActivityPub `OrderedCollection`s |
+| `GET /users/:username/statuses/:id` | Individual ActivityPub `Note` object |
+| `GET /register`, `/login`, `/account`, `/admin` | Self-contained web UI pages |
+| `POST /v1/auth/register`, `/v1/auth/login`, `/v1/auth/logout` | Registration & cookie-backed sessions (`HttpOnly; SameSite=Lax`, CSRF protected) |
+| `GET /v1/me`, `PATCH /v1/me` | Current user profile, handle, follows, and notes |
+| `GET /v1/me/history`, `POST /v1/me/bookmarks`, `DELETE /v1/me/history/:id` | Per-user graph/search history (graph requests are recorded automatically when signed in) and bookmarks |
+| `POST /v1/me/follow`, `DELETE /v1/me/follow`, `POST /v1/me/notes` | Follow/unfollow remote Fediverse actors and publish public ActivityPub `Note`s signed with the user's own key |
+| `GET /v1/admin/overview`, `POST /v1/admin/users/:id/{approve,reject,suspend}`, `POST /v1/admin/invites`, `DELETE /v1/admin/invites/:id` | Admin approval and invite-code management API |
+
+---
+
 ## Design decisions worth knowing
 
 - **Elixir, not Rust.** The workload is network wait plus concurrency and backpressure,
@@ -1394,17 +1445,17 @@ details instead of assuming every 401/503 has the same cause. Set
 mix test
 ```
 
-818 tests:
+932 tests:
 
 | Suite | Covers |
 |---|---|
-| `amic_core` (274) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off**, **Rust/Elixir engine equivalence**, **Rust store equivalence**, **benchmark budgets**, **betweenness**, **bridges**, **reciprocity**, **why-not explanations**, **weighted path search**, **federated summaries** (privacy, k-anonymity, merge), **community fixture** |
+| `amic_core` (279) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off**, **Rust/Elixir engine equivalence**, **Rust store equivalence**, **benchmark budgets**, **betweenness**, **bridges**, **reciprocity**, **why-not explanations**, **weighted path search**, **federated summaries** (privacy, k-anonymity, merge), **community fixture** |
 | `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
-| `amic_activitypub` (31) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination |
-| `amic_store` (107) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets**, **deferred queue**, **instance health** (liveness, recency, k-floor, degradation), end-to-end text-to-suggestion — all against real Postgres |
-| `amic_crawl` (113) | rate limiter burst/refill/independence, **per-host rate overrides**, frontier depth and per-host budgets, crawler traversal, depth bounding, **deferral without stalling**, store failure resilience, **robots.txt parsing**, **robots enforcement**, **Crawl-delay applied to the limiter**, **budget enforcement**, **resume from the deferred queue**, robots cache, Oban queue partitioning, snooze-on-throttle, profile worker, topic/post persistence |
-| `amic_api` (169) | every HTTP endpoint, language/subject filtering, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification, **Date validation**, **key cache**, **budget endpoints**, **peer summaries**, **hourly graph limit** (boundary at exactly one hour, rejection one second before, fixed-not-sliding, rejected requests not extending the window), **public graph payload**, **web GUI** (well-formed, zero external refs, calls the endpoint, escapes content), delivery success and failure |
-| `amic_cli` (15) | argument handling for all verbs, fixture loading, error paths |
+| `amic_activitypub` (44) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination, **WebFinger resolution** |
+| `amic_store` (130) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets**, **deferred queue**, **instance health** (liveness, recency, k-floor, degradation), **local accounts, invite codes, approvals, sessions, encrypted keys, history**, end-to-end text-to-suggestion — all against real Postgres |
+| `amic_crawl` (114) | rate limiter burst/refill/independence, **per-host rate overrides**, frontier depth and per-host budgets, crawler traversal, depth bounding, **deferral without stalling**, store failure resilience, **robots.txt parsing**, **robots enforcement**, **Crawl-delay applied to the limiter**, **budget enforcement**, **resume from the deferred queue**, robots cache, Oban queue partitioning, snooze-on-throttle, profile worker, topic/post persistence |
+| `amic_api` (239) | every HTTP endpoint, **Fediverse URL/handle canonicalization**, language/subject filtering, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification, **Date validation**, **key cache**, **budget endpoints**, **peer summaries**, **hourly graph limit**, **public graph payload**, **web GUI**, **local user registration, invite codes, admin approval, per-user ActivityPub federation, and personal history**, delivery success and failure |
+| `amic_cli` (17) | argument handling for all verbs, fixture loading, error paths |
 
 Tests that touch the database run against `amic_test` inside a sandbox transaction.
 `scripts/check_spec.exs` separately validates the 7 JSON examples in the FEP, and
