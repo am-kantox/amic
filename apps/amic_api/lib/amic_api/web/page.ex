@@ -509,7 +509,7 @@ defmodule AmicApi.Web.Page do
               showStatus('ok', 'Graph loaded.');
               render(r.body);
             } else if (r.status === 202) {
-              showStatus('warn', (r.body && r.body.message) || 'Crawl queued — try again in a minute.');
+              showStatus('warn', (r.body && r.body.message) || 'Crawl queued — try again in an hour.');
             } else if (r.status === 429) {
               var wait = r.body.message || 'This graph was requested recently.';
               showStatus('warn', wait);

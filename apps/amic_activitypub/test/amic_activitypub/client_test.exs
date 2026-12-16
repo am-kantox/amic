@@ -194,6 +194,49 @@ defmodule AmicActivitypub.ClientTest do
     end
   end
 
+  describe "resolve_webfinger/3" do
+    test "extracts the rel=self ActivityPub link" do
+      fake = fn url, _headers, _opts ->
+        assert url ==
+                 "https://lemmy.world/.well-known/webfinger?resource=acct%3Aalice%40lemmy.world"
+
+        {:ok,
+         %{
+           "subject" => "acct:alice@lemmy.world",
+           "links" => [
+             %{"rel" => "http://webfinger.net/rel/profile-page", "href" => "https://lemmy.world/u/alice"},
+             %{
+               "rel" => "self",
+               "type" => "application/activity+json",
+               "href" => "https://lemmy.world/u/alice"
+             }
+           ]
+         }}
+      end
+
+      assert {:ok, "https://lemmy.world/u/alice"} =
+               Client.resolve_webfinger("lemmy.world", "alice", http_client: fake)
+    end
+
+    test "rejects unsafe target URLs returned by WebFinger" do
+      fake = fn _url, _headers, _opts ->
+        {:ok,
+         %{
+           "links" => [
+             %{
+               "rel" => "self",
+               "type" => "application/activity+json",
+               "href" => "http://127.0.0.1/users/evil"
+             }
+           ]
+         }}
+      end
+
+      assert {:error, :unsafe_url} =
+               Client.resolve_webfinger("evil.example", "evil", http_client: fake)
+    end
+  end
+
   describe "http_date/1" do
     test "formats as RFC 1123" do
       dt = ~U[2026-12-12 06:58:00Z]

@@ -40,9 +40,9 @@ defmodule AmicApi.Plugs.Authorize do
 
   import Plug.Conn
 
-  alias AmicApi.AutoCrawl
+  alias AmicApi.{ActorId, AutoCrawl}
   alias AmicApi.Plugs.VerifySignature
-  alias AmicStore.{Actor, Repo}
+  alias AmicStore.Actor
 
   @behaviour Plug
 
@@ -79,7 +79,7 @@ defmodule AmicApi.Plugs.Authorize do
 
       case authorize(signer, requested) do
         :ok ->
-          assign(conn, :authorized_actor, requested)
+          assign(conn, :authorized_actor, ActorId.resolve_id(requested))
 
         {:error, :missing_signature} ->
           reject(
@@ -99,16 +99,16 @@ defmodule AmicApi.Plugs.Authorize do
 
         {:error, :unknown_actor} ->
           case AutoCrawl.maybe_enqueue(requested) do
-            {:queued, _} ->
+            {:queued, queued_actor} ->
               conn
               |> put_resp_content_type("application/activity+json")
               |> send_resp(
                 202,
                 Jason.encode!(%{
                   "status" => "crawl_queued",
-                  "actor" => requested,
+                  "actor" => queued_actor,
                   "message" =>
-                    "That actor is not in the index yet. A polite crawl has been queued — try again in a minute."
+                    "That actor is not in the index yet. A polite crawl has been queued — try again in an hour."
                 })
               )
               |> halt()
@@ -141,14 +141,17 @@ defmodule AmicApi.Plugs.Authorize do
   def authorize(signer, requested) when is_binary(signer) and signer == requested, do: :ok
 
   def authorize(signer, requested) when is_binary(requested) do
-    case Repo.get_by(Actor, ap_id: requested) do
-      nil ->
+    case ActorId.resolve(requested) do
+      :not_found ->
         {:error, :unknown_actor}
 
-      %Actor{discoverable: true} ->
+      {:ok, %Actor{ap_id: ap_id}} when is_binary(signer) and signer == ap_id ->
         :ok
 
-      %Actor{discoverable: false} ->
+      {:ok, %Actor{discoverable: true}} ->
+        :ok
+
+      {:ok, %Actor{discoverable: false}} ->
         if is_nil(signer), do: {:error, :missing_signature}, else: {:error, :not_discoverable}
     end
   end

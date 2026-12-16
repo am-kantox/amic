@@ -54,11 +54,53 @@ defmodule AmicApi.AutoCrawlTest do
       ap_id = "https://mastodon.social/users/optedout"
       :ok = OptOut.register(ap_id)
 
-      assert :skipped =
-               AutoCrawl.maybe_enqueue(ap_id,
+      for form <- [
+            ap_id,
+            "https://mastodon.social/@optedout",
+            "@optedout@mastodon.social"
+          ] do
+        assert :skipped =
+                 AutoCrawl.maybe_enqueue(form,
+                   enabled: true,
+                   inserter: fn _ -> flunk("should not enqueue opted-out actor #{form}") end
+                 )
+      end
+    end
+
+    test "normalizes handles and cross-instance profile URLs before enqueueing" do
+      parent = self()
+
+      inserter = fn changeset ->
+        send(parent, {:enqueued, changeset})
+        {:ok, changeset}
+      end
+
+      assert {:queued, "https://mastodon.social/@alice"} =
+               AutoCrawl.maybe_enqueue("@alice@mastodon.social",
                  enabled: true,
-                 inserter: fn _ -> flunk("should not enqueue opted-out actor") end
+                 inserter: inserter
                )
+
+      assert_received {:enqueued, cs1}
+      assert cs1.changes.args["url"] == "https://mastodon.social/@alice"
+
+      assert {:queued, "https://mastodon.social/@alice"} =
+               AutoCrawl.maybe_enqueue("https://fosstodon.org/@alice@mastodon.social/",
+                 enabled: true,
+                 inserter: inserter
+               )
+
+      assert_received {:enqueued, cs2}
+      assert cs2.changes.args["url"] == "https://mastodon.social/@alice"
+
+      assert {:queued, "https://lemmy.world/c/elixir"} =
+               AutoCrawl.maybe_enqueue("!elixir@lemmy.world",
+                 enabled: true,
+                 inserter: inserter
+               )
+
+      assert_received {:enqueued, cs3}
+      assert cs3.changes.args["url"] == "https://lemmy.world/c/elixir"
     end
 
     test "skips hosts whose daily budget is already exhausted" do

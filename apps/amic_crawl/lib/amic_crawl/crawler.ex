@@ -226,7 +226,7 @@ defmodule AmicCrawl.Crawler do
   defp opted_out?(_url, _ctx), do: false
 
   defp visit(url, depth, frontier, state, ctx) do
-    case ctx.client.fetch_actor(url, ctx.client_opts) do
+    case fetch_actor_with_webfinger(url, ctx) do
       {:ok, doc} ->
         # Fetched successfully: if this URL was previously deferred, it is done.
         resolve_deferred(url, ctx)
@@ -261,6 +261,69 @@ defmodule AmicCrawl.Crawler do
         # A single unreachable actor must not abort the whole crawl.
         Logger.warning("amic: could not fetch actor #{url}: #{inspect(reason)}")
         {:ok, frontier, state}
+    end
+  end
+
+  defp fetch_actor_with_webfinger(url, ctx) do
+    case ctx.client.fetch_actor(url, ctx.client_opts) do
+      {:ok, %{id: id} = doc} when is_binary(id) and id != "" ->
+        {:ok, doc}
+
+      {:ok, doc} ->
+        # Preserve backwards compatibility for test fakes that omit `:id` unless
+        # WebFinger resolves a real actor URL.
+        {:ok, doc}
+
+      {:error, reason} ->
+        maybe_webfinger_fallback(url, reason, ctx)
+    end
+  end
+
+  defp maybe_webfinger_fallback(url, original_reason, ctx) do
+    with true <-
+           Code.ensure_loaded?(ctx.client) and
+             function_exported?(ctx.client, :resolve_webfinger, 3),
+         {:ok, host, username} <- webfinger_handle(url),
+         {:ok, canonical_url} <- ctx.client.resolve_webfinger(host, username, ctx.client_opts),
+         true <- canonical_url != url do
+      ctx.client.fetch_actor(canonical_url, ctx.client_opts)
+    else
+      _ -> {:error, original_reason}
+    end
+  end
+
+  defp webfinger_handle(url) do
+    case URI.parse(url) do
+      %URI{host: host, path: path} when is_binary(host) and host != "" and is_binary(path) ->
+        segments = path |> String.trim_trailing("/") |> String.split("/", trim: true)
+
+        case segments do
+          ["@" <> user] when user != "" ->
+            {:ok, String.downcase(host), user}
+
+          [prefix, user]
+          when prefix in [
+                 "users",
+                 "u",
+                 "c",
+                 "m",
+                 "user",
+                 "profile",
+                 "accounts",
+                 "a",
+                 "video-channels",
+                 "channel",
+                 "author",
+                 "people"
+               ] and user != "" ->
+            {:ok, String.downcase(host), user}
+
+          _ ->
+            :error
+        end
+
+      _ ->
+        :error
     end
   end
 

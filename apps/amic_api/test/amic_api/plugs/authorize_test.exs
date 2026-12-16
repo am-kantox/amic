@@ -152,6 +152,32 @@ defmodule AmicApi.Plugs.AuthorizeTest do
       assert conn.assigns.authorized_actor == @open
     end
 
+    test "canonicalizes /@user and @user@host to the indexed ap_id", %{public_pem: pub} do
+      {:ok, _} =
+        Repo.insert(
+          Actor.changeset(%Actor{}, %{
+            ap_id: "https://mastodon.social/users/mudasobwa",
+            host: "mastodon.social",
+            preferred_username: "mudasobwa",
+            discoverable: true
+          })
+        )
+
+      for form <- [
+            "https://mastodon.social/@mudasobwa",
+            "https://mastodon.social/users/mudasobwa/",
+            "@mudasobwa@mastodon.social"
+          ] do
+        conn =
+          conn("GET", "/v1/graph/x")
+          |> Map.put(:path_params, %{"ap_id" => URI.encode_www_form(form)})
+          |> Authorize.call(Authorize.init(key_fetcher: fn _ -> {:ok, pub} end, cache_keys: false))
+
+        refute conn.halted
+        assert conn.assigns.authorized_actor == "https://mastodon.social/users/mudasobwa"
+      end
+    end
+
     test "refuses an unsigned request for a non-discoverable actor", %{public_pem: pub} do
       conn =
         conn("GET", "/v1/graph/x")

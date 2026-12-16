@@ -50,6 +50,53 @@ defmodule AmicActivitypub.Client do
     end
   end
 
+  @doc """
+  Resolve a Fediverse handle (`user` on `host`) to its canonical ActivityPub
+  actor URL via WebFinger (`/.well-known/webfinger`).
+
+  Returns `{:ok, href}` when a safe `rel="self"` ActivityPub link is found, or
+  `{:error, reason}` otherwise.
+  """
+  @spec resolve_webfinger(String.t(), String.t(), keyword()) ::
+          {:ok, String.t()} | {:error, term()}
+  def resolve_webfinger(host, username, opts \\ [])
+      when is_binary(host) and is_binary(username) do
+    resource = URI.encode_www_form("acct:#{username}@#{host}")
+    url = "https://#{host}/.well-known/webfinger?resource=#{resource}"
+
+    with {:ok, %{"links" => links}} when is_list(links) <- get_json(url, opts),
+         href when is_binary(href) <- find_self_ap_link(links),
+         true <- safe_url?(href) do
+      {:ok, href}
+    else
+      {:error, reason} -> {:error, reason}
+      false -> {:error, :unsafe_url}
+      _ -> {:error, :webfinger_not_found}
+    end
+  end
+
+  defp find_self_ap_link(links) do
+    links
+    |> Enum.find(fn link ->
+      is_map(link) and
+        link["rel"] == "self" and
+        is_binary(link["href"]) and
+        ap_link_type?(link["type"])
+    end)
+    |> case do
+      %{"href" => href} -> href
+      _ -> nil
+    end
+  end
+
+  defp ap_link_type?(type) when is_binary(type) do
+    down = String.downcase(type)
+    String.starts_with?(down, "application/activity+json") or
+      String.starts_with?(down, "application/ld+json")
+  end
+
+  defp ap_link_type?(_), do: false
+
   @public_collections [
     "https://www.w3.org/ns/activitystreams#Public",
     "as:Public",

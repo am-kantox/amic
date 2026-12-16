@@ -31,7 +31,7 @@ defmodule AmicApi.Router do
 
   require Logger
 
-  alias AmicApi.{AutoCrawl, Delivery, GraphCache, Inbox, Suggestions}
+  alias AmicApi.{ActorId, AutoCrawl, Delivery, GraphCache, Inbox, Suggestions}
   alias AmicApi.Plugs.{Authorize, VerifySignature}
   alias AmicCore.{Request, Suggestion}
 
@@ -187,6 +187,8 @@ defmodule AmicApi.Router do
   defp do_handle_suggestions(conn, body) do
     with {:ok, decoded} <- decode(body),
          {:ok, request} <- Request.from_map(decoded),
+         canonical_poi <- ActorId.resolve_id(request.person_of_interest),
+         request <- %{request | person_of_interest: canonical_poi},
          :ok <- Authorize.authorize(conn.assigns[:signer], request.person_of_interest),
          {:ok, collection} <- cached_suggestions(request) do
       cache_scope = if conn.assigns[:signed], do: "private", else: "public"
@@ -261,7 +263,7 @@ defmodule AmicApi.Router do
           "status" => "crawl_queued",
           "actor" => actor,
           "message" =>
-            "That actor is not in the index yet. A polite crawl has been queued — try again in a minute."
+            "That actor is not in the index yet. A polite crawl has been queued — try again in an hour."
         })
 
       :skipped ->
@@ -440,16 +442,18 @@ defmodule AmicApi.Router do
     with {:ok, body, conn} <- read_body(conn),
          {:ok, decoded} <- decode(body),
          {:ok, request} <- Request.from_map(decoded) do
-      case load_or_error(request.person_of_interest) do
+      poi = ActorId.resolve_id(request.person_of_interest)
+
+      case load_or_error(poi) do
         {:ok, graph} ->
           results =
-            AmicCore.Bridge.suggest(graph, request.person_of_interest,
+            AmicCore.Bridge.suggest(graph, poi,
               limit: request.limit,
               langs: request.languages
             )
 
           collection =
-            AmicCore.Suggestion.new(request.person_of_interest, results,
+            AmicCore.Suggestion.new(poi, results,
               aggregator: aggregator_id()
             )
 
@@ -483,16 +487,18 @@ defmodule AmicApi.Router do
     with {:ok, body, conn} <- read_body(conn),
          {:ok, decoded} <- decode(body),
          {:ok, request} <- Request.from_map(decoded) do
-      case load_or_error(request.person_of_interest) do
+      poi = ActorId.resolve_id(request.person_of_interest)
+
+      case load_or_error(poi) do
         {:ok, graph} ->
           results =
-            AmicCore.Reciprocity.suggest(graph, request.person_of_interest,
+            AmicCore.Reciprocity.suggest(graph, poi,
               limit: request.limit,
               langs: request.languages
             )
 
           collection =
-            AmicCore.Suggestion.new(request.person_of_interest, results,
+            AmicCore.Suggestion.new(poi, results,
               aggregator: aggregator_id()
             )
 
@@ -525,8 +531,8 @@ defmodule AmicApi.Router do
   # A GET rather than a POST: it is a read-only question about a specific actor,
   # and putting it in the path makes it shareable and cacheable.
   get "/v1/why-not/:ap_id/:actor" do
-    ap_id = URI.decode(ap_id)
-    actor = URI.decode(actor)
+    ap_id = ap_id |> URI.decode() |> ActorId.resolve_id()
+    actor = actor |> URI.decode() |> ActorId.resolve_id()
     langs = query_langs(conn)
 
     case load_or_error(ap_id) do
@@ -609,7 +615,7 @@ defmodule AmicApi.Router do
     if conn.halted do
       conn
     else
-      handle_graph(conn, URI.decode(ap_id))
+      handle_graph(conn, conn.assigns[:authorized_actor] || ActorId.resolve_id(URI.decode(ap_id)))
     end
   end
 

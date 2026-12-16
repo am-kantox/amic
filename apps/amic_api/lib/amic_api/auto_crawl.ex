@@ -12,6 +12,7 @@ defmodule AmicApi.AutoCrawl do
   """
 
   alias AmicActivitypub.Client
+  alias AmicApi.ActorId
   alias AmicCrawl.Worker.CrawlActor
   alias AmicStore.{CrawlBudget, OptOut}
 
@@ -31,12 +32,13 @@ defmodule AmicApi.AutoCrawl do
 
   def maybe_enqueue(ap_id, opts) when is_binary(ap_id) do
     enabled = Keyword.get(opts, :enabled, enabled?())
+    target = ActorId.normalize_url(ap_id)
 
     with true <- enabled,
-         true <- valid_target_url?(ap_id, opts),
+         true <- valid_target_url?(target, opts),
          false <- opted_out?(ap_id),
-         false <- budget_exhausted?(ap_id) do
-      enqueue(ap_id, opts)
+         false <- budget_exhausted?(target) do
+      enqueue(target, opts)
     else
       _ -> :skipped
     end
@@ -58,7 +60,9 @@ defmodule AmicApi.AutoCrawl do
   end
 
   defp opted_out?(ap_id) do
-    OptOut.opted_out?(ap_id)
+    ap_id
+    |> ActorId.candidate_ap_ids()
+    |> Enum.any?(&OptOut.opted_out?/1)
   rescue
     _ -> false
   end
