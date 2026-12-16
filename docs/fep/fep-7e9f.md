@@ -96,9 +96,11 @@ Implementations MUST use the `amic` prefix for the terms defined here:
 
 ## The `amic:Aggregator` actor
 
-An aggregator is an ActivityPub actor of type `amic:Aggregator`. It is a normal
-actor in every respect — it has an `id`, `inbox`, `outbox`, `followers`, and a
-`publicKey` — so existing software can address it without modification.
+An aggregator is an ActivityPub actor of type `amic:Aggregator`. Implementations
+SHOULD also include the standard ActivityStreams `Service` type, using a type
+array, so existing servers can resolve its actor and signing key without
+understanding this extension. It has an `id`, `inbox`, `outbox`, `followers`,
+and a `publicKey`.
 
 ```json
 {
@@ -108,7 +110,7 @@ actor in every respect — it has an `id`, `inbox`, `outbox`, `followers`, and a
     "https://w3id.org/fep/7e9f"
   ],
   "id": "https://amic.example/actor",
-  "type": "amic:Aggregator",
+  "type": ["Service", "amic:Aggregator"],
   "preferredUsername": "amic",
   "name": "Amic",
   "summary": "<p>Federated subscription suggestions.</p>",

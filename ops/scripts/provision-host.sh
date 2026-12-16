@@ -60,6 +60,8 @@ openssl rsa -in /etc/amic/actor.pem -check -noout >/dev/null
 
 install -o root -g root -m 0644 systemd/amic.service /etc/systemd/system/amic.service
 install -o root -g root -m 0755 ops/scripts/backup.sh /usr/local/sbin/amic-backup
+install -o root -g root -m 0755 ops/scripts/replicate-backups.py /usr/local/sbin/amic-backup-replicate
+install -o root -g root -m 0755 ops/scripts/enable-backup-replication.sh /usr/local/sbin/amic-backup-enable
 install -o root -g root -m 0644 systemd/amic-backup.service systemd/amic-backup.timer /etc/systemd/system/
 sudoers=$(mktemp)
 trap 'rm -f "$sudoers"' EXIT HUP INT TERM

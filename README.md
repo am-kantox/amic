@@ -84,6 +84,8 @@ configured key fails rather than falling back to unsigned traffic.
 
 Keep the signing key outside releases and retain it across every redeployment.
 The public identity is also discoverable as `acct:amic@amic.oeditus.com`.
+Its actor document includes both `Service` and `amic:Aggregator`: Mastodon
+rejects a custom actor type alone before attempting signature verification.
 Public HTTPS and key discovery are prerequisites for strict Mastodon servers,
 not a guarantee of access: instance policy, robots rules, and budgets still
 apply.
@@ -124,9 +126,9 @@ operator diagnosis. Five recent releases plus the rollback target are retained.
 and back up before destructive changes.
 
 The initial production release was installed manually from a locally tested
-Ubuntu 24.04 build. Automatic deployment becomes active only when these
-repository changes are committed and pushed; provisioning GitHub secrets alone
-does not publish workflows.
+Ubuntu 24.04 build. The CI-gated deployment workflow subsequently completed
+successfully. New source changes must still be committed and pushed before
+automatic deployment can include them.
 
 ### Operations, backups, and rollback
 
@@ -145,9 +147,86 @@ sudo systemctl list-timers amic-backup.timer --no-pager
 `/var/backups/amic/<UTC timestamp>/` directories contain a custom-format
 database dump, the protected runtime configuration/signing key archive, and
 the current release path. Backups are written to a temporary directory before
-being published; local copies older than 30 days are pruned. **These backups
-contain secrets. Replicate them to protected off-host storage separately**;
-local backups do not protect against loss of the server.
+being published. Local-only installations prune copies older than 30 days.
+With S3 replication configured, only successfully replicated local copies
+are eligible for pruning; pending copies are preserved even after 30 days.
+**These backups contain secrets.** Encrypted off-host replication is described
+below; local copies alone do not protect against loss of the server.
+
+### Encrypted S3 replication
+
+The infrastructure template is `ops/aws/amic-backups.yaml`. In the AWS
+CloudFormation console, select **us-west-2**, upload this template, name the
+stack `amic-backups`, retain `InstanceRoleName=certbot-dns-route53`, and
+acknowledge the named IAM capability. An administrator must create the stack;
+the instance's existing role deliberately cannot administer IAM.
+
+The stack creates `amic-backups-077464847320-us-west-2`, blocks public access,
+requires TLS, enables default S3 encryption and versioning, and expires current
+backup objects after 90 days. Noncurrent versions expire after seven days and
+incomplete multipart uploads after one day. Deleting the stack **retains the
+bucket**. This is lifecycle retention, not immutable Object Lock protection.
+The role gets an additional policy permitting only upload and multipart-abort
+under `amic/`; existing Certbot/Route 53 permissions are unchanged. It receives
+no backup read, list, or deletion rights.
+
+Before upload, each completed backup is packaged and encrypted with age. Only
+the public recipient is installed on production; S3 never receives plaintext.
+The recovery identity is retained on the operator workstation at
+`/home/am/.config/amic-backup/identity.txt` (mode 0600). **Back up this file in a
+separate protected location, such as a password manager or encrypted offline
+storage. Losing it makes the off-host backups unrecoverable.** Do not commit it,
+copy it to production, or print its contents. Retain historical identities
+until all backups encrypted to them have expired.
+
+The host additionally requires `age` and `python3-boto3`. The root-only
+`/etc/amic-backup/config.json` follows `ops/aws/backup-config.example.json`, and
+`/etc/amic-backup/recipients.txt` holds the public recipient. No static AWS
+keys are stored: the uploader requires the EC2 IAM credential provider and
+checks the expected bucket-owner account on uploads. The Amic runtime account
+cannot read this configuration and cannot access EC2 metadata.
+
+After the stack reports `CREATE_COMPLETE`, activate replication on the host:
+
+```sh
+sudo /usr/local/sbin/amic-backup-enable
+```
+
+This performs the initial catch-up upload **before** creating the
+`/etc/amic-backup/enabled` marker. A missing bucket or denied upload leaves
+replication unactivated and local backups intact. Without the marker, daily
+local backups continue and log that off-host activation is pending.
+
+Once activated, the existing daily backup service also encrypts and uploads
+pending backups. Upload errors fail the systemd run; monitor
+`journalctl -u amic-backup` and `systemctl --failed` or connect these to the
+operator's alerting system. A root-only `replicated.json` receipt records the
+ciphertext SHA-256 and destination only after the S3 transfer succeeds.
+Re-running `sudo /usr/local/sbin/amic-backup-replicate` catches up without
+reuploading matching receipts. Changed destinations/recipients require new
+uploads. Failed uploads are retried by the next run without deleting pending
+local copies; monitor disk space if replication remains broken.
+
+Objects are named `amic/<UTC backup timestamp>/backup.tar.age`. To verify an
+actual recovery copy, download one through an administrator-authorized S3
+console/session on the operator workstation; the server's upload-only role
+cannot download it. Then run:
+
+```sh
+python3 ops/scripts/verify-backup.py /path/to/downloaded/backup.tar.age \
+  --identity /home/am/.config/amic-backup/identity.txt
+```
+
+Optionally pass `--sha256` from the receipt or S3 object metadata. Verification
+decrypts into a protected temporary directory, validates the PostgreSQL archive,
+checks that runtime configuration and the federation key are present, then
+removes temporary plaintext. It does not restore over a running database or
+display secrets. This archive-validation check is not a substitute for periodic
+full database restores on a disposable recovery host.
+
+Production installation and the local encryption/recovery check do not by
+themselves prove an S3 upload. Confirm activation, upload receipts and a
+downloaded-object recovery check after the administrator creates the stack.
 
 To roll code back manually, atomically repoint `/opt/amic/current` to a known
 retained release, restart `amic`, and check `/ready`. Do not run an old release
@@ -1287,26 +1366,24 @@ mix run scripts/live_smoke.exs
 
 Not part of `mix test` — it makes outbound requests to third-party servers.
 
-**Result against real instances:**
+**Production result verified on 2026-12-15:** `mastodon.social` returned 401
+(`Request not signed`) for an unsigned actor fetch, then 200 for the same actor
+with Amic's production signature, and 200 for its following-collection root.
+The public key fingerprint remained unchanged throughout the interoperability
+fix.
 
-| Instance | Unsigned | Signed | Following |
-|---|---|---|---|
-| fosstodon.org | 200 | **OK** | 12 entries parsed |
-| mastodon.social | 401 | 503 | keyId unresolvable |
-| hachyderm.io | 401 | 503 | keyId unresolvable |
+The actor is `https://amic.oeditus.com/actor`, with key ID
+`https://amic.oeditus.com/actor#main-key`. Its type is
+`["Service", "amic:Aggregator"]`. Advertising only `amic:Aggregator` previously
+caused a 401 with `Unexpected object type for key`, despite a locally valid
+signature. A reachable key ID alone is therefore insufficient: the remote
+implementation must also recognize the signing actor.
 
-Fosstodon accepts our signed request end-to-end and we parse a real `following`
-collection from it, which is what demonstrates the wire format is correct.
-
-The two 503s are **key discovery, not signing**. Mastodon verifies a request by
-fetching `keyId` and checking the signature against the published public key. Our
-placeholder `keyId` (`https://amic.example/actor#main-key`) does not resolve, so the
-fetch fails. Local cryptographic verification of the same request returns
-`{:ok, key_id}`, and fosstodon — which does not verify keyId — accepts it.
-
-**To complete validation against strict instances,** host the Amic actor document at a
-real HTTPS URL and point the `key_id` at its `#main-key`. No signing code needs to
-change.
+The probe uses the configured persistent key, validates signed requests locally,
+spaces requests by over one second, fetches at most one following root, and
+does not enqueue crawls or alter the database. It prints public remote rejection
+details instead of assuming every 401/503 has the same cause. Set
+`AMIC_PROBE_ACTOR` to check another public HTTPS actor deliberately.
 
 
 ---

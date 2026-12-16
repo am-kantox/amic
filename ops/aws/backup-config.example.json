@@ -1,0 +1,7 @@
+{
+  "bucket": "amic-backups-077464847320-us-west-2",
+  "region": "us-west-2",
+  "prefix": "amic/",
+  "account_id": "077464847320",
+  "recipient_file": "/etc/amic-backup/recipients.txt"
+}

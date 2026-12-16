@@ -136,7 +136,7 @@ defmodule AmicApi.RouterTest do
       doc = body(conn)
 
       assert conn.status == 200
-      assert doc["type"] == "amic:Aggregator"
+      assert ["Service", "amic:Aggregator"] = doc["type"]
       assert doc["id"] == AmicApi.Router.aggregator_id()
     end
 

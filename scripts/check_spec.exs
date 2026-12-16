@@ -83,6 +83,14 @@ defmodule AmicSpecCheck do
     end
   end
 
+  defp check_invariants(%{"type" => types} = obj, index) when is_list(types) do
+    if "Service" in types and "amic:Aggregator" in types do
+      check_aggregator(obj, index)
+    else
+      fail(index, "unexpected types #{inspect(types)}")
+    end
+  end
+
   defp check_invariants(%{"type" => type} = obj, index) do
     case type do
       "amic:SuggestionCollection" -> check_collection(obj, index)

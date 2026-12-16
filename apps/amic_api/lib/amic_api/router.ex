@@ -723,7 +723,7 @@ defmodule AmicApi.Router do
         "https://w3id.org/fep/7e9f"
       ],
       "id" => id,
-      "type" => "amic:Aggregator",
+      "type" => ["Service", "amic:Aggregator"],
       "preferredUsername" => "amic",
       "name" => "Amic",
       "summary" => "<p>Federated subscription suggestions.</p>",

@@ -1,10 +1,12 @@
 [Unit]
 Description=Back up Amic database and persistent signing identity
-After=postgresql.service
+Wants=network-online.target
+After=network-online.target postgresql.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/amic-backup
+TimeoutStartSec=30min
 UMask=0077
 Nice=10
 IOSchedulingClass=idle

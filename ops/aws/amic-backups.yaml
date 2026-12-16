@@ -1,0 +1,99 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Encrypted off-host Amic backups and upload-only EC2 permissions.
+
+Parameters:
+  InstanceRoleName:
+    Type: String
+    Default: certbot-dns-route53
+    Description: Existing EC2 role; its current Route 53 permissions are preserved.
+    AllowedPattern: "[A-Za-z0-9+=,.@_-]+"
+
+Resources:
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "amic-backups-${AWS::AccountId}-${AWS::Region}"
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: BackupRetention
+            Status: Enabled
+            Prefix: amic/
+            ExpirationInDays: 90
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 7
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: RemoveExpiredDeleteMarkers
+            Status: Enabled
+            Prefix: amic/
+            ExpiredObjectDeleteMarker: true
+      Tags:
+        - Key: Application
+          Value: Amic
+        - Key: Purpose
+          Value: EncryptedRecoveryBackups
+
+  TLSOnlyPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BackupBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyUnencryptedTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt BackupBucket.Arn
+              - !Sub "${BackupBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  BackupUploadPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: amic-backup-upload
+      Roles:
+        - !Ref InstanceRoleName
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: UploadEncryptedBackups
+            Effect: Allow
+            Action:
+              - s3:PutObject
+              - s3:AbortMultipartUpload
+            Resource: !Sub "${BackupBucket.Arn}/amic/*"
+            Condition:
+              StringEquals:
+                s3:ResourceAccount: !Ref AWS::AccountId
+
+Outputs:
+  BucketName:
+    Value: !Ref BackupBucket
+  Region:
+    Value: !Ref AWS::Region
+  Prefix:
+    Value: amic/
+  Destination:
+    Value: !Sub "s3://${BackupBucket}/amic/"
+  InstanceRole:
+    Value: !Ref InstanceRoleName

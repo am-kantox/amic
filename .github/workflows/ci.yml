@@ -107,8 +107,16 @@ jobs:
 
       - name: Validate deployment tooling
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends age
           shellcheck ops/scripts/*.sh rel/overlays/bin/server rel/overlays/bin/migrate
           python3 -m unittest discover -s test -p '*_test.py' -v
+
+      - name: Validate backup infrastructure
+        run: |
+          python3 -m venv /tmp/amic-cfn-lint
+          /tmp/amic-cfn-lint/bin/pip install cfn-lint==1.63.0
+          /tmp/amic-cfn-lint/bin/cfn-lint ops/aws/amic-backups.yaml
 
       - name: Validate the FEP examples
         run: mix run --no-start scripts/check_spec.exs
