@@ -8,6 +8,8 @@ defmodule AmicStore.Accounts do
 
   alias AmicStore.{
     Crypto,
+    FediverseOAuthApp,
+    FediverseOAuthState,
     InviteCode,
     LocalUser,
     LocalUserFollow,
@@ -148,6 +150,185 @@ defmodule AmicStore.Accounts do
   def decrypt_private_key(%LocalUser{encrypted_private_key: blob}) do
     Crypto.decrypt_key(blob)
   end
+
+  # ---------------------------------------------------------------------------
+  # Federated (OAuth2) sign-in & transparent account provisioning
+  # ---------------------------------------------------------------------------
+
+  @oauth_state_ttl_seconds 600
+
+  @doc """
+  Find an existing account linked to `external_ap_id` or transparently provision
+  an active `LocalUser` for a remote Fediverse identity verified via OAuth2.
+  """
+  @spec find_or_create_federated_user(map(), keyword()) ::
+          {:ok, LocalUser.t()}
+          | {:error, :account_suspended | :account_rejected | :pending_approval | Ecto.Changeset.t()}
+  def find_or_create_federated_user(
+        %{external_ap_id: external_ap_id, host: host, username: remote_username} = info,
+        opts \\ []
+      )
+      when is_binary(external_ap_id) and is_binary(host) and is_binary(remote_username) do
+    case Repo.get_by(LocalUser, external_ap_id: external_ap_id) do
+      %LocalUser{status: "active"} = user ->
+        {:ok, user}
+
+      %LocalUser{status: "suspended"} ->
+        {:error, :account_suspended}
+
+      %LocalUser{status: "rejected"} ->
+        {:error, :account_rejected}
+
+      %LocalUser{status: "pending"} ->
+        {:error, :pending_approval}
+
+      nil ->
+        local_username = pick_unique_username(remote_username, host)
+        {private_pem, public_pem} = Keyword.get_lazy(opts, :keypair, &Crypto.generate_rsa_keypair/0)
+
+        attrs = %{
+          username: local_username,
+          display_name: normalize_blank(Map.get(info, :display_name)) || remote_username,
+          bio: normalize_blank(Map.get(info, :bio)),
+          password_hash: Crypto.hash_password(Crypto.random_token(32)),
+          role: "user",
+          status: "active",
+          approved_at: now_utc(),
+          public_key_pem: public_pem,
+          encrypted_private_key: Crypto.encrypt_key(private_pem),
+          discoverable: true,
+          auth_provider: "fediverse",
+          external_ap_id: external_ap_id,
+          external_host: String.downcase(host),
+          external_handle: "@#{remote_username}@#{String.downcase(host)}"
+        }
+
+        %LocalUser{}
+        |> LocalUser.registration_changeset(attrs)
+        |> Repo.insert()
+    end
+  end
+
+  @spec get_oauth_app(String.t(), String.t()) :: FediverseOAuthApp.t() | nil
+  def get_oauth_app(host, redirect_uri) do
+    Repo.get_by(FediverseOAuthApp, host: String.downcase(host), redirect_uri: redirect_uri)
+  end
+
+  @spec save_oauth_app(map()) :: {:ok, FediverseOAuthApp.t()} | {:error, Ecto.Changeset.t()}
+  def save_oauth_app(%{
+        host: host,
+        client_id: client_id,
+        client_secret: client_secret,
+        redirect_uri: redirect_uri,
+        scopes: scopes
+      }) do
+    %FediverseOAuthApp{}
+    |> FediverseOAuthApp.changeset(%{
+      host: String.downcase(host),
+      client_id: client_id,
+      encrypted_client_secret: Crypto.encrypt_key(client_secret),
+      redirect_uri: redirect_uri,
+      scopes: scopes
+    })
+    |> Repo.insert(
+      on_conflict: [
+        set: [
+          client_id: client_id,
+          encrypted_client_secret: Crypto.encrypt_key(client_secret),
+          scopes: scopes,
+          updated_at: now_utc()
+        ]
+      ],
+      conflict_target: [:host, :redirect_uri],
+      returning: true
+    )
+  end
+
+  @spec decrypt_oauth_secret(FediverseOAuthApp.t()) ::
+          {:ok, String.t()} | {:error, :decryption_failed}
+  def decrypt_oauth_secret(%FediverseOAuthApp{encrypted_client_secret: blob}) do
+    Crypto.decrypt_key(blob)
+  end
+
+  @spec create_oauth_state(String.t(), keyword()) ::
+          {:ok, String.t(), FediverseOAuthState.t()} | {:error, Ecto.Changeset.t()}
+  def create_oauth_state(host, opts \\ []) do
+    raw_state = Crypto.random_token(32)
+    ttl = Keyword.get(opts, :ttl_seconds, @oauth_state_ttl_seconds)
+    expires_at = DateTime.add(now_utc(), ttl, :second)
+
+    attrs = %{
+      state_hash: Crypto.hash_token(raw_state),
+      host: String.downcase(host),
+      return_to: Keyword.get(opts, :return_to),
+      expires_at: expires_at
+    }
+
+    case %FediverseOAuthState{} |> FediverseOAuthState.changeset(attrs) |> Repo.insert() do
+      {:ok, record} -> {:ok, raw_state, record}
+      {:error, cs} -> {:error, cs}
+    end
+  end
+
+  @spec consume_oauth_state(String.t() | nil) ::
+          {:ok, FediverseOAuthState.t()} | {:error, :invalid_state}
+  def consume_oauth_state(raw_state) when is_binary(raw_state) and raw_state != "" do
+    hash = Crypto.hash_token(raw_state)
+    now = now_utc()
+
+    Repo.transaction(fn ->
+      case Repo.one(
+             from(s in FediverseOAuthState,
+               where: s.state_hash == ^hash and s.expires_at > ^now,
+               lock: "FOR UPDATE"
+             )
+           ) do
+        nil ->
+          Repo.rollback(:invalid_state)
+
+        record ->
+          Repo.delete!(record)
+          record
+      end
+    end)
+  end
+
+  def consume_oauth_state(_), do: {:error, :invalid_state}
+
+  defp pick_unique_username(remote_username, host) do
+    base = sanitize_username(remote_username)
+    host_slug = host |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_") |> String.trim("_")
+
+    candidates = [
+      base,
+      truncate_username("#{base}_#{host_slug}"),
+      truncate_username("#{base}_#{:crypto.strong_rand_bytes(3) |> Base.encode16(case: :lower)}")
+    ]
+
+    Enum.find(candidates, fn cand ->
+      String.length(cand) >= 3 and
+        not MapSet.member?(LocalUser.reserved_usernames(), cand) and
+        is_nil(get_by_username(cand))
+    end) ||
+      "u_" <> (:crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower))
+  end
+
+  defp sanitize_username(raw) do
+    cleaned =
+      raw
+      |> String.downcase()
+      |> String.replace(~r/[^a-z0-9_]/, "_")
+      |> String.replace(~r/^_+/, "")
+      |> truncate_username()
+
+    cond do
+      cleaned == "" -> "user"
+      String.length(cleaned) < 3 -> String.pad_trailing(cleaned, 3, "0")
+      true -> cleaned
+    end
+  end
+
+  defp truncate_username(str), do: String.slice(str, 0, 30)
 
   # ---------------------------------------------------------------------------
   # Lookups

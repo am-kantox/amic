@@ -231,7 +231,25 @@ defmodule AmicApi.Web.Pages do
   def login_html do
     body = """
     <section class="panel">
-      <h2>Sign in</h2>
+      <h2>Sign in with your Fediverse account</h2>
+      <form id="fedi-form">
+        <div class="field">
+          <label for="fedi-instance">Fediverse instance or handle</label>
+          <input id="fedi-instance" name="instance" type="text" class="mono" required
+                 placeholder="mastodon.social or @you@mastodon.social">
+          <p class="hint">
+            Works transparently with Mastodon, Pleroma, Akkoma, GoToSocial, Pixelfed, and
+            other Mastodon-compatible instances. Amic requests read-only account verification
+            and never stores your remote access token.
+          </p>
+        </div>
+        <button id="fedi-submit" type="submit" class="full">Continue with Fediverse</button>
+        <div id="fedi-status" class="status"></div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2>Or sign in with a local Amic account</h2>
       <form id="login-form">
         <div class="field">
           <label for="username">Username</label>
@@ -241,18 +259,55 @@ defmodule AmicApi.Web.Pages do
           <label for="password">Password</label>
           <input id="password" name="password" type="password" required autocomplete="current-password">
         </div>
-        <button type="submit" class="full">Sign in</button>
+        <button type="submit" class="full sec">Sign in</button>
         <div id="status" class="status"></div>
-        <p class="hint">Need an account? <a href="/register">Register on this Amic node</a>.</p>
+        <p class="hint">Need a local account on this node? <a href="/register">Register here</a>.</p>
       </form>
     </section>
     """
 
     js = """
     (function () {
+      var fediForm = document.getElementById('fedi-form');
+      var fediBtn = document.getElementById('fedi-submit');
+      var fediStatus = document.getElementById('fedi-status');
       var form = document.getElementById('login-form');
       var status = document.getElementById('status');
-      function show(kind, msg) { status.className = 'status show ' + kind; status.textContent = msg; }
+
+      function show(el, kind, msg) { el.className = 'status show ' + kind; el.textContent = msg; }
+
+      var errParam = new URLSearchParams(window.location.search).get('error');
+      if (errParam) { show(fediStatus, 'err', errParam); }
+
+      fediForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        fediBtn.disabled = true;
+        fediBtn.textContent = 'Connecting to instance…';
+        fetch('/v1/auth/fediverse/start', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            instance: document.getElementById('fedi-instance').value.trim(),
+            return_to: '/account'
+          })
+        })
+          .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s === 200 && r.b && r.b.authorize_url) {
+              window.location.href = r.b.authorize_url;
+            } else {
+              show(fediStatus, 'err', (r.b && r.b.message) || 'Could not start Fediverse sign-in.');
+              fediBtn.disabled = false;
+              fediBtn.textContent = 'Continue with Fediverse';
+            }
+          })
+          .catch(function () {
+            show(fediStatus, 'err', 'Could not reach the server.');
+            fediBtn.disabled = false;
+            fediBtn.textContent = 'Continue with Fediverse';
+          });
+      });
+
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         fetch('/v1/auth/login', {
@@ -268,10 +323,10 @@ defmodule AmicApi.Web.Pages do
             if (r.s === 200) {
               window.location.href = (r.b.user && r.b.user.role === 'admin') ? '/admin' : '/account';
             } else {
-              show(r.s === 403 ? 'warn' : 'err', (r.b && r.b.message) || 'Sign in failed.');
+              show(status, r.s === 403 ? 'warn' : 'err', (r.b && r.b.message) || 'Sign in failed.');
             }
           })
-          .catch(function () { show('err', 'Could not reach the server.'); });
+          .catch(function () { show(status, 'err', 'Could not reach the server.'); });
       });
     })();
     """

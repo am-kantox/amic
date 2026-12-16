@@ -6,7 +6,7 @@ HTTP API, ActivityPub inbox/federation layer, and self-contained web GUI for Ami
 
 - **FEP-7e9f aggregator:** `/actor`, `/.well-known/webfinger`, `/inbox`, `/v1/suggestions`, `/v1/optout`, `/v1/bridges`, `/v1/reciprocal`, `/v1/why-not/:ap_id/:actor`, `/v1/graph/:ap_id`, `/v1/search`.
 - **Fediverse actor canonicalization:** `AmicApi.ActorId` resolves handles (`@user@host`, `!comm@host`) and profile URLs across Mastodon, Misskey, Lemmy, Friendica, PeerTube, BookWyrm, Pixelfed, Pleroma/Akkoma, GoToSocial, WordPress, and WriteFreely.
-- **Local Fediverse node:** registration with invite codes (instant) or admin approval (`/admin`), per-user ActivityPub `Person` actors (`/users/:username`, `/@:username`, per-user `/inbox`, `/outbox`, `/followers`, `/following`, `/statuses/:id`), cookie sessions with CSRF protection, and personal graph/search history & bookmarks (`/account`, `/v1/me/*`).
+- **Local Fediverse node & federated OAuth login:** transparent "Sign in with Fediverse" via dynamic OAuth2 registration (`POST /v1/auth/fediverse/start`, `GET /v1/auth/fediverse/callback`), plus local registration with invite codes (instant) or admin approval (`/admin`), per-user ActivityPub `Person` actors (`/users/:username`, `/@:username`, per-user `/inbox`, `/outbox`, `/followers`, `/following`, `/statuses/:id`), cookie sessions with CSRF protection, and personal graph/search history & bookmarks (`/account`, `/v1/me/*`).
 
 Bootstrap an admin account in development with:
 

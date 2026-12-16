@@ -7,7 +7,7 @@ defmodule AmicApi.AccountHandlers do
 
   import Plug.Conn
 
-  alias AmicApi.{ActorId, Inbox, UserFederation}
+  alias AmicApi.{ActorId, FediverseOAuth, Inbox, UserFederation}
   alias AmicApi.Plugs.{Session, VerifySignature}
   alias AmicApi.Web.Pages
   alias AmicStore.{Accounts, InviteCode, LocalUser, UserHistory}
@@ -256,6 +256,83 @@ defmodule AmicApi.AccountHandlers do
       {:error, :invalid_csrf} ->
         send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
     end
+  end
+
+  @doc "Start a transparent Fediverse OAuth2 login flow."
+  def fediverse_oauth_start(conn) do
+    with {:ok, body, conn} <- read_body(conn),
+         {:ok, params} <- decode_json(body) do
+      instance = params["instance"] || params["handle"] || ""
+      return_to = params["return_to"] || "/account"
+
+      case FediverseOAuth.start(instance, return_to: return_to) do
+        {:ok, authorize_url} ->
+          send_json(conn, 200, %{"authorize_url" => authorize_url})
+
+        {:error, :invalid_instance} ->
+          send_error(
+            conn,
+            400,
+            "invalid_instance",
+            "Enter a valid public Fediverse instance domain or handle (e.g. mastodon.social or @you@mastodon.social)."
+          )
+
+        {:error, _reason} ->
+          send_error(
+            conn,
+            502,
+            "oauth_registration_failed",
+            "Could not start OAuth sign-in with that instance. Make sure it supports Mastodon-compatible OAuth."
+          )
+      end
+    else
+      {:error, :invalid_json} ->
+        send_error(conn, 400, "invalid_json", "Request body is not valid JSON.")
+    end
+  end
+
+  @doc "Complete a transparent Fediverse OAuth2 callback and set the session cookie."
+  def fediverse_oauth_callback(conn) do
+    params = Plug.Conn.fetch_query_params(conn).query_params
+    code = params["code"]
+    state = params["state"]
+    oauth_error = params["error"]
+
+    cond do
+      is_binary(oauth_error) and oauth_error != "" ->
+        redirect_with_error(conn, "Authorization was cancelled or denied by your instance.")
+
+      true ->
+        case FediverseOAuth.complete(code, state) do
+          {:ok, user, return_to} ->
+            {:ok, raw_token, _session} = Accounts.create_session(user)
+
+            conn
+            |> Session.put_session_cookie(raw_token)
+            |> put_resp_header("location", return_to)
+            |> send_resp(302, "")
+
+          {:error, :invalid_state} ->
+            redirect_with_error(conn, "Sign-in session expired or invalid. Please try again.")
+
+          {:error, :account_suspended} ->
+            redirect_with_error(conn, "This account has been suspended.")
+
+          {:error, :account_rejected} ->
+            redirect_with_error(conn, "This account is not permitted to sign in.")
+
+          {:error, _reason} ->
+            redirect_with_error(conn, "Could not complete Fediverse sign-in. Please try again.")
+        end
+    end
+  end
+
+  defp redirect_with_error(conn, message) do
+    location = "/login?error=" <> URI.encode_www_form(message)
+
+    conn
+    |> put_resp_header("location", location)
+    |> send_resp(302, "")
   end
 
   # ---------------------------------------------------------------------------
@@ -565,7 +642,12 @@ defmodule AmicApi.AccountHandlers do
       "role" => u.role,
       "status" => u.status,
       "discoverable" => u.discoverable,
-      "handle" => UserFederation.handle(u),
+      "auth_provider" => u.auth_provider,
+      "external_ap_id" => u.external_ap_id,
+      "external_host" => u.external_host,
+      "external_handle" => u.external_handle,
+      "handle" => u.external_handle || UserFederation.handle(u),
+      "local_handle" => UserFederation.handle(u),
       "actor_id" => UserFederation.actor_id(u),
       "profile_url" => UserFederation.profile_url(u)
     }

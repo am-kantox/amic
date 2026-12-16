@@ -645,6 +645,14 @@ defmodule AmicApi.Router do
     AccountHandlers.logout(conn)
   end
 
+  post "/v1/auth/fediverse/start" do
+    AccountHandlers.fediverse_oauth_start(conn)
+  end
+
+  get "/v1/auth/fediverse/callback" do
+    AccountHandlers.fediverse_oauth_callback(conn)
+  end
+
   get "/v1/me" do
     AccountHandlers.me(conn)
   end

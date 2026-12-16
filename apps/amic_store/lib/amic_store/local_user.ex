@@ -32,6 +32,10 @@ defmodule AmicStore.LocalUser do
     field(:encrypted_private_key, :binary)
     field(:discoverable, :boolean, default: true)
     field(:preferences, :map, default: %{})
+    field(:auth_provider, :string, default: "local")
+    field(:external_ap_id, :string)
+    field(:external_host, :string)
+    field(:external_handle, :string)
 
     belongs_to(:invite_code, AmicStore.InviteCode)
     belongs_to(:approved_by, __MODULE__)
@@ -64,7 +68,11 @@ defmodule AmicStore.LocalUser do
       :public_key_pem,
       :encrypted_private_key,
       :discoverable,
-      :preferences
+      :preferences,
+      :auth_provider,
+      :external_ap_id,
+      :external_host,
+      :external_handle
     ])
     |> update_change(:username, fn u -> u |> String.trim() |> String.downcase() end)
     |> validate_required([:username, :password_hash, :public_key_pem, :encrypted_private_key])
@@ -75,7 +83,9 @@ defmodule AmicStore.LocalUser do
     |> validate_not_reserved()
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:role, @roles)
+    |> validate_inclusion(:auth_provider, ~w(local fediverse))
     |> unique_constraint(:username, name: :local_users_lower_username_index)
+    |> unique_constraint(:external_ap_id, name: :local_users_external_ap_id_index)
   end
 
   def status_changeset(user, attrs) do
