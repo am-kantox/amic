@@ -79,8 +79,11 @@ defmodule AmicApi.Web.Page do
       min-height: 100vh;
     }
     header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
       border-bottom: 1px solid var(--border);
-      padding: 18px 32px;
+      padding: 16px 32px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -91,12 +94,28 @@ defmodule AmicApi.Web.Page do
     header .brand { display: flex; align-items: baseline; gap: 14px; }
     header h1 { font-size: 19px; margin: 0; letter-spacing: -0.01em; font-weight: 600; }
     header .tag { color: var(--muted); font-size: 13px; }
-    header nav { display: flex; align-items: center; gap: 14px; font-size: 13px; }
+    header nav { display: flex; align-items: center; gap: 10px; font-size: 13px; }
     header nav a, header nav button.link {
-      color: var(--muted); text-decoration: none; background: none; border: none;
-      padding: 0; font: inherit; cursor: pointer; width: auto; font-weight: 500;
+      color: var(--text); text-decoration: none; background: var(--panel-2);
+      border: 1px solid var(--border); border-radius: 7px;
+      padding: 6px 12px; font: inherit; cursor: pointer; width: auto; font-weight: 500;
     }
-    header nav a:hover, header nav button.link:hover { color: var(--text); }
+    header nav a.primary { background: var(--accent); color: #04101f; border-color: var(--accent); font-weight: 600; }
+    header nav a:hover, header nav button.link:hover { filter: brightness(1.1); }
+    .login-card { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
+    .login-card .inline-row { display: flex; gap: 8px; }
+    .login-card .inline-row input { flex: 1; }
+    .login-card .inline-row button { width: auto; white-space: nowrap; padding: 10px 14px; }
+    .login-card .sublinks { margin-top: 8px; font-size: 12px; color: var(--muted); }
+    .login-card .sublinks a { color: var(--accent); text-decoration: none; }
+    .login-card .sublinks a:hover { text-decoration: underline; }
+    .graph-legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-bottom: 8px; flex-wrap: wrap; }
+    .graph-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .graph-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
+    .note-banner {
+      background: rgba(79,156,249,.1); border: 1px solid rgba(79,156,249,.35);
+      color: #a8d1ff; border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-bottom: 14px;
+    }
     .hist-box { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); display: none; }
     .hist-box.show { display: block; }
     .hist-item {
@@ -232,7 +251,7 @@ defmodule AmicApi.Web.Page do
       <nav id="nav">
         <a href="/account" id="nav-account" style="display:none">Account</a>
         <a href="/admin" id="nav-admin" style="display:none">Admin</a>
-        <a href="/login" id="nav-login">Sign in</a>
+        <a href="/login" id="nav-login" class="primary">Sign in</a>
         <a href="/register" id="nav-register">Register</a>
         <button type="button" id="nav-logout" class="link" style="display:none">Sign out</button>
       </nav>
@@ -266,6 +285,19 @@ defmodule AmicApi.Web.Page do
           </p>
           <div id="status" class="status"></div>
         </form>
+        <div id="login-card" class="login-card">
+          <h2>Sign in with Fediverse</h2>
+          <form id="home-fedi-form">
+            <div class="inline-row">
+              <input id="home-fedi-instance" type="text" placeholder="mastodon.social or @you@host" required>
+              <button id="home-fedi-btn" type="submit">Sign in</button>
+            </div>
+            <div id="home-fedi-status" class="status"></div>
+          </form>
+          <p class="sublinks">
+            Or <a href="/login">sign in with a local account</a> · <a href="/register">Register on this node</a>
+          </p>
+        </div>
         <div id="hist-box" class="hist-box">
           <h2>Recent history</h2>
           <div id="hist-list"></div>
@@ -330,6 +362,10 @@ defmodule AmicApi.Web.Page do
         html += '<div class="stat"><div class="n">' + suggestions.length + '</div><div class="l">suggestions</div></div>';
         html += '</div>';
 
+        if (data.note) {
+          html += '<div class="note-banner">' + esc(data.note) + '</div>';
+        }
+
         if (suggestions.length === 0) {
           html += '<div class="empty"><strong>No suggestions</strong>' +
                   'This neighbourhood is too small to rank, or everyone is already followed.</div>';
@@ -354,32 +390,35 @@ defmodule AmicApi.Web.Page do
           });
         }
 
+        html += '<h2 style="margin-top:26px">Graph</h2>';
+        html += '<div class="graph-legend">' +
+                '<span><i style="background:var(--accent)"></i>Seed</span>' +
+                '<span><i style="background:var(--good)"></i>Suggested</span>' +
+                '<span><i style="background:var(--node)"></i>Neighbour</span>' +
+                '</div>';
+        html += '<div id="graph-wrap" class="graph-wrap"><svg id="graph" role="img" aria-label="Neighbourhood graph"></svg></div>';
+
         html += '<h2 style="margin-top:26px">Actors in the neighbourhood</h2>';
         nodes.slice(0, 60).forEach(function (n) {
           html += '<span class="node' + (n.seed ? ' seed' : '') + '">' + esc(shortName(n.id)) + '</span>';
         });
 
-        html += '<h2 style="margin-top:26px">Graph</h2>';
-        html += '<div id="graph-wrap" class="graph-wrap"><svg id="graph" role="img" aria-label="Neighbourhood graph"></svg></div>';
-
         result.innerHTML = html;
         drawGraph(data);
       }
 
-      // A small force-directed layout in plain SVG.
-      //
-      // No library: the payload is bounded (a few hundred nodes at most), and
-      // adding a dependency to draw a few circles would be disproportionate.
-      // The simulation is a fixed iteration count rather than an animation, so
-      // the result is stable and screenshot-able.
+      // Fruchterman-Reingold force-directed layout in plain SVG with cooling
+      // temperature and bounding-box auto-fit so the graph never explodes or
+      // collapses into a corner.
       function drawGraph(data) {
         var svg = document.getElementById('graph');
         if (!svg) { return; }
 
         var nodes = (data.nodes || []).slice(0, 120);
+        var nodeSet = {};
+        nodes.forEach(function (n) { nodeSet[n.id] = true; });
         var edges = (data.edges || []).filter(function (e) {
-          return nodes.some(function (n) { return n.id === e.from; }) &&
-                 nodes.some(function (n) { return n.id === e.to; });
+          return nodeSet[e.from] && nodeSet[e.to];
         });
 
         if (nodes.length === 0) {
@@ -387,8 +426,11 @@ defmodule AmicApi.Web.Page do
           return;
         }
 
+        var suggSet = {};
+        (data.suggestions || []).forEach(function (s, idxS) { suggSet[s.actor] = idxS + 1; });
+
         var W = svg.parentNode.clientWidth || 720;
-        var H = 420;
+        var H = 500;
         svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
         svg.setAttribute('width', '100%');
         svg.setAttribute('height', H);
@@ -396,66 +438,117 @@ defmodule AmicApi.Web.Page do
         var idx = {};
         var pts = nodes.map(function (n, i) {
           idx[n.id] = i;
-          // Deterministic start: a circle, so the layout is reproducible.
-          var a = (i / nodes.length) * Math.PI * 2;
-          return { x: W / 2 + Math.cos(a) * (W / 3), y: H / 2 + Math.sin(a) * (H / 3), n: n };
+          // Deterministic start: seed at centre, neighbours on concentric rings.
+          if (n.seed) {
+            return { x: W / 2, y: H / 2, n: n };
+          }
+          var a = (i / Math.max(nodes.length - 1, 1)) * Math.PI * 2;
+          var r = Math.min(W, H) * (0.22 + (i % 3) * 0.09);
+          return { x: W / 2 + Math.cos(a) * r, y: H / 2 + Math.sin(a) * r, n: n };
         });
 
         var links = edges.map(function (e) {
           return { a: idx[e.from], b: idx[e.to] };
-        }).filter(function (l) { return l.a !== undefined && l.b !== undefined; });
+        }).filter(function (l) { return l.a !== undefined && l.b !== undefined && l.a !== l.b; });
 
-        // Force simulation: repulsion between all pairs, attraction along links.
-        var k = Math.sqrt((W * H) / Math.max(pts.length, 1)) * 0.6;
+        var area = W * H;
+        var k = Math.sqrt(area / Math.max(pts.length, 1)) * 0.75;
+        var iters = 160;
+        var tempStart = Math.min(W, H) / 6;
 
-        for (var iter = 0; iter < 220; iter++) {
+        for (var iter = 0; iter < iters; iter++) {
+          var fx = new Array(pts.length);
+          var fy = new Array(pts.length);
           var i, j, dx, dy, d;
 
+          for (i = 0; i < pts.length; i++) { fx[i] = 0; fy[i] = 0; }
+
+          // Pairwise repulsion.
           for (i = 0; i < pts.length; i++) {
             for (j = i + 1; j < pts.length; j++) {
               dx = pts[i].x - pts[j].x;
               dy = pts[i].y - pts[j].y;
-              d = Math.sqrt(dx * dx + dy * dy) || 0.01;
-              var rep = (k * k) / d / 8;
-              pts[i].x += (dx / d) * rep; pts[i].y += (dy / d) * rep;
-              pts[j].x -= (dx / d) * rep; pts[j].y -= (dy / d) * rep;
+              d = Math.sqrt(dx * dx + dy * dy) || 0.5;
+              var rep = (k * k) / d;
+              var rx = (dx / d) * rep;
+              var ry = (dy / d) * rep;
+              fx[i] += rx; fy[i] += ry;
+              fx[j] -= rx; fy[j] -= ry;
             }
           }
 
+          // Edge attraction.
           for (i = 0; i < links.length; i++) {
-            var a = pts[links[i].a], b = pts[links[i].b];
-            dx = a.x - b.x; dy = a.y - b.y;
-            d = Math.sqrt(dx * dx + dy * dy) || 0.01;
-            var att = (d * d) / k / 40;
-            a.x -= (dx / d) * att; a.y -= (dy / d) * att;
-            b.x += (dx / d) * att; b.y += (dy / d) * att;
+            var li = links[i];
+            dx = pts[li.a].x - pts[li.b].x;
+            dy = pts[li.a].y - pts[li.b].y;
+            d = Math.sqrt(dx * dx + dy * dy) || 0.5;
+            var att = (d * d) / k;
+            var ax = (dx / d) * att;
+            var ay = (dy / d) * att;
+            fx[li.a] -= ax; fy[li.a] -= ay;
+            fx[li.b] += ax; fy[li.b] += ay;
           }
 
-          // Keep everything inside the frame.
+          // Gentle gravity toward the centre to keep disconnected clusters framed.
           for (i = 0; i < pts.length; i++) {
-            pts[i].x = Math.max(24, Math.min(W - 24, pts[i].x));
-            pts[i].y = Math.max(24, Math.min(H - 24, pts[i].y));
+            fx[i] += (W / 2 - pts[i].x) * 0.08;
+            fy[i] += (H / 2 - pts[i].y) * 0.08;
+          }
+
+          // Simulated annealing step clamp.
+          var temp = Math.max(1.0, tempStart * (1 - iter / iters));
+          for (i = 0; i < pts.length; i++) {
+            var disp = Math.sqrt(fx[i] * fx[i] + fy[i] * fy[i]) || 0.001;
+            var step = Math.min(disp, temp);
+            pts[i].x += (fx[i] / disp) * step;
+            pts[i].y += (fy[i] / disp) * step;
           }
         }
 
-        var ns = 'http://www.w3.org/2000/svg';
+        // Auto-fit bounding box to fill the SVG cleanly with padding.
+        var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (var m = 0; m < pts.length; m++) {
+          if (pts[m].x < minX) { minX = pts[m].x; }
+          if (pts[m].x > maxX) { maxX = pts[m].x; }
+          if (pts[m].y < minY) { minY = pts[m].y; }
+          if (pts[m].y > maxY) { maxY = pts[m].y; }
+        }
+        var pad = 44;
+        var spanX = Math.max(maxX - minX, 1);
+        var spanY = Math.max(maxY - minY, 1);
+        var scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanY);
+        if (pts.length === 1) { scale = 1; }
+        var cx = (minX + maxX) / 2;
+        var cy = (minY + maxY) / 2;
+
+        for (var u = 0; u < pts.length; u++) {
+          pts[u].x = W / 2 + (pts[u].x - cx) * scale;
+          pts[u].y = H / 2 + (pts[u].y - cy) * scale;
+        }
+
         var parts = [];
 
         links.forEach(function (l) {
           parts.push('<line x1="' + pts[l.a].x.toFixed(1) + '" y1="' + pts[l.a].y.toFixed(1) +
             '" x2="' + pts[l.b].x.toFixed(1) + '" y2="' + pts[l.b].y.toFixed(1) +
-            '" stroke="var(--edge)" stroke-width="1" opacity="0.55"/>');
+            '" stroke="var(--edge)" stroke-width="1.2" opacity="0.65"/>');
         });
 
         pts.forEach(function (p) {
-          var r = p.n.seed ? 11 : 6;
-          var fill = p.n.seed ? 'var(--accent)' : (p.n.suggestable ? 'var(--node)' : 'var(--muted)');
+          var isSugg = !!suggSet[p.n.id];
+          var r = p.n.seed ? 11 : (isSugg ? 7.5 : 5);
+          var fill = p.n.seed ? 'var(--accent)' : (isSugg ? 'var(--good)' : 'var(--node)');
+          var stroke = p.n.seed ? ' stroke="#ffffff" stroke-width="2"' : (isSugg ? ' stroke="#0b0d10" stroke-width="1.5"' : '');
           parts.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r +
-            '" fill="' + fill + '"><title>' + esc(p.n.id) + '</title></circle>');
+            '" fill="' + fill + '"' + stroke + '><title>' + esc(p.n.id) + '</title></circle>');
 
-          if (p.n.seed) {
-            parts.push('<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 16).toFixed(1) +
-              '" text-anchor="middle" font-size="12" fill="var(--fg)">' + esc(shortName(p.n.id)) + '</text>');
+          if (p.n.seed || (isSugg && suggSet[p.n.id] <= 5)) {
+            parts.push('<text x="' + p.x.toFixed(1) + '" y="' + (p.y - r - 5).toFixed(1) +
+              '" text-anchor="middle" font-size="' + (p.n.seed ? '12' : '10') +
+              '" font-weight="' + (p.n.seed ? '600' : '500') +
+              '" fill="var(--fg)" stroke="var(--panel-2)" stroke-width="3" paint-order="stroke">' +
+              esc(shortName(p.n.id)) + '</text>');
           }
         });
 
@@ -590,17 +683,57 @@ defmodule AmicApi.Web.Page do
         });
       }
 
+      // Home quick Fediverse sign-in card.
+      var homeFediForm = document.getElementById('home-fedi-form');
+      var homeFediBtn = document.getElementById('home-fedi-btn');
+      var homeFediStatus = document.getElementById('home-fedi-status');
+      var loginCard = document.getElementById('login-card');
+
+      if (homeFediForm) {
+        homeFediForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          homeFediBtn.disabled = true;
+          homeFediBtn.textContent = 'Connecting…';
+          fetch('/v1/auth/fediverse/start', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({
+              instance: document.getElementById('home-fedi-instance').value.trim(),
+              return_to: '/'
+            })
+          })
+            .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+            .then(function (r) {
+              if (r.s === 200 && r.b && r.b.authorize_url) {
+                window.location.href = r.b.authorize_url;
+              } else {
+                homeFediStatus.className = 'status show err';
+                homeFediStatus.textContent = (r.b && r.b.message) || 'Could not start Fediverse sign-in.';
+                homeFediBtn.disabled = false;
+                homeFediBtn.textContent = 'Sign in';
+              }
+            })
+            .catch(function () {
+              homeFediStatus.className = 'status show err';
+              homeFediStatus.textContent = 'Could not reach the server.';
+              homeFediBtn.disabled = false;
+              homeFediBtn.textContent = 'Sign in';
+            });
+        });
+      }
+
       fetch('/v1/me', { headers: { accept: 'application/json' } })
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (d.authenticated && d.user) {
             authCsrf = d.csrf_token || '';
             var acct = document.getElementById('nav-account');
-            acct.textContent = '@' + d.user.username;
+            acct.textContent = d.user.handle || ('@' + d.user.username);
             acct.style.display = '';
             if (d.user.role === 'admin') { document.getElementById('nav-admin').style.display = ''; }
             document.getElementById('nav-login').style.display = 'none';
             document.getElementById('nav-register').style.display = 'none';
+            if (loginCard) { loginCard.style.display = 'none'; }
             var lout = document.getElementById('nav-logout');
             lout.style.display = '';
             lout.addEventListener('click', function () {

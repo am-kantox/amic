@@ -30,14 +30,23 @@ defmodule AmicApi.PublicGraph do
   a flat list is what graph libraries expect.
   """
 
-  alias AmicCore.{Graph, Score, Suggestion}
+  alias AmicCore.{Graph, Reciprocity, Score, Suggestion}
   alias AmicCore.Rank.Walk
 
   @default_depth 2
+  @max_fallback_depth 3
   @default_limit 20
 
   @doc """
   Build the payload for `ap_id`.
+
+  When the initial depth-2 / language-filtered walk yields no suggestions,
+  gracefully looks deeper before giving up:
+
+    1. Widens the neighbourhood to depth 3 (when `depth < 3`).
+    2. Relaxes the hard language filter if crawled actors lack language metadata.
+    3. Falls back to reciprocal followers or top-connected suggestable actors
+       in the neighbourhood (still strictly respecting opt-out and discoverability).
 
   ## Options
 
@@ -58,20 +67,129 @@ defmodule AmicApi.PublicGraph do
         {:error, :not_found}
 
       {:ok, graph} ->
-        {:ok, render(graph, ap_id, limit, langs, now)}
+        {graph, sug, note} =
+          resolve_suggestions_with_fallback(graph, ap_id, depth, limit, langs)
+
+        {:ok, render(graph, ap_id, sug, note, now)}
     end
   end
 
-  defp render(graph, ap_id, limit, langs, now) do
+  defp resolve_suggestions_with_fallback(graph, ap_id, depth, limit, langs) do
+    case suggestions(graph, ap_id, limit, langs) do
+      [_ | _] = found ->
+        {graph, found, nil}
+
+      [] ->
+        # 1. Look deeper (depth 3) if we haven't already.
+        {wider_graph, widened?} =
+          if depth < @max_fallback_depth do
+            case AmicStore.GraphLoader.load_neighbourhood(ap_id, @max_fallback_depth) do
+              {:ok, deeper} -> {deeper, true}
+              _ -> {graph, false}
+            end
+          else
+            {graph, false}
+          end
+
+        case if(widened?, do: suggestions(wider_graph, ap_id, limit, langs), else: []) do
+          [_ | _] = found ->
+            {wider_graph, found,
+             "Looked deeper (3 hops) to find suggestions in your extended neighbourhood."}
+
+          [] ->
+            fallback_without_lang_or_walk(wider_graph, ap_id, limit, langs)
+        end
+    end
+  end
+
+  defp fallback_without_lang_or_walk(graph, ap_id, limit, langs) do
+    # 2. If a language filter was supplied and crawled actors have no matching
+    #    language tags yet, relax the language filter so we still return real
+    #    structural suggestions.
+    lang_relaxed =
+      if langs != [] do
+        suggestions(graph, ap_id, limit, [])
+      else
+        []
+      end
+
+    case lang_relaxed do
+      [_ | _] = found ->
+        lang_list = Enum.join(langs, ", ")
+
+        {graph, found,
+         "No actors in this neighbourhood had language metadata matching #{lang_list} yet — showing best structural suggestions instead."}
+
+      [] ->
+        # 3. Try reciprocal followers, then top-connected suggestable actors in
+        #    the loaded neighbourhood.
+        case reciprocal_fallback(graph, ap_id, limit) do
+          [_ | _] = found ->
+            {graph, found, "Showing accounts that already follow you."}
+
+          [] ->
+            {graph, neighbourhood_fallback(graph, ap_id, limit), nil}
+        end
+    end
+  end
+
+  defp reciprocal_fallback(graph, ap_id, limit) do
+    graph
+    |> Reciprocity.suggest(ap_id, limit: limit)
+    |> Enum.map(fn {actor, conf, reasons} ->
+      %{
+        "actor" => actor,
+        "confidence" => Float.round(conf * 1.0, 4),
+        "reasons" => reasons
+      }
+    end)
+  end
+
+  defp neighbourhood_fallback(graph, ap_id, limit) do
+    followed = MapSet.new([ap_id | Graph.out_neighbours(graph, ap_id, :social)])
+
+    in_degrees =
+      Enum.reduce(graph.edges, %{}, fn {{_from, to}, _edge}, acc ->
+        Map.update(acc, to, 1, &(&1 + 1))
+      end)
+
+    candidates =
+      graph.actors
+      |> Map.keys()
+      |> Enum.reject(&MapSet.member?(followed, &1))
+      |> Enum.filter(&Graph.suggestable?(graph, &1))
+      |> Enum.sort_by(fn id -> {-Map.get(in_degrees, id, 0), id} end)
+      |> Enum.take(limit)
+
+    max_deg =
+      candidates
+      |> Enum.map(&Map.get(in_degrees, &1, 1))
+      |> Enum.max(fn -> 1 end)
+      |> max(1)
+
+    Enum.map(candidates, fn id ->
+      deg = Map.get(in_degrees, id, 1)
+
+      %{
+        "actor" => id,
+        "confidence" => Float.round(deg / max_deg, 4),
+        "reasons" => ["active in your extended neighbourhood"]
+      }
+    end)
+  end
+
+  defp render(graph, ap_id, sug, note, now) do
     visible = visible_actors(graph, ap_id)
 
-    %{
+    payload = %{
       "personOfInterest" => ap_id,
       "generatedAt" => DateTime.to_iso8601(now),
       "nodes" => nodes(graph, visible, ap_id),
       "edges" => edges(graph, visible),
-      "suggestions" => suggestions(graph, ap_id, limit, langs)
+      "suggestions" => sug
     }
+
+    if note, do: Map.put(payload, "note", note), else: payload
   end
 
   # Only suggestable actors appear in the payload, plus the seed itself (when
@@ -148,6 +266,12 @@ defmodule AmicApi.PublicGraph do
     langs = Keyword.get(opts, :langs, [])
     now = Keyword.get_lazy(opts, :now, &DateTime.utc_now/0)
 
-    render(graph, ap_id, limit, langs, now)
+    {graph, sug, note} =
+      case suggestions(graph, ap_id, limit, langs) do
+        [_ | _] = found -> {graph, found, nil}
+        [] -> fallback_without_lang_or_walk(graph, ap_id, limit, langs)
+      end
+
+    render(graph, ap_id, sug, note, now)
   end
 end

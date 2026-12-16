@@ -77,6 +77,23 @@ defmodule AmicApi.Web.PageTest do
     test "mentions the once-per-hour policy" do
       assert Page.html() =~ "once per hour"
     end
+
+    test "exposes sign-in and Fediverse login directly from the home page" do
+      html = Page.html()
+
+      assert html =~ ~s(href="/login")
+      assert html =~ ~s(href="/register")
+      assert html =~ ~s(id="home-fedi-form")
+      assert html =~ "/v1/auth/fediverse/start"
+    end
+
+    test "auto-fits and cools the SVG force-directed graph layout" do
+      html = Page.html()
+
+      assert html =~ "var tempStart"
+      assert html =~ "var minX = Infinity"
+      assert html =~ "var scale = Math.min"
+    end
   end
 
   describe "design" do
