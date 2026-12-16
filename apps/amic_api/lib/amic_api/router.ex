@@ -463,9 +463,7 @@ defmodule AmicApi.Router do
             )
 
           collection =
-            AmicCore.Suggestion.new(poi, results,
-              aggregator: aggregator_id()
-            )
+            AmicCore.Suggestion.new(poi, results, aggregator: aggregator_id())
 
           send_json(conn, 200, Suggestion.to_map(collection))
 
@@ -508,9 +506,7 @@ defmodule AmicApi.Router do
             )
 
           collection =
-            AmicCore.Suggestion.new(poi, results,
-              aggregator: aggregator_id()
-            )
+            AmicCore.Suggestion.new(poi, results, aggregator: aggregator_id())
 
           send_json(conn, 200, Suggestion.to_map(collection))
 

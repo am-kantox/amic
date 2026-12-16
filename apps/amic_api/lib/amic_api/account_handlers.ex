@@ -377,10 +377,17 @@ defmodule AmicApi.AccountHandlers do
          {:ok, updated} <- Accounts.update_profile(user, params) do
       send_json(conn, 200, %{"status" => "ok", "user" => serialize_user(updated)})
     else
-      {:error, :unauthorized} -> send_error(conn, 401, "unauthorized", "Sign in required.")
-      {:error, :invalid_csrf} -> send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
-      {:error, :invalid_json} -> send_error(conn, 400, "invalid_json", "Invalid JSON.")
-      {:error, %Ecto.Changeset{} = cs} -> send_error(conn, 422, "validation_failed", format_changeset_errors(cs))
+      {:error, :unauthorized} ->
+        send_error(conn, 401, "unauthorized", "Sign in required.")
+
+      {:error, :invalid_csrf} ->
+        send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
+
+      {:error, :invalid_json} ->
+        send_error(conn, 400, "invalid_json", "Invalid JSON.")
+
+      {:error, %Ecto.Changeset{} = cs} ->
+        send_error(conn, 422, "validation_failed", format_changeset_errors(cs))
     end
   end
 
@@ -460,7 +467,12 @@ defmodule AmicApi.AccountHandlers do
           send_json(conn, 202, %{"status" => "pending", "actor" => target})
 
         {:error, :unsafe_url} ->
-          send_error(conn, 400, "invalid_actor", "Actor must be a valid remote HTTPS URL or handle.")
+          send_error(
+            conn,
+            400,
+            "invalid_actor",
+            "Actor must be a valid remote HTTPS URL or handle."
+          )
 
         {:error, _} ->
           send_error(conn, 422, "follow_failed", "Could not follow actor.")
@@ -485,7 +497,12 @@ defmodule AmicApi.AccountHandlers do
           send_json(conn, 200, %{"status" => "ok", "actor" => target})
 
         {:error, :unsafe_url} ->
-          send_error(conn, 400, "invalid_actor", "Actor must be a valid remote HTTPS URL or handle.")
+          send_error(
+            conn,
+            400,
+            "invalid_actor",
+            "Actor must be a valid remote HTTPS URL or handle."
+          )
       end
     else
       {:error, :unauthorized} -> send_error(conn, 401, "unauthorized", "Sign in required.")
@@ -569,7 +586,12 @@ defmodule AmicApi.AccountHandlers do
           send_error(conn, 404, "not_found", "User not found.")
 
         {:error, :cannot_suspend_self} ->
-          send_error(conn, 400, "cannot_suspend_self", "You cannot suspend your own admin account.")
+          send_error(
+            conn,
+            400,
+            "cannot_suspend_self",
+            "You cannot suspend your own admin account."
+          )
 
         {:error, _} ->
           send_error(conn, 422, "update_failed", "Could not update user status.")

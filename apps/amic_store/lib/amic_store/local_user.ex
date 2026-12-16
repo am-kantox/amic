@@ -78,7 +78,8 @@ defmodule AmicStore.LocalUser do
     |> validate_required([:username, :password_hash, :public_key_pem, :encrypted_private_key])
     |> validate_length(:username, min: 3, max: 30)
     |> validate_format(:username, ~r/^[a-z0-9][a-z0-9_]*$/,
-      message: "must start with a letter or digit and contain only lowercase letters, digits, and underscores"
+      message:
+        "must start with a letter or digit and contain only lowercase letters, digits, and underscores"
     )
     |> validate_not_reserved()
     |> validate_inclusion(:status, @statuses)

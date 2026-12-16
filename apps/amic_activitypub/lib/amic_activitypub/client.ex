@@ -91,6 +91,7 @@ defmodule AmicActivitypub.Client do
 
   defp ap_link_type?(type) when is_binary(type) do
     down = String.downcase(type)
+
     String.starts_with?(down, "application/activity+json") or
       String.starts_with?(down, "application/ld+json")
   end

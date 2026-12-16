@@ -153,7 +153,11 @@ defmodule AmicApi.ActorIdTest do
         {"https://friends.deko.cloud/profile/shuro", "friends.deko.cloud", "shuro",
          ["https://friends.deko.cloud/@shuro", "@shuro@friends.deko.cloud"]},
         {"https://lemmy.world/u/alice", "lemmy.world", "alice",
-         ["https://lemmy.world/@alice", "https://lemmy.ml/u/alice@lemmy.world", "@alice@lemmy.world"]},
+         [
+           "https://lemmy.world/@alice",
+           "https://lemmy.ml/u/alice@lemmy.world",
+           "@alice@lemmy.world"
+         ]},
         {"https://lemmy.world/c/elixir", "lemmy.world", "elixir",
          ["!elixir@lemmy.world", "https://lemmy.ml/c/elixir@lemmy.world"]},
         {"https://peertube.social/accounts/bob", "peertube.social", "bob",

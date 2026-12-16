@@ -22,7 +22,15 @@ defmodule AmicStore.InviteCode do
 
   def changeset(invite \\ %__MODULE__{}, attrs) do
     invite
-    |> cast(attrs, [:code, :created_by_id, :max_uses, :uses_count, :note, :expires_at, :revoked_at])
+    |> cast(attrs, [
+      :code,
+      :created_by_id,
+      :max_uses,
+      :uses_count,
+      :note,
+      :expires_at,
+      :revoked_at
+    ])
     |> validate_required([:code, :max_uses])
     |> validate_number(:max_uses, greater_than: 0, less_than_or_equal_to: 1_000)
     |> validate_number(:uses_count, greater_than_or_equal_to: 0)

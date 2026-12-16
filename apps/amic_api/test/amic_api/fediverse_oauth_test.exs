@@ -26,8 +26,12 @@ defmodule AmicApi.FediverseOAuthTest do
       assert {:ok, "mastodon.social"} = FediverseOAuth.extract_host("mastodon.social")
       assert {:ok, "mastodon.social"} = FediverseOAuth.extract_host("@mudasobwa@mastodon.social")
       assert {:ok, "mastodon.social"} = FediverseOAuth.extract_host("mudasobwa@MASTODON.SOCIAL")
-      assert {:ok, "mastodon.social"} = FediverseOAuth.extract_host("https://mastodon.social/@mudasobwa")
-      assert {:ok, "mastodon.social"} = FediverseOAuth.extract_host("https://fosstodon.org/@mudasobwa@mastodon.social")
+
+      assert {:ok, "mastodon.social"} =
+               FediverseOAuth.extract_host("https://mastodon.social/@mudasobwa")
+
+      assert {:ok, "mastodon.social"} =
+               FediverseOAuth.extract_host("https://fosstodon.org/@mudasobwa@mastodon.social")
     end
 
     test "blocks SSRF targets and invalid hosts" do
@@ -69,7 +73,11 @@ defmodule AmicApi.FediverseOAuthTest do
 
       # 1. Start OAuth flow from a handle.
       start_res =
-        conn("POST", "/v1/auth/fediverse/start", Jason.encode!(%{"instance" => "@mudasobwa@mastodon.social"}))
+        conn(
+          "POST",
+          "/v1/auth/fediverse/start",
+          Jason.encode!(%{"instance" => "@mudasobwa@mastodon.social"})
+        )
         |> put_req_header("content-type", "application/json")
         |> Router.call(@opts)
 
@@ -87,7 +95,10 @@ defmodule AmicApi.FediverseOAuthTest do
 
       # 2. Callback completes login, creates local user transparently, and sets session cookie.
       cb_res =
-        conn("GET", "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state)}")
+        conn(
+          "GET",
+          "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state)}"
+        )
         |> Router.call(@opts)
 
       assert cb_res.status == 302
@@ -111,7 +122,10 @@ defmodule AmicApi.FediverseOAuthTest do
 
       # 3. Replaying the same state fails cleanly (redirects to /login?error=...).
       replay =
-        conn("GET", "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state)}")
+        conn(
+          "GET",
+          "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state)}"
+        )
         |> Router.call(@opts)
 
       assert replay.status == 302
@@ -120,7 +134,11 @@ defmodule AmicApi.FediverseOAuthTest do
       # 4. Second login on the same instance reuses cached OAuth app (no second /api/v1/apps call)
       #    and logs into the same user record.
       start2 =
-        conn("POST", "/v1/auth/fediverse/start", Jason.encode!(%{"instance" => "mastodon.social"}))
+        conn(
+          "POST",
+          "/v1/auth/fediverse/start",
+          Jason.encode!(%{"instance" => "mastodon.social"})
+        )
         |> put_req_header("content-type", "application/json")
         |> Router.call(@opts)
 
@@ -137,7 +155,10 @@ defmodule AmicApi.FediverseOAuthTest do
         |> Map.fetch!("state")
 
       cb2 =
-        conn("GET", "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state2)}")
+        conn(
+          "GET",
+          "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state2)}"
+        )
         |> Router.call(@opts)
 
       assert cb2.status == 302

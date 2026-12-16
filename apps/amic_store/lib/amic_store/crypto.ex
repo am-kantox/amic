@@ -92,7 +92,8 @@ defmodule AmicStore.Crypto do
   """
   @spec decrypt_key(binary()) :: {:ok, binary()} | {:error, :decryption_failed}
   def decrypt_key(
-        <<1, iv::binary-size(@gcm_iv_bytes), tag::binary-size(@gcm_tag_bytes), ciphertext::binary>>
+        <<1, iv::binary-size(@gcm_iv_bytes), tag::binary-size(@gcm_tag_bytes),
+          ciphertext::binary>>
       ) do
     key = encryption_key()
 
@@ -115,7 +116,10 @@ defmodule AmicStore.Crypto do
 
     public_pem =
       :public_key.pem_encode([
-        :public_key.pem_entry_encode(:SubjectPublicKeyInfo, {:RSAPublicKey, modulus, public_exponent})
+        :public_key.pem_entry_encode(
+          :SubjectPublicKeyInfo,
+          {:RSAPublicKey, modulus, public_exponent}
+        )
       ])
 
     {private_pem, public_pem}

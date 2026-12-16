@@ -68,7 +68,8 @@ defmodule AmicStore.Accounts do
           username: map_get(attrs, :username),
           display_name: normalize_blank(map_get(attrs, :display_name)),
           bio: normalize_blank(map_get(attrs, :bio)),
-          registration_note: normalize_blank(map_get(attrs, :registration_note) || map_get(attrs, :note)),
+          registration_note:
+            normalize_blank(map_get(attrs, :registration_note) || map_get(attrs, :note)),
           password_hash: Crypto.hash_password(password),
           role: "user",
           status: status,
@@ -121,12 +122,18 @@ defmodule AmicStore.Accounts do
   """
   @spec authenticate(String.t(), String.t()) ::
           {:ok, LocalUser.t()}
-          | {:error, :invalid_credentials | :pending_approval | :account_rejected | :account_suspended}
+          | {:error,
+             :invalid_credentials | :pending_approval | :account_rejected | :account_suspended}
   def authenticate(username, password) when is_binary(username) and is_binary(password) do
     case get_by_username(username) do
       nil ->
         # Mitigate timing differences when username doesn't exist.
-        _ = Crypto.verify_password(password, "pbkdf2_sha256$1000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+        _ =
+          Crypto.verify_password(
+            password,
+            "pbkdf2_sha256$1000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          )
+
         {:error, :invalid_credentials}
 
       %LocalUser{} = user ->
@@ -163,7 +170,8 @@ defmodule AmicStore.Accounts do
   """
   @spec find_or_create_federated_user(map(), keyword()) ::
           {:ok, LocalUser.t()}
-          | {:error, :account_suspended | :account_rejected | :pending_approval | Ecto.Changeset.t()}
+          | {:error,
+             :account_suspended | :account_rejected | :pending_approval | Ecto.Changeset.t()}
   def find_or_create_federated_user(
         %{external_ap_id: external_ap_id, host: host, username: remote_username} = info,
         opts \\ []
@@ -184,7 +192,9 @@ defmodule AmicStore.Accounts do
 
       nil ->
         local_username = pick_unique_username(remote_username, host)
-        {private_pem, public_pem} = Keyword.get_lazy(opts, :keypair, &Crypto.generate_rsa_keypair/0)
+
+        {private_pem, public_pem} =
+          Keyword.get_lazy(opts, :keypair, &Crypto.generate_rsa_keypair/0)
 
         attrs = %{
           username: local_username,
@@ -297,7 +307,9 @@ defmodule AmicStore.Accounts do
 
   defp pick_unique_username(remote_username, host) do
     base = sanitize_username(remote_username)
-    host_slug = host |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_") |> String.trim("_")
+
+    host_slug =
+      host |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "_") |> String.trim("_")
 
     candidates = [
       base,
@@ -362,7 +374,8 @@ defmodule AmicStore.Accounts do
 
   def get_active_by_username(_), do: nil
 
-  @spec update_profile(LocalUser.t(), map()) :: {:ok, LocalUser.t()} | {:error, Ecto.Changeset.t()}
+  @spec update_profile(LocalUser.t(), map()) ::
+          {:ok, LocalUser.t()} | {:error, Ecto.Changeset.t()}
   def update_profile(%LocalUser{} = user, attrs) do
     user |> LocalUser.profile_changeset(attrs) |> Repo.update()
   end

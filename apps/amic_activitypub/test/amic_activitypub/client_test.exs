@@ -204,7 +204,10 @@ defmodule AmicActivitypub.ClientTest do
          %{
            "subject" => "acct:alice@lemmy.world",
            "links" => [
-             %{"rel" => "http://webfinger.net/rel/profile-page", "href" => "https://lemmy.world/u/alice"},
+             %{
+               "rel" => "http://webfinger.net/rel/profile-page",
+               "href" => "https://lemmy.world/u/alice"
+             },
              %{
                "rel" => "self",
                "type" => "application/activity+json",

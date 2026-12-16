@@ -171,7 +171,9 @@ defmodule AmicApi.Plugs.AuthorizeTest do
         conn =
           conn("GET", "/v1/graph/x")
           |> Map.put(:path_params, %{"ap_id" => URI.encode_www_form(form)})
-          |> Authorize.call(Authorize.init(key_fetcher: fn _ -> {:ok, pub} end, cache_keys: false))
+          |> Authorize.call(
+            Authorize.init(key_fetcher: fn _ -> {:ok, pub} end, cache_keys: false)
+          )
 
         refute conn.halted
         assert conn.assigns.authorized_actor == "https://mastodon.social/users/mudasobwa"

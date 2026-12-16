@@ -75,21 +75,30 @@ defmodule AmicApi.AccountsFederationTest do
     alice_id = reg_body["user"]["id"]
 
     # Pending user is not exposed via WebFinger or /users/alice yet.
-    assert Router.call(conn("GET", "/.well-known/webfinger?resource=acct:alice@amic.example"), @opts).status ==
+    assert Router.call(
+             conn("GET", "/.well-known/webfinger?resource=acct:alice@amic.example"),
+             @opts
+           ).status ==
              404
 
     assert Router.call(conn("GET", "/users/alice"), @opts).status == 404
 
     # Pending user cannot log in yet.
     login_pending =
-      json_req("POST", "/v1/auth/login", %{"username" => "alice", "password" => "alicepassword123"})
+      json_req("POST", "/v1/auth/login", %{
+        "username" => "alice",
+        "password" => "alicepassword123"
+      })
 
     assert login_pending.status == 403
     assert Jason.decode!(login_pending.resp_body)["error"] == "pending_approval"
 
     # 2. Admin signs in and approves Alice.
     admin_login =
-      json_req("POST", "/v1/auth/login", %{"username" => "operator", "password" => "adminpassword123"})
+      json_req("POST", "/v1/auth/login", %{
+        "username" => "operator",
+        "password" => "adminpassword123"
+      })
 
     assert admin_login.status == 200
     admin_cookie = extract_cookie(admin_login)
@@ -114,7 +123,10 @@ defmodule AmicApi.AccountsFederationTest do
 
     # 3. Alice can now sign in, is NOT an admin, and her graph queries are recorded in history.
     alice_login =
-      json_req("POST", "/v1/auth/login", %{"username" => "alice", "password" => "alicepassword123"})
+      json_req("POST", "/v1/auth/login", %{
+        "username" => "alice",
+        "password" => "alicepassword123"
+      })
 
     assert alice_login.status == 200
     alice_cookie = extract_cookie(alice_login)
@@ -144,7 +156,11 @@ defmodule AmicApi.AccountsFederationTest do
     hist = json_req("GET", "/v1/me/history", nil, cookie: alice_cookie)
     assert hist.status == 200
     items = Jason.decode!(hist.resp_body)["items"]
-    assert Enum.any?(items, &(&1["kind"] == "graph" and &1["query"] == "https://mastodon.social/users/mudasobwa"))
+
+    assert Enum.any?(
+             items,
+             &(&1["kind"] == "graph" and &1["query"] == "https://mastodon.social/users/mudasobwa")
+           )
 
     # Alice can bookmark and publish a note.
     bm =
@@ -256,7 +272,10 @@ defmodule AmicApi.AccountsFederationTest do
 
     followers = Router.call(conn("GET", "/users/bob/followers"), @opts)
     assert followers.status == 200
-    assert Jason.decode!(followers.resp_body)["orderedItems"] == ["https://remote.example/users/carol"]
+
+    assert Jason.decode!(followers.resp_body)["orderedItems"] == [
+             "https://remote.example/users/carol"
+           ]
   end
 
   test "web UI pages render cleanly" do
