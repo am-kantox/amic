@@ -202,8 +202,19 @@ defmodule AmicActivitypub.Client do
   """
   @spec fetch_outbox(String.t(), keyword()) :: {:ok, [map()]} | {:error, term()}
   def fetch_outbox(url, opts \\ []) do
-    max_pages = Keyword.get(opts, :max_pages, 2)
-    do_fetch_outbox(url, opts, max_pages, [], MapSet.new([url]))
+    max_pages = Keyword.get(opts, :max_pages, 6)
+    max_posts = Keyword.get(opts, :max_posts, 100)
+
+    case do_fetch_outbox(
+           url,
+           Keyword.put(opts, :max_posts, max_posts),
+           max_pages,
+           [],
+           MapSet.new([url])
+         ) do
+      {:ok, posts} -> {:ok, Enum.take(posts, max_posts)}
+      error -> error
+    end
   end
 
   defp do_fetch_outbox(nil, _opts, _pages_left, acc, _seen), do: {:ok, Enum.reverse(acc)}
@@ -236,9 +247,11 @@ defmodule AmicActivitypub.Client do
 
   defp follow_outbox_next(next_ref, opts, pages_left, acc, seen) do
     next_url = page_url(next_ref)
+    max_posts = Keyword.get(opts, :max_posts, 100)
 
     cond do
-      pages_left <= 0 or is_nil(next_url) or MapSet.member?(seen, next_url) ->
+      length(acc) >= max_posts or pages_left <= 0 or is_nil(next_url) or
+          MapSet.member?(seen, next_url) ->
         {:ok, Enum.reverse(acc)}
 
       true ->

@@ -100,6 +100,9 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ "Followed"
       assert html =~ ~s(<a class="node)
       assert html =~ ~s(<a class="graph-node")
+      assert html =~ "Top 10%"
+      assert html =~ "Next 20%"
+      assert html =~ "Others"
     end
   end
 

@@ -64,31 +64,21 @@ defmodule AmicCrawl.Worker.BuildProfile do
     new(%{"ap_id" => ap_id}, opts)
   end
 
+  @max_posts 100
+
   defp load_posts(actor_id) do
     Repo.all(
       from(p in Post,
         where: p.actor_id == ^actor_id,
+        order_by: [desc_nulls_last: p.published_at, desc: p.id],
+        limit: @max_posts,
         select: %{topics: p.topics, langs: p.langs, published_at: p.published_at}
       )
     )
   end
 
   defp aggregate_topics(posts) do
-    counts =
-      Enum.reduce(posts, %{}, fn post, acc ->
-        Enum.reduce(post.topics || [], acc, fn topic, inner ->
-          Map.update(inner, topic, 1.0, &(&1 + 1.0))
-        end)
-      end)
-
-    damped = Map.new(counts, fn {topic, c} -> {topic, :math.log(1.0 + c)} end)
-    norm = :math.sqrt(Enum.reduce(damped, 0.0, fn {_, w}, acc -> acc + w * w end))
-
-    if norm <= 0.0 do
-      %{}
-    else
-      Map.new(damped, fn {topic, w} -> {topic, w / norm} end)
-    end
+    AmicNlp.Content.build_profile(posts, max_posts: @max_posts)
   end
 
   defp aggregate_langs(posts) do

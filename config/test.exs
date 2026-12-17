@@ -11,7 +11,7 @@ config :amic_store, AmicStore.Repo,
 
 # Oban runs in `testing: :manual` so jobs are executed explicitly with
 # Oban.Testing rather than by a scheduler.
-config :amic_crawl, start_oban: true
+config :amic_crawl, start_oban: true, crawl_outbox: false
 
 config :amic_crawl, Oban,
   repo: AmicStore.Repo,

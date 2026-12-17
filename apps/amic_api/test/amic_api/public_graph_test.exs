@@ -101,4 +101,50 @@ defmodule AmicApi.PublicGraphTest do
     assert by_id[friend2.ap_id]["followed"] == true
     assert by_id[seed.ap_id]["followed"] == false
   end
+
+  test "sorts neighbourhood actors by suggestion quality and assigns top_10, next_20, and others clusters" do
+    seed = insert_actor("https://a.example/users/seed")
+    friends = for i <- 1..3, do: insert_actor("https://a.example/users/friend#{i}")
+
+    # Create 10 second-hop actors with varying incoming endorsements from friends
+    # (named in reverse order so alphabetical != quality order).
+    candidates =
+      for i <- 1..10 do
+        insert_actor("https://b.example/users/z_cand_#{String.pad_leading(to_string(i), 2, "0")}")
+      end
+
+    Enum.each(friends, &follow(seed, &1))
+
+    # Candidate 10 gets followed by all 3 friends (highest quality);
+    # Candidate 9 gets 2 friends; rest get 1 friend.
+    best = List.last(candidates)
+    second_best = Enum.at(candidates, 8)
+    Enum.each(friends, &follow(&1, best))
+    Enum.each(Enum.take(friends, 2), &follow(&1, second_best))
+    Enum.each(Enum.take(candidates, 8), &follow(hd(friends), &1))
+
+    {:ok, payload} = PublicGraph.build(seed.ap_id, limit: 10)
+
+    non_seed = Enum.reject(payload["nodes"], & &1["seed"])
+    qualities = Enum.map(non_seed, & &1["quality"])
+
+    # Strictly sorted descending by quality.
+    assert qualities == Enum.sort(qualities, :desc)
+
+    # Clusters cover top_10, next_20, and others.
+    clusters = non_seed |> Enum.map(& &1["cluster"]) |> Enum.uniq()
+    assert "top_10" in clusters
+    assert "next_20" in clusters
+    assert "others" in clusters
+
+    # Top 10% cluster has ~10% of non-seed actors and includes the best candidate.
+    top10 = Enum.filter(non_seed, &(&1["cluster"] == "top_10"))
+    next20 = Enum.filter(non_seed, &(&1["cluster"] == "next_20"))
+    others = Enum.filter(non_seed, &(&1["cluster"] == "others"))
+
+    assert length(top10) == ceil(length(non_seed) * 0.10)
+    assert length(top10) + length(next20) == ceil(length(non_seed) * 0.30)
+    assert length(top10) + length(next20) + length(others) == length(non_seed)
+    assert Enum.any?(top10, &(&1["id"] == best.ap_id))
+  end
 end

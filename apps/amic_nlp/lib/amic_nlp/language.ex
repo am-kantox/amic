@@ -38,7 +38,9 @@ defmodule AmicNlp.Language do
     "fr" => ~w(le la les et de que en un une est avec pour pas dans ce qui sur au des du),
     "de" => ~w(der die das und ist nicht mit ein eine zu den von sich auf für wird sind),
     "it" => ~w(il lo la gli le e di che in un una è con per non si al del più come),
-    "pt" => ~w(o a os as e de que em um uma é com por não se do da dos das mais como)
+    "pt" => ~w(o a os as e de que em um uma é com por não se do da dos das mais como),
+    "ru" =>
+      ~w(и в не на я что он с как а то все она так его но да ты к у же вы за бы по только её мне было вот от меня ещё нет о из ему теперь когда даже ну ли если уже или ни быть был него до вас опять уж вам ведь там потом себя ничего ей может они тут где есть надо ней для мы тебя их чем была сам чтоб без чего раз тоже себе под будет тогда кто этот того потому этого какой здесь этом один почти мой тем чтобы сейчас были куда зачем всех никогда можно при после над больше тот через эти нас про всего них много эту моя хорошо свою этой перед иногда лучше чуть том нельзя такой им более всегда конечно всю между)
   }
 
   @default_threshold 0.15

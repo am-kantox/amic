@@ -1452,16 +1452,16 @@ details instead of assuming every 401/503 has the same cause. Set
 mix test
 ```
 
-940 tests:
+947 tests:
 
 | Suite | Covers |
 |---|---|
 | `amic_core` (279) | graph construction, edge accumulation, reweighting, **adjacency index correctness**, walk convergence and determinism, opt-out and language filtering, feature computation, fixture round-tripping, request validation (BCP 47, limits, subjects), suggestion invariants, request→suggestion end to end, **pruning trade-off**, **Rust/Elixir engine equivalence**, **Rust store equivalence**, **benchmark budgets**, **betweenness**, **bridges**, **reciprocity**, **why-not explanations**, **weighted path search**, **federated summaries** (privacy, k-anonymity, merge), **community fixture** |
-| `amic_nlp` (109) | language detection across 7 languages, tokenisation, topic extraction, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
+| `amic_nlp` (113) | language detection across 8 languages (including Russian), tokenisation, topic extraction, **100-toot content analysis (hashtags + recurring multilingual terms + recency decay)**, damping, normalisation, similarity, profile merging, recency weighting, language/topic independence, LLM behaviour and graceful degradation, OpenAI adapter parsing, subject canonicalisation and grouping |
 | `amic_activitypub` (44) | signature round-trip, tamper detection, header parsing with embedded commas, actor normalisation, collection pagination, **WebFinger resolution** |
 | `amic_store` (130) | changeset validation, uniqueness, defaults, `GraphLoader` projection, directed edges, opt-out/non-discoverable/inactive flagging, neighbourhood depth semantics, topic projection, semantic edges, opt-out registry and its enforcement in ranking, **persistent daily budgets**, **deferred queue**, **instance health** (liveness, recency, k-floor, degradation), **local accounts, invite codes, approvals, sessions, encrypted keys, history**, end-to-end text-to-suggestion — all against real Postgres |
 | `amic_crawl` (114) | rate limiter burst/refill/independence, **per-host rate overrides**, frontier depth and per-host budgets, crawler traversal, depth bounding, **deferral without stalling**, store failure resilience, **robots.txt parsing**, **robots enforcement**, **Crawl-delay applied to the limiter**, **budget enforcement**, **resume from the deferred queue**, robots cache, Oban queue partitioning, snooze-on-throttle, profile worker, topic/post persistence |
-| `amic_api` (247) | every HTTP endpoint, **Fediverse URL/handle canonicalization**, language/subject filtering, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification, **Date validation**, **key cache**, **budget endpoints**, **peer summaries**, **hourly graph limit**, **public graph payload**, **web GUI**, **local user registration, invite codes, admin approval, transparent Fediverse OAuth2 login, per-user ActivityPub federation, and personal history**, delivery success and failure |
+| `amic_api` (250) | every HTTP endpoint, **Fediverse URL/handle canonicalization**, language/subject filtering, all error paths, inbox activity dispatch, **opt-out spoofing refusal**, third-party request policy, signature verification, **Date validation**, **key cache**, **budget endpoints**, **peer summaries**, **hourly graph limit**, **public graph payload**, **web GUI**, **local user registration, invite codes, admin approval, transparent Fediverse OAuth2 login, per-user ActivityPub federation, and personal history**, delivery success and failure |
 | `amic_cli` (17) | argument handling for all verbs, fixture loading, error paths |
 
 Tests that touch the database run against `amic_test` inside a sandbox transaction.

@@ -223,7 +223,7 @@ defmodule AmicApi.PublicGraph do
     payload = %{
       "personOfInterest" => ap_id,
       "generatedAt" => DateTime.to_iso8601(now),
-      "nodes" => nodes(graph, visible, ap_id),
+      "nodes" => nodes(graph, visible, ap_id, sug),
       "edges" => edges(graph, visible),
       "suggestions" => sug
     }
@@ -242,23 +242,85 @@ defmodule AmicApi.PublicGraph do
     |> MapSet.new()
   end
 
-  defp nodes(graph, visible, ap_id) do
+  defp nodes(graph, visible, ap_id, sug) do
     followed = MapSet.new(Graph.out_neighbours(graph, ap_id, :social))
+    quality_map = quality_scores(graph, ap_id, sug)
 
-    graph.actors
-    |> Enum.filter(fn {id, _} -> MapSet.member?(visible, id) end)
-    |> Enum.sort_by(fn {id, _} -> id end)
-    |> Enum.map(fn {id, actor} ->
-      %{
-        "id" => id,
-        "name" => actor.id |> Path.basename(),
-        "host" => actor.host,
-        "langs" => actor.langs,
-        "topics" => Map.keys(actor.topics) |> Enum.sort(),
-        "seed" => id == ap_id,
-        "followed" => MapSet.member?(followed, id)
-      }
-    end)
+    {seeds, others} =
+      graph.actors
+      |> Enum.filter(fn {id, _} -> MapSet.member?(visible, id) end)
+      |> Enum.split_with(fn {id, _} -> id == ap_id end)
+
+    sorted_others =
+      others
+      |> Enum.sort_by(fn {id, _} -> {-Map.get(quality_map, id, 0.0), id} end)
+
+    total_others = length(sorted_others)
+    top10_cut = if total_others > 0, do: max(1, ceil(total_others * 0.10)), else: 0
+    top30_cut = if total_others > 0, do: max(top10_cut, ceil(total_others * 0.30)), else: 0
+
+    seed_nodes =
+      Enum.map(seeds, fn {id, actor} ->
+        build_node(id, actor, ap_id, followed, 1.0, "seed")
+      end)
+
+    other_nodes =
+      sorted_others
+      |> Enum.with_index()
+      |> Enum.map(fn {{id, actor}, idx} ->
+        cluster =
+          cond do
+            idx < top10_cut -> "top_10"
+            idx < top30_cut -> "next_20"
+            true -> "others"
+          end
+
+        quality = Map.get(quality_map, id, 0.0)
+        build_node(id, actor, ap_id, followed, quality, cluster)
+      end)
+
+    seed_nodes ++ other_nodes
+  end
+
+  defp build_node(id, actor, ap_id, followed, quality, cluster) do
+    %{
+      "id" => id,
+      "name" => actor.id |> Path.basename(),
+      "host" => actor.host,
+      "langs" => actor.langs,
+      "topics" => Map.keys(actor.topics) |> Enum.sort(),
+      "seed" => id == ap_id,
+      "followed" => MapSet.member?(followed, id),
+      "quality" => Float.round(quality * 1.0, 4),
+      "cluster" => cluster
+    }
+  end
+
+  defp quality_scores(graph, ap_id, sug) do
+    walk_scores =
+      case Walk.rank(graph, ap_id, limit: 500, exclude_followed: false) do
+        {:ok, candidates} ->
+          graph
+          |> Score.rerank(ap_id, candidates, limit: 500)
+          |> Map.new(fn {actor, score, _reasons} -> {actor, max(score * 1.0, 0.0)} end)
+
+        {:error, _} ->
+          %{}
+      end
+
+    sug_scores =
+      Map.new(sug, fn item ->
+        {item["actor"], max((item["confidence"] || 0.0) * 1.0, 0.0)}
+      end)
+
+    raw = Map.merge(walk_scores, sug_scores, fn _k, v1, v2 -> max(v1, v2) end)
+    max_score = raw |> Map.values() |> Enum.max(fn -> 0.0 end)
+
+    if max_score > 0.0 do
+      Map.new(raw, fn {k, v} -> {k, v / max_score} end)
+    else
+      raw
+    end
   end
 
   defp edges(graph, visible) do

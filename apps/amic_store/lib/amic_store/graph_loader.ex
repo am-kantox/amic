@@ -92,7 +92,7 @@ defmodule AmicStore.GraphLoader do
   defp add_semantic_edges(graph, _actors, _topics, include_topics: false), do: graph
 
   defp add_semantic_edges(graph, actors, topics, opts) do
-    min_sim = Keyword.get(opts, :semantic_edge_min, 0.5)
+    min_sim = Keyword.get(opts, :semantic_edge_min, 0.25)
     max_bucket = Keyword.get(opts, :max_topic_bucket, @default_max_topic_bucket)
 
     with_topics =

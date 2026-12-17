@@ -62,7 +62,8 @@ defmodule AmicCrawl.Crawler do
       budget: Keyword.get(opts, :budget, :enforce),
       persist_deferred: Keyword.get(opts, :persist_deferred, true),
       crawl_followers: Keyword.get(opts, :crawl_followers, false),
-      crawl_outbox: Keyword.get(opts, :crawl_outbox, false),
+      crawl_outbox:
+        Keyword.get(opts, :crawl_outbox, Application.get_env(:amic_crawl, :crawl_outbox, true)),
       seed: seed_url
     }
 
@@ -353,7 +354,11 @@ defmodule AmicCrawl.Crawler do
          Code.ensure_loaded?(ctx.store) and function_exported?(ctx.store, :upsert_post, 2) do
       case gate_collection_url(outbox_url, ctx) do
         :ok ->
-          opts = Keyword.put(ctx.client_opts, :before_page, &gate_collection_url(&1, ctx))
+          opts =
+            ctx.client_opts
+            |> Keyword.put(:before_page, &gate_collection_url(&1, ctx))
+            |> Keyword.put_new(:max_pages, 6)
+            |> Keyword.put_new(:max_posts, 100)
 
           case ctx.client.fetch_outbox(outbox_url, opts) do
             {:ok, posts} when posts != [] ->
@@ -364,7 +369,7 @@ defmodule AmicCrawl.Crawler do
                     _ -> []
                   end
 
-                topics = post.text |> AmicNlp.Topic.extract() |> Map.keys()
+                topics = AmicNlp.Content.extract_terms(post.text)
 
                 ctx.store.upsert_post(actor_id, %{
                   ap_id: post.ap_id,

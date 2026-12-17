@@ -224,6 +224,12 @@ defmodule AmicApi.Web.Page do
             transition: border-color .15s, color .15s; }
     .node:hover { border-color: var(--accent); color: var(--text); }
     .node.seed { border-color: var(--accent); color: var(--accent); }
+    .node.top10 { border-color: rgba(63,185,80,.55); color: #7ee787; }
+    .node.next20 { border-color: rgba(79,156,249,.5); color: #a8d1ff; }
+    .node.followed { border-color: rgba(240,136,62,.55); color: #f6b078; }
+    .cluster-group { margin-bottom: 14px; }
+    .cluster-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
+                     color: var(--muted); margin: 0 0 8px; font-weight: 600; }
     .graph-node { cursor: pointer; }
     .graph-node:hover circle { filter: brightness(1.2); }
     .graph-wrap {
@@ -405,9 +411,52 @@ defmodule AmicApi.Web.Page do
         html += '<div id="graph-wrap" class="graph-wrap"><svg id="graph" role="img" aria-label="Neighbourhood graph"></svg></div>';
 
         html += '<h2 style="margin-top:26px">Actors in the neighbourhood</h2>';
-        nodes.slice(0, 60).forEach(function (n) {
-          html += '<a class="node' + (n.seed ? ' seed' : '') + '" href="' + esc(safeHref(n.id)) +
-            '" target="_blank" rel="noopener">' + esc(shortName(n.id)) + '</a>';
+
+        var suggRank = {};
+        suggestions.forEach(function (s, idxS) {
+          suggRank[s.actor] = (typeof s.confidence === 'number') ? s.confidence : (suggestions.length - idxS);
+        });
+
+        var nonSeed = nodes.filter(function (n) { return !n.seed; }).slice();
+        nonSeed.sort(function (a, b) {
+          var qa = (typeof a.quality === 'number') ? a.quality : (suggRank[a.id] || 0);
+          var qb = (typeof b.quality === 'number') ? b.quality : (suggRank[b.id] || 0);
+          if (qb !== qa) { return qb - qa; }
+          return String(a.id).localeCompare(String(b.id));
+        });
+
+        var nLen = nonSeed.length;
+        var top10Cut = nLen > 0 ? Math.max(1, Math.ceil(nLen * 0.10)) : 0;
+        var top30Cut = nLen > 0 ? Math.max(top10Cut, Math.ceil(nLen * 0.30)) : 0;
+
+        var clusters = [
+          { key: 'top_10', label: 'Top 10%', cls: 'top10', items: [] },
+          { key: 'next_20', label: 'Next 20%', cls: 'next20', items: [] },
+          { key: 'others', label: 'Others', cls: '', items: [] }
+        ];
+
+        nonSeed.forEach(function (n, idxN) {
+          var c = n.cluster;
+          if (c === 'top_10' || (!c && idxN < top10Cut)) {
+            clusters[0].items.push(n);
+          } else if (c === 'next_20' || (!c && idxN < top30Cut)) {
+            clusters[1].items.push(n);
+          } else {
+            clusters[2].items.push(n);
+          }
+        });
+
+        clusters.forEach(function (cl) {
+          if (cl.items.length === 0) { return; }
+          html += '<div class="cluster-group">';
+          html += '<div class="cluster-label">' + esc(cl.label) + ' (' + cl.items.length + ')</div>';
+          cl.items.slice(0, 60).forEach(function (n) {
+            var extraCls = n.followed ? ' followed' : (cl.cls ? ' ' + cl.cls : '');
+            var tip = n.id + (typeof n.quality === 'number' ? ' · quality ' + Number(n.quality).toFixed(3) : '');
+            html += '<a class="node' + extraCls + '" href="' + esc(safeHref(n.id)) +
+              '" target="_blank" rel="noopener" title="' + esc(tip) + '">' + esc(shortName(n.id)) + '</a>';
+          });
+          html += '</div>';
         });
 
         result.innerHTML = html;
