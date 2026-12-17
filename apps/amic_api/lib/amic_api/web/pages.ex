@@ -248,8 +248,10 @@ defmodule AmicApi.Web.Pages do
                  placeholder="mastodon.social or @you@mastodon.social">
           <p class="hint">
             Works transparently with Mastodon, Pleroma, Akkoma, GoToSocial, Pixelfed, and
-            other Mastodon-compatible instances. Amic requests read-only account verification
-            and never stores your remote access token.
+            other Mastodon-compatible instances. Amic requests read-only access to verify
+            your identity, import your follows and latest public posts for better suggestions
+            (even if your profile is private/non-discoverable), and immediately discards your
+            remote access token.
           </p>
         </div>
         <button id="fedi-submit" type="submit" class="full">Continue with Fediverse</button>

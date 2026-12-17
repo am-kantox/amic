@@ -40,9 +40,9 @@ defmodule AmicApi.Plugs.Authorize do
 
   import Plug.Conn
 
-  alias AmicApi.{ActorId, AutoCrawl}
+  alias AmicApi.{ActorId, AutoCrawl, UserFederation}
   alias AmicApi.Plugs.VerifySignature
-  alias AmicStore.Actor
+  alias AmicStore.{Actor, LocalUser}
 
   @behaviour Plug
 
@@ -75,7 +75,7 @@ defmodule AmicApi.Plugs.Authorize do
       # `path_params` holds the raw, still-encoded segment, so it must be decoded
       # before it can be compared with a signer id or looked up in the store.
       requested = decode(conn.path_params[actor_param])
-      signer = conn.assigns[:signer]
+      signer = effective_signer(conn, requested)
 
       case authorize(signer, requested) do
         :ok ->
@@ -157,6 +157,44 @@ defmodule AmicApi.Plugs.Authorize do
   end
 
   def authorize(_signer, _requested), do: {:error, :unknown_actor}
+
+  @doc """
+  Determine the verified identity for `conn` when requesting `requested`:
+
+    * If the request carried a verified HTTP Signature, use `conn.assigns[:signer]`.
+    * Otherwise, if a signed-in browser session (`conn.assigns[:current_user]`)
+      owns `requested` (matching either `external_ap_id` from Fediverse OAuth or
+      the local actor ID), treat that canonical actor ID as the verified signer.
+  """
+  @spec effective_signer(Plug.Conn.t(), String.t() | nil) :: String.t() | nil
+  def effective_signer(conn, requested) do
+    case conn.assigns[:signer] do
+      signer when is_binary(signer) ->
+        signer
+
+      _ ->
+        session_owner_for(conn.assigns[:current_user], requested)
+    end
+  end
+
+  defp session_owner_for(%LocalUser{status: "active"} = user, requested)
+       when is_binary(requested) do
+    canonical = ActorId.resolve_id(requested)
+    local_id = UserFederation.actor_id(user)
+
+    cond do
+      is_binary(user.external_ap_id) and user.external_ap_id == canonical ->
+        user.external_ap_id
+
+      local_id == canonical ->
+        local_id
+
+      true ->
+        nil
+    end
+  end
+
+  defp session_owner_for(_, _), do: nil
 
   defp reject(conn, status, code, message) do
     conn

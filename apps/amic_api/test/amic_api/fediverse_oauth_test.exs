@@ -5,7 +5,7 @@ defmodule AmicApi.FediverseOAuthTest do
   import Plug.Conn
 
   alias AmicApi.{FediverseOAuth, Router}
-  alias AmicStore.{Accounts, Crypto}
+  alias AmicStore.{Accounts, Actor, ActorTopic, Crypto, Follow, Repo}
 
   @opts Router.init([])
 
@@ -62,11 +62,41 @@ defmodule AmicApi.FediverseOAuthTest do
 
           {:ok,
            %{
+             "id" => "42",
              "username" => "mudasobwa",
              "display_name" => "Aleksei",
              "url" => "https://mastodon.social/@mudasobwa",
-             "note" => "<p>Elixir &amp; Fediverse</p>"
+             "note" => "<p>Elixir &amp; Fediverse</p>",
+             "discoverable" => false
            }}
+
+        :get, "https://mastodon.social/api/v1/accounts/42/following?limit=80", nil, _headers ->
+          {:ok,
+           [
+             %{"id" => "101", "username" => "kev", "url" => "https://fosstodon.org/@kev"}
+           ]}
+
+        :get,
+        "https://mastodon.social/api/v1/accounts/42/statuses?limit=40&exclude_reblogs=true",
+        nil,
+        _headers ->
+          {:ok,
+           [
+             %{
+               "id" => "s1",
+               "uri" => "https://mastodon.social/users/mudasobwa/statuses/s1",
+               "visibility" => "public",
+               "content" => "<p>Building Elixir OTP and #kubernetes clusters today!</p>",
+               "created_at" => "2026-12-17T10:00:00Z"
+             },
+             %{
+               "id" => "s2",
+               "uri" => "https://mastodon.social/users/mudasobwa/statuses/s2",
+               "visibility" => "private",
+               "content" => "<p>Followers-only secret #privatepost</p>",
+               "created_at" => "2026-12-17T11:00:00Z"
+             }
+           ]}
       end
 
       Application.put_env(:amic_api, :fediverse_oauth_http_client, fake_http)
@@ -83,14 +113,15 @@ defmodule AmicApi.FediverseOAuthTest do
 
       assert start_res.status == 200
       %{"authorize_url" => auth_url} = Jason.decode!(start_res.resp_body)
-      assert_received {:app_registered, %{"scopes" => "read:accounts"}}
+
+      assert_received {:app_registered, %{"scopes" => "read:accounts read:follows read:statuses"}}
 
       uri = URI.parse(auth_url)
       assert uri.host == "mastodon.social"
       assert uri.path == "/oauth/authorize"
       q = URI.decode_query(uri.query)
       assert q["client_id"] == "cid-123"
-      assert q["scope"] == "read:accounts"
+      assert q["scope"] == "read:accounts read:follows read:statuses"
       state = q["state"]
 
       # 2. Callback completes login, creates local user transparently, and sets session cookie.
@@ -119,6 +150,37 @@ defmodule AmicApi.FediverseOAuthTest do
       assert me["user"]["external_handle"] == "@mudasobwa@mastodon.social"
       assert me["user"]["external_ap_id"] == "https://mastodon.social/users/mudasobwa"
       first_user_id = me["user"]["id"]
+
+      # Self-import persisted the actor (discoverable: false), their follow, and
+      # their public-only toot content profile (excluding followers-only posts).
+      actor = Repo.get_by!(Actor, ap_id: "https://mastodon.social/users/mudasobwa")
+      assert actor.discoverable == false
+      kev = Repo.get_by!(Actor, ap_id: "https://fosstodon.org/users/kev")
+      assert Repo.get_by(Follow, follower_id: actor.id, followee_id: kev.id) != nil
+
+      topics =
+        Repo.all(ActorTopic)
+        |> Enum.filter(&(&1.actor_id == actor.id))
+        |> Enum.map(& &1.topic)
+
+      assert "elixir" in topics
+      assert "#kubernetes" in topics
+      refute "#privatepost" in topics
+
+      # Logged-in owner can view their own non-discoverable graph via cookie session.
+      own_graph =
+        conn("GET", "/v1/graph/" <> URI.encode_www_form("https://mastodon.social/@mudasobwa"))
+        |> put_req_header("cookie", "amic_session=#{cookie}")
+        |> Router.call(@opts)
+
+      assert own_graph.status == 200
+
+      # Unauthenticated caller is still refused with 401 on the non-discoverable actor.
+      anon_graph =
+        conn("GET", "/v1/graph/" <> URI.encode_www_form("https://mastodon.social/@mudasobwa"))
+        |> Router.call(@opts)
+
+      assert anon_graph.status == 401
 
       # 3. Replaying the same state fails cleanly (redirects to /login?error=...).
       replay =

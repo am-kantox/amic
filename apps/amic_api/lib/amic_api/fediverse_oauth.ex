@@ -21,10 +21,17 @@ defmodule AmicApi.FediverseOAuth do
   """
 
   alias AmicActivitypub.Client
-  alias AmicApi.{ActorId, UserFederation}
-  alias AmicStore.Accounts
+  alias AmicApi.{ActorId, GraphCache, UserFederation}
+  alias AmicCrawl.Store.Ecto, as: CrawlStore
+  alias AmicNlp.{Content, Language}
+  alias AmicStore.{Accounts, Actor, Repo}
 
-  @scopes "read:accounts"
+  require Logger
+
+  @scopes "read:accounts read:follows read:statuses"
+  @max_import_posts 100
+  @max_status_pages 3
+  @max_following_pages 2
 
   @doc "The OAuth2 callback URL advertised to remote Fediverse instances."
   @spec callback_url() :: String.t()
@@ -112,6 +119,9 @@ defmodule AmicApi.FediverseOAuth do
            exchange_code(state_rec.host, app.client_id, client_secret, redirect_uri, code, opts),
          {:ok, remote_info} <- verify_credentials(state_rec.host, access_token, opts),
          {:ok, user} <- Accounts.find_or_create_federated_user(remote_info, opts) do
+      # Self-import the user's own follows and latest 100 public toots using
+      # the short-lived token, then discard the token immediately.
+      maybe_import_self_profile(state_rec.host, remote_info, access_token, opts)
       {:ok, user, sanitize_return_to(state_rec.return_to)}
     else
       nil -> {:error, :oauth_app_not_found}
@@ -127,10 +137,10 @@ defmodule AmicApi.FediverseOAuth do
 
   defp ensure_oauth_app(host, redirect_uri, opts) do
     case Accounts.get_oauth_app(host, redirect_uri) do
-      %{} = app ->
+      %{scopes: @scopes} = app ->
         {:ok, app}
 
-      nil ->
+      _ ->
         register_remote_app(host, redirect_uri, opts)
     end
   end
@@ -194,29 +204,17 @@ defmodule AmicApi.FediverseOAuth do
 
     case http_request(:get, url, nil, headers, opts) do
       {:ok, %{"username" => username} = acct} when is_binary(username) and username != "" ->
-        external_ap_id =
-          case acct["url"] do
-            u when is_binary(u) and u != "" ->
-              # Prefer canonical /users/<username> when the instance returns a /@<username> profile URL.
-              case URI.parse(u) do
-                %URI{scheme: "https", host: uhost, path: "/@" <> u_name} when is_binary(uhost) ->
-                  "https://#{String.downcase(uhost)}/users/#{u_name}"
-
-                _ ->
-                  ActorId.normalize_url(u)
-              end
-
-            _ ->
-              "https://#{host}/users/#{username}"
-          end
+        external_ap_id = canonical_account_ap_id(host, acct)
 
         {:ok,
          %{
+           remote_id: acct["id"] && to_string(acct["id"]),
            external_ap_id: external_ap_id,
            host: host,
            username: username,
            display_name: acct["display_name"],
-           bio: strip_html(acct["note"])
+           bio: strip_html(acct["note"]),
+           discoverable: Map.get(acct, "discoverable", true) != false
          }}
 
       {:ok, _} ->
@@ -226,6 +224,221 @@ defmodule AmicApi.FediverseOAuth do
         {:error, {:verify_credentials_failed, reason}}
     end
   end
+
+  defp canonical_account_ap_id(host, acct) do
+    username = acct["username"]
+
+    case acct["url"] do
+      u when is_binary(u) and u != "" ->
+        case URI.parse(u) do
+          %URI{scheme: "https", host: uhost, path: "/@" <> u_name} when is_binary(uhost) ->
+            "https://#{String.downcase(uhost)}/users/#{u_name}"
+
+          _ ->
+            ActorId.normalize_url(u)
+        end
+
+      _ ->
+        "https://#{host}/users/#{username}"
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Self-import (follows + up to 100 latest public toots) on login
+  # ---------------------------------------------------------------------------
+
+  defp maybe_import_self_profile(host, remote_info, access_token, opts) do
+    if Keyword.get(opts, :import_profile, true) do
+      do_import_self_profile(host, remote_info, access_token, opts)
+    else
+      :ok
+    end
+  rescue
+    err ->
+      Logger.warning(
+        "amic: self-import failed for #{remote_info.external_ap_id}: #{inspect(err)}"
+      )
+
+      :ok
+  end
+
+  defp do_import_self_profile(host, remote_info, access_token, opts) do
+    ap_id = remote_info.external_ap_id
+
+    _ =
+      CrawlStore.upsert_actor(%{
+        id: ap_id,
+        preferred_username: remote_info.username,
+        name: remote_info.display_name,
+        discoverable: remote_info.discoverable,
+        opted_out: false,
+        langs: []
+      })
+
+    case remote_info.remote_id do
+      id when is_binary(id) and id != "" ->
+        headers = [{"authorization", "Bearer #{access_token}"}]
+        import_self_following(host, id, ap_id, headers, opts)
+        import_self_statuses(host, id, ap_id, headers, opts)
+        GraphCache.invalidate_actor(ap_id)
+        :ok
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp import_self_following(host, remote_id, ap_id, headers, opts) do
+    fetch_following_pages(host, remote_id, headers, opts, @max_following_pages, nil, [])
+    |> Enum.each(fn acct ->
+      target_url = canonical_account_ap_id(host, acct)
+
+      if Client.safe_url?(target_url) do
+        _ = CrawlStore.insert_follow(ap_id, target_url)
+      end
+    end)
+  end
+
+  defp fetch_following_pages(_host, _remote_id, _headers, _opts, 0, _max_id, acc), do: acc
+
+  defp fetch_following_pages(host, remote_id, headers, opts, pages_left, max_id, acc) do
+    qs =
+      if max_id,
+        do: "limit=80&max_id=#{URI.encode_www_form(to_string(max_id))}",
+        else: "limit=80"
+
+    url = "https://#{host}/api/v1/accounts/#{URI.encode_www_form(remote_id)}/following?#{qs}"
+
+    case http_request(:get, url, nil, headers, opts) do
+      {:ok, list} when is_list(list) and list != [] ->
+        next_acc = acc ++ list
+
+        case List.last(list) do
+          %{"id" => last_id} when length(list) >= 80 and pages_left > 1 ->
+            fetch_following_pages(
+              host,
+              remote_id,
+              headers,
+              opts,
+              pages_left - 1,
+              last_id,
+              next_acc
+            )
+
+          _ ->
+            next_acc
+        end
+
+      _ ->
+        acc
+    end
+  end
+
+  defp import_self_statuses(host, remote_id, ap_id, headers, opts) do
+    statuses =
+      fetch_status_pages(host, remote_id, headers, opts, @max_status_pages, nil, [])
+      |> Enum.filter(fn st ->
+        is_map(st) and st["visibility"] == "public" and is_binary(st["content"]) and
+          st["content"] != ""
+      end)
+      |> Enum.take(@max_import_posts)
+
+    parsed_posts =
+      Enum.map(statuses, fn st ->
+        text = st["content"]
+
+        langs =
+          case Language.detect(text) do
+            {:ok, lang, _} -> [lang]
+            _ -> []
+          end
+
+        topics = Content.extract_terms(text)
+        published_at = parse_datetime(st["created_at"])
+        post_ap_id = st["uri"] || st["url"] || "#{ap_id}/statuses/#{st["id"]}"
+
+        _ =
+          CrawlStore.upsert_post(ap_id, %{
+            ap_id: post_ap_id,
+            published_at: published_at,
+            langs: langs,
+            topics: topics,
+            text: text
+          })
+
+        %{topics: topics, langs: langs, published_at: published_at}
+      end)
+
+    if parsed_posts != [] do
+      profile = Content.build_profile(parsed_posts, max_posts: @max_import_posts)
+      _ = CrawlStore.upsert_topics(ap_id, profile)
+
+      langs =
+        parsed_posts
+        |> Enum.flat_map(& &1.langs)
+        |> Enum.frequencies()
+        |> Enum.sort_by(fn {lang, count} -> {-count, lang} end)
+        |> Enum.map(&elem(&1, 0))
+
+      if langs != [] do
+        case Repo.get_by(Actor, ap_id: ap_id) do
+          %Actor{} = actor ->
+            merged = Enum.uniq((actor.langs || []) ++ langs)
+            _ = actor |> Actor.changeset(%{langs: merged}) |> Repo.update()
+
+          nil ->
+            :ok
+        end
+      end
+    end
+  end
+
+  defp fetch_status_pages(_host, _remote_id, _headers, _opts, 0, _max_id, acc), do: acc
+
+  defp fetch_status_pages(host, remote_id, headers, opts, pages_left, max_id, acc) do
+    if length(acc) >= @max_import_posts do
+      acc
+    else
+      qs =
+        "limit=40&exclude_reblogs=true" <>
+          if(max_id, do: "&max_id=#{URI.encode_www_form(to_string(max_id))}", else: "")
+
+      url = "https://#{host}/api/v1/accounts/#{URI.encode_www_form(remote_id)}/statuses?#{qs}"
+
+      case http_request(:get, url, nil, headers, opts) do
+        {:ok, list} when is_list(list) and list != [] ->
+          next_acc = acc ++ list
+
+          case List.last(list) do
+            %{"id" => last_id} when length(list) >= 40 and pages_left > 1 ->
+              fetch_status_pages(
+                host,
+                remote_id,
+                headers,
+                opts,
+                pages_left - 1,
+                last_id,
+                next_acc
+              )
+
+            _ ->
+              next_acc
+          end
+
+        _ ->
+          acc
+      end
+    end
+  end
+
+  defp parse_datetime(str) when is_binary(str) do
+    case DateTime.from_iso8601(str) do
+      {:ok, dt, _} -> DateTime.truncate(dt, :second)
+      _ -> nil
+    end
+  end
+
+  defp parse_datetime(_), do: nil
 
   defp http_request(method, url, body, headers, opts) do
     if not Client.safe_url?(url) do
@@ -269,11 +482,11 @@ defmodule AmicApi.FediverseOAuth do
     end
   end
 
-  defp decode_body(body) when is_map(body), do: {:ok, body}
+  defp decode_body(body) when is_map(body) or is_list(body), do: {:ok, body}
 
   defp decode_body(body) when is_binary(body) do
     case Jason.decode(body) do
-      {:ok, map} when is_map(map) -> {:ok, map}
+      {:ok, decoded} when is_map(decoded) or is_list(decoded) -> {:ok, decoded}
       _ -> {:error, :invalid_json}
     end
   end

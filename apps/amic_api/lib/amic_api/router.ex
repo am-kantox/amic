@@ -231,7 +231,8 @@ defmodule AmicApi.Router do
          {:ok, request} <- Request.from_map(decoded),
          canonical_poi <- ActorId.resolve_id(request.person_of_interest),
          request <- %{request | person_of_interest: canonical_poi},
-         :ok <- Authorize.authorize(conn.assigns[:signer], request.person_of_interest),
+         signer <- Authorize.effective_signer(conn, request.person_of_interest),
+         :ok <- Authorize.authorize(signer, request.person_of_interest),
          {:ok, collection} <- cached_suggestions(request) do
       cache_scope = if conn.assigns[:signed], do: "private", else: "public"
 
