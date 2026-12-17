@@ -159,6 +159,77 @@ defmodule AmicStore.Accounts do
   end
 
   # ---------------------------------------------------------------------------
+  # Live daily OAuth self-import state & encrypted token storage
+  # ---------------------------------------------------------------------------
+
+  @doc "Enable live daily self-import for `user` and store the encrypted OAuth token."
+  @spec enable_self_import(LocalUser.t(), String.t()) ::
+          {:ok, LocalUser.t()} | {:error, Ecto.Changeset.t()}
+  def enable_self_import(%LocalUser{} = user, access_token) when is_binary(access_token) do
+    user
+    |> LocalUser.self_import_changeset(%{
+      self_import_enabled: true,
+      encrypted_oauth_token: Crypto.encrypt_key(access_token),
+      last_self_import_error: nil
+    })
+    |> Repo.update()
+  end
+
+  @doc "Disable live self-import and wipe any stored encrypted OAuth token."
+  @spec disable_self_import(LocalUser.t(), String.t() | nil) ::
+          {:ok, LocalUser.t()} | {:error, Ecto.Changeset.t()}
+  def disable_self_import(%LocalUser{} = user, error_reason \\ nil) do
+    user
+    |> LocalUser.self_import_changeset(%{
+      self_import_enabled: false,
+      encrypted_oauth_token: nil,
+      last_self_import_error: error_reason
+    })
+    |> Repo.update()
+  end
+
+  @doc "Record a completed self-import timestamp (clears any previous error)."
+  @spec mark_self_import_synced(LocalUser.t(), DateTime.t() | nil) ::
+          {:ok, LocalUser.t()} | {:error, Ecto.Changeset.t()}
+  def mark_self_import_synced(%LocalUser{} = user, at \\ nil) do
+    user
+    |> LocalUser.self_import_changeset(%{
+      last_self_import_at: at || now_utc(),
+      last_self_import_error: nil
+    })
+    |> Repo.update()
+  end
+
+  @doc "Decrypt a user's stored OAuth access token for daily self-import."
+  @spec decrypt_oauth_token(LocalUser.t()) ::
+          {:ok, String.t()} | {:error, :no_token | :decryption_failed}
+  def decrypt_oauth_token(%LocalUser{encrypted_oauth_token: nil}), do: {:error, :no_token}
+
+  def decrypt_oauth_token(%LocalUser{encrypted_oauth_token: blob}) when is_binary(blob) do
+    Crypto.decrypt_key(blob)
+  end
+
+  @doc """
+  Return active users whose live self-import is enabled and due for a daily sync
+  (never synced or last synced more than `:interval_seconds` ago, default 23h).
+  """
+  @spec list_due_self_import_users(keyword()) :: [LocalUser.t()]
+  def list_due_self_import_users(opts \\ []) do
+    interval = Keyword.get(opts, :interval_seconds, 23 * 3_600)
+    cutoff = DateTime.add(now_utc(), -interval, :second)
+
+    from(u in LocalUser,
+      where:
+        u.status == "active" and
+          u.self_import_enabled == true and
+          not is_nil(u.encrypted_oauth_token) and
+          (is_nil(u.last_self_import_at) or u.last_self_import_at <= ^cutoff),
+      order_by: [asc_nulls_first: u.last_self_import_at, asc: u.id]
+    )
+    |> Repo.all()
+  end
+
+  # ---------------------------------------------------------------------------
   # Federated (OAuth2) sign-in & transparent account provisioning
   # ---------------------------------------------------------------------------
 

@@ -722,6 +722,14 @@ defmodule AmicApi.Router do
     AccountHandlers.publish_note(conn)
   end
 
+  post "/v1/me/sync" do
+    AccountHandlers.sync_self_import(conn)
+  end
+
+  delete "/v1/me/sync" do
+    AccountHandlers.disable_self_import(conn)
+  end
+
   get "/v1/admin/overview" do
     AccountHandlers.admin_overview(conn)
   end
@@ -748,6 +756,41 @@ defmodule AmicApi.Router do
 
   post "/v1/admin/crawl/seeds" do
     AccountHandlers.admin_enqueue_seeds(conn)
+  end
+
+  # Explicit crawl request from API or GUI: queues a polite crawl (prepending
+  # newly discovered posts & follows to preserved content) while enforcing SSRF,
+  # opt-outs, daily host budgets, and 5-minute Oban deduplication.
+  post "/v1/crawl" do
+    with {:ok, body, conn} <- read_body(conn),
+         {:ok, decoded} <- decode(body) do
+      raw = decoded["actor"] || decoded["url"] || ""
+
+      crawl_opts =
+        [enabled: true, unique_seconds: 300]
+        |> Keyword.merge(Application.get_env(:amic_api, :crawl_request_opts, []))
+
+      case AutoCrawl.maybe_enqueue(raw, crawl_opts) do
+        {:queued, actor} ->
+          send_json(conn, 202, %{
+            "status" => "crawl_queued",
+            "actor" => actor,
+            "message" =>
+              "A polite crawl has been queued — new posts and follows will be added to the index."
+          })
+
+        :skipped ->
+          send_error(
+            conn,
+            422,
+            "crawl_skipped",
+            "Could not queue crawl (invalid URL, opted out, or host daily budget exhausted)."
+          )
+      end
+    else
+      {:error, :invalid_json} ->
+        send_error(conn, 400, "invalid_json", "Request body is not valid JSON.")
+    end
   end
 
   # Per-user ActivityPub actor endpoints.

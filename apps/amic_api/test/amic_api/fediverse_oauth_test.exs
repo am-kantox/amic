@@ -5,7 +5,8 @@ defmodule AmicApi.FediverseOAuthTest do
   import Plug.Conn
 
   alias AmicApi.{FediverseOAuth, Router}
-  alias AmicStore.{Accounts, Actor, ActorTopic, Crypto, Follow, Repo}
+  alias AmicApi.Worker.SyncSelfImport
+  alias AmicStore.{Accounts, Actor, ActorTopic, Crypto, Follow, LocalUser, Repo}
 
   @opts Router.init([])
 
@@ -14,6 +15,9 @@ defmodule AmicApi.FediverseOAuthTest do
   end
 
   setup do
+    AmicApi.GraphCache.clear()
+    AmicApi.HourlyLimit.clear()
+
     on_exit(fn ->
       Application.delete_env(:amic_api, :fediverse_oauth_http_client)
     end)
@@ -281,6 +285,102 @@ defmodule AmicApi.FediverseOAuthTest do
         |> Router.call(@opts)
 
       assert overview.status == 200
+    end
+
+    test "live self-import supports on-demand sync, daily worker, revocation cleanup, and user disable",
+         %{keypair: kp} do
+      {:ok, user} =
+        Accounts.find_or_create_federated_user(
+          %{
+            external_ap_id: "https://mastodon.social/users/syncuser",
+            host: "mastodon.social",
+            username: "syncuser",
+            display_name: "Sync User"
+          },
+          keypair: kp
+        )
+
+      {:ok, user} = Accounts.enable_self_import(user, "live-token-1")
+      assert user.self_import_enabled == true
+      assert {:ok, "live-token-1"} = Accounts.decrypt_oauth_token(user)
+
+      # User is due for daily sync (last_self_import_at is nil).
+      assert Enum.any?(Accounts.list_due_self_import_users(), &(&1.id == user.id))
+
+      fake_http = fn
+        :get, "https://mastodon.social/api/v1/accounts/verify_credentials", nil, _headers ->
+          {:ok,
+           %{
+             "id" => "99",
+             "username" => "syncuser",
+             "display_name" => "Sync User",
+             "url" => "https://mastodon.social/@syncuser"
+           }}
+
+        :get, "https://mastodon.social/api/v1/accounts/99/following?limit=80", nil, _headers ->
+          {:ok,
+           [%{"id" => "5", "username" => "friend", "url" => "https://fosstodon.org/@friend"}]}
+
+        :get,
+        "https://mastodon.social/api/v1/accounts/99/statuses?limit=40&exclude_reblogs=true",
+        nil,
+        _headers ->
+          {:ok,
+           [
+             %{
+               "id" => "st1",
+               "uri" => "https://mastodon.social/users/syncuser/statuses/st1",
+               "visibility" => "public",
+               "content" => "<p>Daily #rustlang and #fediverse update</p>",
+               "created_at" => "2026-12-17T12:00:00Z"
+             }
+           ]}
+      end
+
+      Application.put_env(:amic_api, :fediverse_oauth_http_client, fake_http)
+
+      # Worker per-user sync succeeds and stamps last_self_import_at.
+      assert :ok = SyncSelfImport.perform(%Oban.Job{args: %{"user_id" => user.id}})
+      reloaded = Repo.get!(LocalUser, user.id)
+      assert reloaded.last_self_import_at != nil
+      refute Enum.any?(Accounts.list_due_self_import_users(), &(&1.id == user.id))
+
+      # On-demand POST /v1/me/sync and DELETE /v1/me/sync work with CSRF.
+      {:ok, token, session} = Accounts.create_session(reloaded)
+
+      sync_res =
+        conn("POST", "/v1/me/sync")
+        |> put_req_header("cookie", "amic_session=#{token}")
+        |> put_req_header("x-csrf-token", session.csrf_token)
+        |> Router.call(@opts)
+
+      assert sync_res.status == 200
+      assert Jason.decode!(sync_res.resp_body)["user"]["self_import_enabled"] == true
+
+      # Revoked remote token (401) wipes token and disables live sync automatically.
+      Application.put_env(:amic_api, :fediverse_oauth_http_client, fn :get, _, _, _ ->
+        {:error, {:http_status, 401}}
+      end)
+
+      assert :ok = SyncSelfImport.perform(%Oban.Job{args: %{"user_id" => user.id}})
+      revoked = Repo.get!(LocalUser, user.id)
+      assert revoked.self_import_enabled == false
+      assert revoked.encrypted_oauth_token == nil
+      assert revoked.last_self_import_error == "token_revoked"
+
+      # Re-enable and verify DELETE /v1/me/sync disables & wipes token cleanly.
+      {:ok, _} = Accounts.enable_self_import(revoked, "live-token-2")
+
+      del_res =
+        conn("DELETE", "/v1/me/sync")
+        |> put_req_header("cookie", "amic_session=#{token}")
+        |> put_req_header("x-csrf-token", session.csrf_token)
+        |> Router.call(@opts)
+
+      assert del_res.status == 200
+      disabled = Repo.get!(LocalUser, user.id)
+      assert disabled.self_import_enabled == false
+      assert disabled.encrypted_oauth_token == nil
     end
   end
 end

@@ -36,6 +36,10 @@ defmodule AmicStore.LocalUser do
     field(:external_ap_id, :string)
     field(:external_host, :string)
     field(:external_handle, :string)
+    field(:self_import_enabled, :boolean, default: false)
+    field(:encrypted_oauth_token, :binary)
+    field(:last_self_import_at, :utc_datetime)
+    field(:last_self_import_error, :string)
 
     belongs_to(:invite_code, AmicStore.InviteCode)
     belongs_to(:approved_by, __MODULE__)
@@ -101,6 +105,16 @@ defmodule AmicStore.LocalUser do
     |> cast(attrs, [:display_name, :bio, :discoverable, :preferences])
     |> validate_length(:display_name, max: 80)
     |> validate_length(:bio, max: 500)
+  end
+
+  def self_import_changeset(user, attrs) do
+    user
+    |> cast(attrs, [
+      :self_import_enabled,
+      :encrypted_oauth_token,
+      :last_self_import_at,
+      :last_self_import_error
+    ])
   end
 
   defp validate_not_reserved(changeset) do

@@ -138,4 +138,37 @@ defmodule AmicApi.SeedCrawlTest do
       assert body["skipped"] == ["https://localhost/bad"]
     end
   end
+
+  describe "POST /v1/crawl" do
+    test "queues an explicit crawl and returns 202" do
+      parent = self()
+
+      Application.put_env(:amic_api, :crawl_request_opts,
+        inserter: fn cs ->
+          send(parent, {:explicit_crawl, cs.changes.args})
+          {:ok, cs}
+        end
+      )
+
+      on_exit(fn -> Application.delete_env(:amic_api, :crawl_request_opts) end)
+
+      res =
+        conn(:post, "/v1/crawl", Jason.encode!(%{"actor" => "@mudasobwa@mastodon.social"}))
+        |> put_req_header("content-type", "application/json")
+        |> Router.call(@opts)
+
+      assert res.status == 202
+      body = Jason.decode!(res.resp_body)
+      assert body["status"] == "crawl_queued"
+      assert body["actor"] == "https://mastodon.social/@mudasobwa"
+      assert_received {:explicit_crawl, %{"url" => "https://mastodon.social/@mudasobwa"}}
+
+      bad =
+        conn(:post, "/v1/crawl", Jason.encode!(%{"actor" => "http://127.0.0.1/users/evil"}))
+        |> put_req_header("content-type", "application/json")
+        |> Router.call(@opts)
+
+      assert bad.status == 422
+    end
+  end
 end

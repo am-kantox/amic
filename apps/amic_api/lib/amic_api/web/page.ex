@@ -125,6 +125,13 @@ defmodule AmicApi.Web.Page do
       background: rgba(79,156,249,.1); border: 1px solid rgba(79,156,249,.35);
       color: #a8d1ff; border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-bottom: 14px;
     }
+    .graph-hdr { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+    .graph-hdr h2 { margin: 0; }
+    .refresh-btn {
+      width: auto; background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); padding: 6px 12px; font-size: 12px; font-weight: 500;
+    }
+    .refresh-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); filter: none; }
     .hist-box { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); display: none; }
     .hist-box.show { display: block; }
     .hist-item {
@@ -132,6 +139,7 @@ defmodule AmicApi.Web.Page do
       border: 1px solid var(--border); border-radius: 6px; color: var(--text);
       padding: 7px 10px; margin-bottom: 6px; font-size: 12px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
     .hist-item:hover { border-color: var(--accent); }
     main {
@@ -375,7 +383,11 @@ defmodule AmicApi.Web.Page do
 
         var html = '';
 
-        html += '<h2>Graph for ' + esc(shortName(data.personOfInterest)) + '</h2>';
+        html += '<div class="graph-hdr">' +
+                '<h2>Graph for ' + esc(shortName(data.personOfInterest)) + '</h2>' +
+                '<button type="button" id="refresh-crawl" class="refresh-btn" data-actor="' +
+                esc(data.personOfInterest) + '">Queue fresh crawl</button>' +
+                '</div>';
 
         html += '<div class="stats">';
         html += '<div class="stat"><div class="n">' + nodes.length + '</div><div class="l">actors</div></div>';
@@ -470,6 +482,36 @@ defmodule AmicApi.Web.Page do
 
         result.innerHTML = html;
         drawGraph(data);
+
+        var refreshBtn = document.getElementById('refresh-crawl');
+        if (refreshBtn) {
+          refreshBtn.addEventListener('click', function () {
+            var actor = refreshBtn.getAttribute('data-actor');
+            refreshBtn.disabled = true;
+            refreshBtn.textContent = 'Queueing…';
+            fetch('/v1/crawl', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', accept: 'application/json' },
+              body: JSON.stringify({ actor: actor })
+            })
+              .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+              .then(function (r) {
+                if (r.s === 202) {
+                  showStatus('ok', (r.b && r.b.message) || 'Crawl queued.');
+                  refreshBtn.textContent = 'Crawl queued';
+                } else {
+                  showStatus('warn', (r.b && r.b.message) || 'Could not queue crawl.');
+                  refreshBtn.disabled = false;
+                  refreshBtn.textContent = 'Queue fresh crawl';
+                }
+              })
+              .catch(function () {
+                showStatus('err', 'Could not reach the server.');
+                refreshBtn.disabled = false;
+                refreshBtn.textContent = 'Queue fresh crawl';
+              });
+          });
+        }
       }
 
       // Fruchterman-Reingold force-directed layout in plain SVG with cooling
@@ -686,6 +728,7 @@ defmodule AmicApi.Web.Page do
 
         var apId = document.getElementById('ap-id').value.trim();
         if (!apId) { showStatus('err', 'Enter an actor id.'); return; }
+        setCookie('amic_last_poi', apId, 365);
 
         var limit = document.getElementById('limit').value || '10';
         var langs = document.getElementById('langs').value.trim();
@@ -739,8 +782,9 @@ defmodule AmicApi.Web.Page do
             if (items.length === 0) { histBox.className = 'hist-box'; return; }
             histBox.className = 'hist-box show';
             histList.innerHTML = items.map(function (h) {
-              return '<button type="button" class="hist-item" data-q="' + esc(h.query) + '">' +
-                esc(h.query) + '</button>';
+              var label = h.label || shortName(h.query);
+              return '<button type="button" class="hist-item" data-q="' + esc(h.query) +
+                '" title="' + esc(h.query) + '">' + esc(label) + '</button>';
             }).join('');
           })
           .catch(function () {});
@@ -794,6 +838,30 @@ defmodule AmicApi.Web.Page do
         });
       }
 
+      // Persist last used Person of interest in a cookie across sessions.
+      function getCookie(name) {
+        var prefix = name + '=';
+        var parts = document.cookie ? document.cookie.split(';') : [];
+        for (var i = 0; i < parts.length; i++) {
+          var c = parts[i].trim();
+          if (c.indexOf(prefix) === 0) {
+            try { return decodeURIComponent(c.slice(prefix.length)); } catch (_) { return ''; }
+          }
+        }
+        return '';
+      }
+
+      function setCookie(name, value, days) {
+        var maxAge = (days || 365) * 86400;
+        document.cookie = name + '=' + encodeURIComponent(value) + '; path=/; max-age=' + maxAge + '; SameSite=Lax';
+      }
+
+      var initial = new URLSearchParams(window.location.search).get('actor');
+      var savedPoi = getCookie('amic_last_poi');
+      if (!initial && savedPoi) {
+        apInput.value = savedPoi;
+      }
+
       fetch('/v1/me', { headers: { accept: 'application/json' } })
         .then(function (r) { return r.json(); })
         .then(function (d) {
@@ -806,6 +874,9 @@ defmodule AmicApi.Web.Page do
             document.getElementById('nav-login').style.display = 'none';
             document.getElementById('nav-register').style.display = 'none';
             if (loginCard) { loginCard.style.display = 'none'; }
+            if (!initial && !savedPoi && d.user.handle) {
+              apInput.value = d.user.handle;
+            }
             var lout = document.getElementById('nav-logout');
             lout.style.display = '';
             lout.addEventListener('click', function () {
@@ -819,7 +890,6 @@ defmodule AmicApi.Web.Page do
 
       // `?actor=<ap_id>` loads that graph on page load, so a result can be
       // linked to, bookmarked, or captured without a manual click.
-      var initial = new URLSearchParams(window.location.search).get('actor');
       if (initial) {
         document.getElementById('ap-id').value = initial;
         form.dispatchEvent(new Event('submit'));

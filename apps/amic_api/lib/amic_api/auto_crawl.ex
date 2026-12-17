@@ -80,11 +80,13 @@ defmodule AmicApi.AutoCrawl do
   end
 
   defp enqueue(ap_id, opts) do
+    unique_seconds = Keyword.get(opts, :unique_seconds, @default_unique_seconds)
+
     job =
       CrawlActor.new_job(ap_id,
         max_depth: Keyword.get(opts, :max_depth, @default_max_depth),
         max_actors: Keyword.get(opts, :max_actors, @default_max_actors),
-        unique: [period: @default_unique_seconds, fields: [:args]]
+        unique: [period: unique_seconds, fields: [:args]]
       )
 
     inserter = Keyword.get(opts, :inserter, &Oban.insert/1)

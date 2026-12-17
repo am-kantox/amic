@@ -118,10 +118,12 @@ defmodule AmicApi.FediverseOAuth do
          {:ok, access_token} <-
            exchange_code(state_rec.host, app.client_id, client_secret, redirect_uri, code, opts),
          {:ok, remote_info} <- verify_credentials(state_rec.host, access_token, opts),
-         {:ok, user} <- Accounts.find_or_create_federated_user(remote_info, opts) do
-      # Self-import the user's own follows and latest 100 public toots using
-      # the short-lived token, then discard the token immediately.
-      maybe_import_self_profile(state_rec.host, remote_info, access_token, opts)
+         {:ok, user} <- Accounts.find_or_create_federated_user(remote_info, opts),
+         {:ok, user} <- Accounts.enable_self_import(user, access_token) do
+      # Run initial self-import immediately and mark synced; daily Oban cron
+      # keeps follows and latest 100 public toots fresh thereafter.
+      :ok = maybe_import_self_profile(state_rec.host, remote_info, access_token, opts)
+      {:ok, user} = Accounts.mark_self_import_synced(user)
       {:ok, user, sanitize_return_to(state_rec.return_to)}
     else
       nil -> {:error, :oauth_app_not_found}
@@ -130,6 +132,38 @@ defmodule AmicApi.FediverseOAuth do
   end
 
   def complete(_, _, _), do: {:error, :missing_oauth_params}
+
+  @doc """
+  Run a live self-import sync for a federated `LocalUser` using their encrypted
+  stored OAuth token.
+
+  If the remote instance reports `401`/`403` (token revoked), automatically
+  wipes the stored token and disables live self-import.
+  """
+  @spec sync_user(AmicStore.LocalUser.t(), keyword()) ::
+          {:ok, AmicStore.LocalUser.t()} | {:error, term()}
+  def sync_user(user, opts \\ [])
+
+  def sync_user(%AmicStore.LocalUser{self_import_enabled: false}, _opts),
+    do: {:error, :self_import_disabled}
+
+  def sync_user(%AmicStore.LocalUser{external_host: host} = user, opts)
+      when is_binary(host) and host != "" do
+    with {:ok, token} <- Accounts.decrypt_oauth_token(user),
+         {:ok, remote_info} <- verify_credentials(host, token, opts) do
+      :ok = do_import_self_profile(host, remote_info, token, opts)
+      Accounts.mark_self_import_synced(user)
+    else
+      {:error, {:verify_credentials_failed, {:http_status, status}}} when status in [401, 403] ->
+        _ = Accounts.disable_self_import(user, "token_revoked")
+        {:error, :token_revoked}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  def sync_user(_, _opts), do: {:error, :not_federated_user}
 
   # ---------------------------------------------------------------------------
   # Remote OAuth2 HTTP steps

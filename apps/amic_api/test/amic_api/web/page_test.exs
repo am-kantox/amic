@@ -116,6 +116,16 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ ~s(href="/site.webmanifest")
       assert html =~ ~s(src="/static/logo-64.png")
     end
+
+    test "persists last person of interest in a cookie and defaults to signed-in user handle" do
+      html = Page.html()
+
+      assert html =~ "amic_last_poi"
+      assert html =~ "setCookie('amic_last_poi'"
+      assert html =~ "apInput.value = d.user.handle"
+      assert html =~ ~s(id="refresh-crawl")
+      assert html =~ "/v1/crawl"
+    end
   end
 
   describe "design" do

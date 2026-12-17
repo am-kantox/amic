@@ -1126,11 +1126,13 @@ alongside private search/graph history and bookmarks.
   & `GET /v1/auth/fediverse/callback`): enter any Mastodon-compatible instance or
   handle (e.g. `mastodon.social` or `@you@mastodon.social`). Amic dynamically
   registers an OAuth2 client once per instance (`read:accounts read:follows read:statuses`),
-  verifies your identity via `/api/v1/accounts/verify_credentials`, imports your
-  own follows and latest 100 public toots for content-based suggestions (even if
-  your social graph is hidden or `discoverable: false`), discards the remote
-  access token immediately, and grants your browser session access to your own
-  private graph alongside persistent history and bookmarks.
+  verifies your identity via `/api/v1/accounts/verify_credentials`, marks your
+  account for **live daily self-import** (storing the read-only token encrypted
+  at rest with AES-256-GCM), and refreshes your follows and latest 100 public
+  toots daily via Oban (`AmicApi.Worker.SyncSelfImport`, `30 3 * * *`). You can
+  trigger an on-demand sync (`POST /v1/me/sync`) or disable live sync and wipe
+  the stored token (`DELETE /v1/me/sync`) anytime from `/account`, and revoked
+  tokens are automatically wiped on `401`/`403`.
 - **Local account with a valid invite code** (`/register` or `POST /v1/auth/register`): the
   invite is consumed atomically and the account is activated immediately (`201 Created`).
 - **Local account without an invite code**: the account is created in `pending` state (`202 Accepted`).

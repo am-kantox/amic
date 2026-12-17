@@ -5,12 +5,13 @@ defmodule AmicApi.AccountHandlers do
   and the admin panel API.
   """
 
+  import Ecto.Query
   import Plug.Conn
 
   alias AmicApi.{ActorId, FediverseOAuth, Inbox, SeedCrawl, UserFederation}
   alias AmicApi.Plugs.{Session, VerifySignature}
   alias AmicApi.Web.Pages
-  alias AmicStore.{Accounts, InviteCode, LocalUser, UserHistory}
+  alias AmicStore.{Accounts, Actor, InviteCode, LocalUser, Repo, UserHistory}
 
   # ---------------------------------------------------------------------------
   # WebFinger resolution for local users
@@ -398,8 +399,11 @@ defmodule AmicApi.AccountHandlers do
         kind = params["kind"]
         limit = parse_limit(params["limit"], 50)
         items = Accounts.list_history(user, kind: kind, limit: limit)
+        labels = history_labels(items)
 
-        send_json(conn, 200, %{"items" => Enum.map(items, &serialize_history/1)})
+        send_json(conn, 200, %{
+          "items" => Enum.map(items, &serialize_history(&1, Map.get(labels, &1.query)))
+        })
 
       {:error, :unauthorized} ->
         send_error(conn, 401, "unauthorized", "Sign in required.")
@@ -537,6 +541,60 @@ defmodule AmicApi.AccountHandlers do
       {:error, :unauthorized} -> send_error(conn, 401, "unauthorized", "Sign in required.")
       {:error, :invalid_csrf} -> send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
       {:error, :invalid_json} -> send_error(conn, 400, "invalid_json", "Invalid JSON.")
+    end
+  end
+
+  def sync_self_import(conn) do
+    with {:ok, user, session} <- Session.require_user(conn),
+         :ok <- Session.verify_csrf(conn, session) do
+      case FediverseOAuth.sync_user(user) do
+        {:ok, updated} ->
+          send_json(conn, 200, %{"status" => "ok", "user" => serialize_user(updated)})
+
+        {:error, :self_import_disabled} ->
+          send_error(
+            conn,
+            400,
+            "self_import_disabled",
+            "Live self-import is disabled. Sign in with Fediverse again to re-enable it."
+          )
+
+        {:error, :token_revoked} ->
+          send_error(
+            conn,
+            401,
+            "token_revoked",
+            "Your remote Fediverse token was revoked. Sign in with Fediverse again to reconnect."
+          )
+
+        {:error, _reason} ->
+          send_error(
+            conn,
+            502,
+            "sync_failed",
+            "Could not sync from your Fediverse instance right now."
+          )
+      end
+    else
+      {:error, :unauthorized} -> send_error(conn, 401, "unauthorized", "Sign in required.")
+      {:error, :invalid_csrf} -> send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
+    end
+  end
+
+  def disable_self_import(conn) do
+    with {:ok, user, session} <- Session.require_user(conn),
+         :ok <- Session.verify_csrf(conn, session),
+         {:ok, updated} <- Accounts.disable_self_import(user) do
+      send_json(conn, 200, %{"status" => "ok", "user" => serialize_user(updated)})
+    else
+      {:error, :unauthorized} ->
+        send_error(conn, 401, "unauthorized", "Sign in required.")
+
+      {:error, :invalid_csrf} ->
+        send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
+
+      {:error, _} ->
+        send_error(conn, 500, "internal_error", "Could not disable live self-import.")
     end
   end
 
@@ -700,6 +758,10 @@ defmodule AmicApi.AccountHandlers do
       "external_ap_id" => u.external_ap_id,
       "external_host" => u.external_host,
       "external_handle" => u.external_handle,
+      "self_import_enabled" => u.self_import_enabled == true,
+      "last_self_import_at" =>
+        u.last_self_import_at && DateTime.to_iso8601(u.last_self_import_at),
+      "last_self_import_error" => u.last_self_import_error,
       "handle" => u.external_handle || UserFederation.handle(u),
       "local_handle" => UserFederation.handle(u),
       "actor_id" => UserFederation.actor_id(u),
@@ -730,15 +792,52 @@ defmodule AmicApi.AccountHandlers do
     }
   end
 
-  defp serialize_history(%UserHistory{} = h) do
+  defp serialize_history(%UserHistory{} = h, label \\ nil) do
     %{
       "id" => h.id,
       "kind" => h.kind,
       "query" => h.query,
+      "label" => label || fallback_history_label(h.query),
       "metadata" => h.metadata,
       "inserted_at" => h.inserted_at && DateTime.to_iso8601(h.inserted_at)
     }
   end
+
+  defp history_labels([]), do: %{}
+
+  defp history_labels(items) do
+    queries = items |> Enum.map(& &1.query) |> Enum.uniq()
+
+    from(a in Actor,
+      where: a.ap_id in ^queries,
+      select: {a.ap_id, a.preferred_username, a.display_name, a.host}
+    )
+    |> Repo.all()
+    |> Map.new(fn {ap_id, username, display_name, host} ->
+      label =
+        cond do
+          is_binary(username) and username != "" and is_binary(host) and host != "" ->
+            "@#{username}@#{host}"
+
+          is_binary(display_name) and display_name != "" ->
+            display_name
+
+          true ->
+            fallback_history_label(ap_id)
+        end
+
+      {ap_id, label}
+    end)
+  end
+
+  defp fallback_history_label(query) when is_binary(query) do
+    case ActorId.extract_handle(query) do
+      {:ok, {host, user}} -> "@#{user}@#{host}"
+      :error -> query
+    end
+  end
+
+  defp fallback_history_label(other), do: to_string(other)
 
   defp wants_activity_json?(conn) do
     accept = conn |> get_req_header("accept") |> Enum.join(",") |> String.downcase()

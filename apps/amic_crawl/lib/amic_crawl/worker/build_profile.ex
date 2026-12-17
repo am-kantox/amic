@@ -92,7 +92,7 @@ defmodule AmicCrawl.Worker.BuildProfile do
   defp maybe_update_langs(_actor, []), do: :ok
 
   defp maybe_update_langs(actor, langs) do
-    merged = Enum.uniq((actor.langs || []) ++ langs)
+    merged = Enum.uniq(langs ++ (actor.langs || []))
 
     actor
     |> Actor.changeset(%{langs: merged})

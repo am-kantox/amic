@@ -125,7 +125,8 @@ defmodule AmicApi.Web.Pages do
       flex-wrap: wrap;
     }
     .item .meta { font-size: 12px; color: var(--muted); }
-    .item .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    .item .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px;
+                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; display: inline-block; vertical-align: bottom; }
     .badge {
       display: inline-block;
       font-size: 11px;
@@ -249,9 +250,8 @@ defmodule AmicApi.Web.Pages do
           <p class="hint">
             Works transparently with Mastodon, Pleroma, Akkoma, GoToSocial, Pixelfed, and
             other Mastodon-compatible instances. Amic requests read-only access to verify
-            your identity, import your follows and latest public posts for better suggestions
-            (even if your profile is private/non-discoverable), and immediately discards your
-            remote access token.
+            your identity and keep your follows and latest 100 public posts synced daily
+            (stored encrypted at rest; you can disable sync and wipe the token anytime from Account).
           </p>
         </div>
         <button id="fedi-submit" type="submit" class="full">Continue with Fediverse</button>
@@ -447,6 +447,16 @@ defmodule AmicApi.Web.Pages do
         </form>
       </section>
 
+      <section class="panel" id="sync-panel" style="display:none">
+        <h2>Live Daily Self-Import</h2>
+        <div id="sync-info"></div>
+        <div class="actions" style="margin-top:10px">
+          <button type="button" id="sync-now-btn" class="sm">Sync now</button>
+          <button type="button" id="sync-disable-btn" class="bad sm">Disable &amp; delete token</button>
+        </div>
+        <div id="sync-status" class="status"></div>
+      </section>
+
       <section class="panel">
         <h2>Publish a Fediverse Note</h2>
         <form id="note-form">
@@ -507,6 +517,23 @@ defmodule AmicApi.Web.Pages do
             document.getElementById('p-name').value = u.display_name || '';
             document.getElementById('p-bio').value = u.bio || '';
 
+            var syncPanel = document.getElementById('sync-panel');
+            if (u.auth_provider === 'fediverse') {
+              syncPanel.style.display = '';
+              var syncBadge = u.self_import_enabled
+                ? '<span class="badge active">live daily sync</span>'
+                : '<span class="badge pending">paused</span>';
+              var lastSync = u.last_self_import_at ? ('Last synced: ' + esc(u.last_self_import_at)) : 'Not synced yet';
+              var errLine = u.last_self_import_error ? (' · Error: ' + esc(u.last_self_import_error)) : '';
+              document.getElementById('sync-info').innerHTML =
+                '<div class="item"><div><div>' + syncBadge + '</div>' +
+                '<div class="meta">' + lastSync + errLine + '</div></div></div>';
+              document.getElementById('sync-now-btn').style.display = u.self_import_enabled ? '' : 'none';
+              document.getElementById('sync-disable-btn').style.display = u.self_import_enabled ? '' : 'none';
+            } else {
+              syncPanel.style.display = 'none';
+            }
+
             var notes = d.notes || [];
             document.getElementById('notes-list').innerHTML = notes.length
               ? notes.map(function (n) {
@@ -533,8 +560,9 @@ defmodule AmicApi.Web.Pages do
             document.getElementById('history-list').innerHTML = items.length
               ? items.map(function (h) {
                   var href = '/?actor=' + encodeURIComponent(h.query);
-                  return '<div class="item"><div><span class="badge">' + esc(h.kind) + '</span> ' +
-                    '<a class="code" href="' + href + '">' + esc(h.query) + '</a>' +
+                  var label = h.label || h.query;
+                  return '<div class="item"><div style="min-width:0;flex:1"><span class="badge">' + esc(h.kind) + '</span> ' +
+                    '<a class="code" href="' + href + '" title="' + esc(h.query) + '">' + esc(label) + '</a>' +
                     '<div class="meta">' + esc(h.inserted_at) + '</div></div>' +
                     '<button type="button" class="sec sm del-hist" data-id="' + h.id + '">Remove</button></div>';
                 }).join('')
@@ -609,6 +637,29 @@ defmodule AmicApi.Web.Pages do
       document.getElementById('clear-history').addEventListener('click', function () {
         fetch('/v1/me/history', { method: 'DELETE', headers: { 'x-csrf-token': csrf } })
           .then(function () { loadHistory(); });
+      });
+      document.getElementById('sync-now-btn').addEventListener('click', function () {
+        var btn = document.getElementById('sync-now-btn');
+        btn.disabled = true;
+        btn.textContent = 'Syncing…';
+        fetch('/v1/me/sync', { method: 'POST', headers: { 'x-csrf-token': csrf } })
+          .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s === 200) {
+              show('sync-status', 'ok', 'Synced your latest follows and public posts.');
+            } else {
+              show('sync-status', 'err', (r.b && r.b.message) || 'Sync failed.');
+            }
+            loadAll();
+          })
+          .then(function () { btn.disabled = false; btn.textContent = 'Sync now'; });
+      });
+      document.getElementById('sync-disable-btn').addEventListener('click', function () {
+        fetch('/v1/me/sync', { method: 'DELETE', headers: { 'x-csrf-token': csrf } })
+          .then(function () {
+            show('sync-status', 'warn', 'Live daily sync disabled and token deleted.');
+            loadAll();
+          });
       });
       window.AmicAuth.ready.then(loadAll);
     })();

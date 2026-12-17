@@ -42,7 +42,8 @@ config :amic_crawl, Oban,
     {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)},
     {Oban.Plugins.Cron,
      crontab: [
-       {"0 3 * * *", AmicCrawl.Worker.PruneRequestWindows}
+       {"0 3 * * *", AmicCrawl.Worker.PruneRequestWindows},
+       {"30 3 * * *", AmicApi.Worker.SyncSelfImport}
      ]}
   ]
 

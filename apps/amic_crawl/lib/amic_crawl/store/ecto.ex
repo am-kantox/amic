@@ -59,8 +59,10 @@ defmodule AmicCrawl.Store.Ecto do
         end
 
       existing ->
+        merged_langs = Enum.uniq((doc.langs || []) ++ (existing.langs || []))
+
         existing
-        |> Actor.changeset(attrs)
+        |> Actor.changeset(Map.put(attrs, :langs, merged_langs))
         |> Repo.update()
         |> case do
           {:ok, _} -> :ok
