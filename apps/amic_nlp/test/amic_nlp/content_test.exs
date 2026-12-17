@@ -23,11 +23,68 @@ defmodule AmicNlp.ContentTest do
 
       terms = Content.extract_terms(ru)
       assert "#эликсир" in terms
+      assert "software" in terms
       assert "программирование" in terms
+    end
+
+    test "strips Mastodon mentions, URLs, digit handles, and Russian conversational stopwords" do
+      html = """
+      <p><span class="h-card"><a href="https://mastodon.social/@dmitry84" class="u-url mention">@<span>dmitry84</span></a></span>
+      @johan В итоге случайно идёт сделать что-то про Linux и Rust https://example.org/foo</p>
+      """
+
+      terms = Content.extract_terms(html)
+
+      assert "linux" in terms
+      assert "rust" in terms
+      refute "dmitry84" in terms
+      refute "johan" in terms
+      refute "идёт" in terms
+      refute "итоге" in terms
+      refute "сделать" in terms
+      refute "случайно" in terms
+      refute "example" in terms
+    end
+  end
+
+  describe "clean_excerpt/2" do
+    test "builds a mention-free, URL-free bullet digest" do
+      posts = [
+        %{
+          text:
+            ~s(<p><span class="h-card"><a class="u-url mention">@<span>dmitry84</span></a></span> Shipping a new Rust compiler pass https://rust-lang.org</p>)
+        },
+        %{text: "Short"}
+      ]
+
+      excerpt = Content.clean_excerpt(posts)
+      assert excerpt =~ "Shipping a new Rust compiler pass"
+      refute excerpt =~ "dmitry84"
+      refute excerpt =~ "https://"
+      refute excerpt =~ "Short"
     end
   end
 
   describe "build_profile/2" do
+    test "downweights overly generic corpus terms and cleans stale noisy post terms" do
+      posts =
+        for _ <- 1..6 do
+          %{topics: ["dmitry84", "идёт", "сделать", "genericword", "nixos", "linux"]}
+        end
+
+      vec =
+        Content.build_profile(posts,
+          corpus_df: %{"genericword" => 80, "nixos" => 2},
+          corpus_size: 100
+        )
+
+      refute Map.has_key?(vec, "dmitry84")
+      refute Map.has_key?(vec, "идёт")
+      refute Map.has_key?(vec, "сделать")
+      assert vec["linux"] > vec["genericword"]
+      assert vec["nixos"] > vec["genericword"]
+    end
+
     test "caps analysis to 100 latest posts and filters one-off noise terms" do
       now = ~U[2026-12-17 12:00:00Z]
 

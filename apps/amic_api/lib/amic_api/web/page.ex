@@ -118,9 +118,24 @@ defmodule AmicApi.Web.Page do
     .login-card .sublinks { margin-top: 8px; font-size: 12px; color: var(--muted); }
     .login-card .sublinks a { color: var(--accent); text-decoration: none; }
     .login-card .sublinks a:hover { text-decoration: underline; }
-    .graph-legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-bottom: 8px; flex-wrap: wrap; }
+    .graph-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 8px; flex-wrap: wrap;
+    }
+    .graph-legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
     .graph-legend span { display: inline-flex; align-items: center; gap: 6px; }
     .graph-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
+    .graph-controls { display: inline-flex; align-items: center; gap: 6px; }
+    .graph-controls button {
+      width: auto; background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 3px 9px; font-size: 12px; font-weight: 500; line-height: 1.4;
+    }
+    .graph-controls button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); filter: none; }
+    .graph-zoom-pct {
+      font-size: 11px; color: var(--muted); min-width: 38px; text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
     .note-banner {
       background: rgba(79,156,249,.1); border: 1px solid rgba(79,156,249,.35);
       color: #a8d1ff; border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-bottom: 14px;
@@ -288,7 +303,11 @@ defmodule AmicApi.Web.Page do
       border: 1px solid var(--border);
       border-radius: var(--radius);
       overflow: hidden;
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
     }
+    .graph-wrap.grabbing { cursor: grabbing; }
     .graph-wrap svg { display: block; }
     .matches { position: relative; }
     .matches .match {
@@ -457,6 +476,8 @@ defmodule AmicApi.Web.Page do
       }
 
       result.addEventListener('mouseover', function (e) {
+        var wrap = document.getElementById('graph-wrap');
+        if (wrap && wrap.classList.contains('grabbing')) { return; }
         var el = e.target.closest('[data-node-id]');
         if (!el) { return; }
         showActorCard(el.getAttribute('data-node-id'), e.clientX, e.clientY);
@@ -561,13 +582,21 @@ defmodule AmicApi.Web.Page do
         }
 
         html += '<h2 style="margin-top:26px">Graph</h2>';
-        html += '<div class="graph-legend">' +
+        html += '<div class="graph-bar">' +
+                '<div class="graph-legend">' +
                 '<span><i style="background:var(--accent)"></i>Seed</span>' +
                 '<span><i style="background:var(--followed)"></i>Followed</span>' +
                 '<span><i style="background:var(--good)"></i>Suggested</span>' +
                 '<span><i style="background:var(--node)"></i>Neighbour</span>' +
+                '</div>' +
+                '<div class="graph-controls" aria-label="Graph zoom controls">' +
+                '<button type="button" id="graph-zoom-out" title="Zoom out" aria-label="Zoom out">&minus;</button>' +
+                '<span id="graph-zoom-pct" class="graph-zoom-pct">100%</span>' +
+                '<button type="button" id="graph-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>' +
+                '<button type="button" id="graph-zoom-reset" title="Reset zoom and pan">Reset</button>' +
+                '</div>' +
                 '</div>';
-        html += '<div id="graph-wrap" class="graph-wrap"><svg id="graph" role="img" aria-label="Neighbourhood graph"></svg></div>';
+        html += '<div id="graph-wrap" class="graph-wrap" title="Scroll to zoom, drag to pan, double-click to reset"><svg id="graph" role="img" aria-label="Neighbourhood graph"></svg></div>';
 
         html += '<h2 style="margin-top:26px">Actors in the neighbourhood</h2>';
 
@@ -651,10 +680,13 @@ defmodule AmicApi.Web.Page do
         }
       }
 
+      var graphCleanup = null;
+
       // Fruchterman-Reingold force-directed layout in plain SVG with cooling
-      // temperature and bounding-box auto-fit so the graph never explodes or
-      // collapses into a corner.
+      // temperature, overlap separation, bounding-box auto-fit, and interactive
+      // viewBox zoom/pan so dense neighbourhoods remain readable.
       function drawGraph(data) {
+        if (graphCleanup) { graphCleanup(); graphCleanup = null; }
         var svg = document.getElementById('graph');
         if (!svg) { return; }
 
@@ -690,21 +722,31 @@ defmodule AmicApi.Web.Page do
         var idx = {};
         var pts = nodes.map(function (n, i) {
           idx[n.id] = i;
+          var isSugg = !!suggSet[n.id];
+          var isFollowed = !n.seed && !!followedSet[n.id];
+          var rNode = n.seed ? 11 : (isSugg ? 7.5 : (isFollowed ? 6.5 : 5));
           // Deterministic start: seed at centre, neighbours on concentric rings.
           if (n.seed) {
-            return { x: W / 2, y: H / 2, n: n };
+            return { x: W / 2, y: H / 2, n: n, r: rNode };
           }
           var a = (i / Math.max(nodes.length - 1, 1)) * Math.PI * 2;
-          var r = Math.min(W, H) * (0.22 + (i % 3) * 0.09);
-          return { x: W / 2 + Math.cos(a) * r, y: H / 2 + Math.sin(a) * r, n: n };
+          var rad = Math.min(W, H) * (0.22 + (i % 3) * 0.09);
+          return { x: W / 2 + Math.cos(a) * rad, y: H / 2 + Math.sin(a) * rad, n: n, r: rNode };
         });
 
         var links = edges.map(function (e) {
           return { a: idx[e.from], b: idx[e.to] };
         }).filter(function (l) { return l.a !== undefined && l.b !== undefined && l.a !== l.b; });
 
+        var deg = new Array(pts.length);
+        for (var di = 0; di < pts.length; di++) { deg[di] = 0; }
+        for (var dl = 0; dl < links.length; dl++) {
+          deg[links[dl].a]++;
+          deg[links[dl].b]++;
+        }
+
         var area = W * H;
-        var k = Math.sqrt(area / Math.max(pts.length, 1)) * 0.75;
+        var k = Math.sqrt(area / Math.max(pts.length, 1)) * 0.85;
         var iters = 160;
         var tempStart = Math.min(W, H) / 6;
 
@@ -729,23 +771,25 @@ defmodule AmicApi.Web.Page do
             }
           }
 
-          // Edge attraction.
+          // Edge attraction (softer than raw FR so dense hubs stay spread out).
           for (i = 0; i < links.length; i++) {
             var li = links[i];
             dx = pts[li.a].x - pts[li.b].x;
             dy = pts[li.a].y - pts[li.b].y;
             d = Math.sqrt(dx * dx + dy * dy) || 0.5;
-            var att = (d * d) / k;
+            var att = (d * d) / (k * 1.6);
             var ax = (dx / d) * att;
             var ay = (dy / d) * att;
             fx[li.a] -= ax; fy[li.a] -= ay;
             fx[li.b] += ax; fy[li.b] += ay;
           }
 
-          // Gentle gravity toward the centre to keep disconnected clusters framed.
+          // Centre gravity: stronger on isolated nodes so they do not blow up
+          // the bounding box and crush the connected core.
           for (i = 0; i < pts.length; i++) {
-            fx[i] += (W / 2 - pts[i].x) * 0.08;
-            fy[i] += (H / 2 - pts[i].y) * 0.08;
+            var grav = deg[i] === 0 ? 0.35 : 0.06;
+            fx[i] += (W / 2 - pts[i].x) * grav;
+            fy[i] += (H / 2 - pts[i].y) * grav;
           }
 
           // Simulated annealing step clamp.
@@ -758,26 +802,52 @@ defmodule AmicApi.Web.Page do
           }
         }
 
-        // Auto-fit bounding box to fill the SVG cleanly with padding.
-        var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-        for (var m = 0; m < pts.length; m++) {
-          if (pts[m].x < minX) { minX = pts[m].x; }
-          if (pts[m].x > maxX) { maxX = pts[m].x; }
-          if (pts[m].y < minY) { minY = pts[m].y; }
-          if (pts[m].y > maxY) { maxY = pts[m].y; }
+        function fitPoints() {
+          var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          for (var m = 0; m < pts.length; m++) {
+            if (pts[m].x < minX) { minX = pts[m].x; }
+            if (pts[m].x > maxX) { maxX = pts[m].x; }
+            if (pts[m].y < minY) { minY = pts[m].y; }
+            if (pts[m].y > maxY) { maxY = pts[m].y; }
+          }
+          var pad = 44;
+          var spanX = Math.max(maxX - minX, 1);
+          var spanY = Math.max(maxY - minY, 1);
+          var scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanY);
+          if (pts.length === 1) { scale = 1; }
+          var cx = (minX + maxX) / 2;
+          var cy = (minY + maxY) / 2;
+          for (var u = 0; u < pts.length; u++) {
+            pts[u].x = W / 2 + (pts[u].x - cx) * scale;
+            pts[u].y = H / 2 + (pts[u].y - cy) * scale;
+          }
         }
-        var pad = 44;
-        var spanX = Math.max(maxX - minX, 1);
-        var spanY = Math.max(maxY - minY, 1);
-        var scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanY);
-        if (pts.length === 1) { scale = 1; }
-        var cx = (minX + maxX) / 2;
-        var cy = (minY + maxY) / 2;
 
-        for (var u = 0; u < pts.length; u++) {
-          pts[u].x = W / 2 + (pts[u].x - cx) * scale;
-          pts[u].y = H / 2 + (pts[u].y - cy) * scale;
+        fitPoints();
+
+        // Short collision-separation pass so nodes in dense hubs stay clickable.
+        for (var col = 0; col < 24; col++) {
+          var moved = false;
+          for (var ci = 0; ci < pts.length; ci++) {
+            for (var cj = ci + 1; cj < pts.length; cj++) {
+              var cdx = pts[ci].x - pts[cj].x;
+              var cdy = pts[ci].y - pts[cj].y;
+              var cd = Math.sqrt(cdx * cdx + cdy * cdy) || 0.01;
+              var minD = pts[ci].r + pts[cj].r + 5;
+              if (cd < minD) {
+                var push = (minD - cd) * 0.5;
+                var px = (cdx / cd) * push;
+                var py = (cdy / cd) * push;
+                pts[ci].x += px; pts[ci].y += py;
+                pts[cj].x -= px; pts[cj].y -= py;
+                moved = true;
+              }
+            }
+          }
+          if (!moved) { break; }
         }
+
+        fitPoints();
 
         var parts = [];
 
@@ -790,7 +860,6 @@ defmodule AmicApi.Web.Page do
         pts.forEach(function (p) {
           var isSugg = !!suggSet[p.n.id];
           var isFollowed = !p.n.seed && !!followedSet[p.n.id];
-          var r = p.n.seed ? 11 : (isSugg ? 7.5 : (isFollowed ? 6.5 : 5));
           var fill = p.n.seed
             ? 'var(--accent)'
             : (isFollowed ? 'var(--followed)' : (isSugg ? 'var(--good)' : 'var(--node)'));
@@ -798,12 +867,125 @@ defmodule AmicApi.Web.Page do
             ? ' stroke="#ffffff" stroke-width="2"'
             : ((isSugg || isFollowed) ? ' stroke="#0b0d10" stroke-width="1.5"' : '');
           parts.push('<a class="graph-node" data-node-id="' + esc(p.n.id) + '" href="' + esc(safeHref(p.n.id)) + '" target="_blank" rel="noopener">');
-          parts.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r +
+          parts.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + p.r +
             '" fill="' + fill + '"' + stroke + '></circle>');
           parts.push('</a>');
         });
 
         svg.innerHTML = parts.join('');
+
+        // Interactive SVG viewBox zoom & pan.
+        var wrap = document.getElementById('graph-wrap');
+        var pctEl = document.getElementById('graph-zoom-pct');
+        var btnIn = document.getElementById('graph-zoom-in');
+        var btnOut = document.getElementById('graph-zoom-out');
+        var btnReset = document.getElementById('graph-zoom-reset');
+        var vb = { x: 0, y: 0, w: W, h: H };
+        var minZoom = 0.5;
+        var maxZoom = 12;
+
+        function applyViewBox() {
+          svg.setAttribute('viewBox', vb.x.toFixed(2) + ' ' + vb.y.toFixed(2) + ' ' + vb.w.toFixed(2) + ' ' + vb.h.toFixed(2));
+          if (pctEl) { pctEl.textContent = Math.round((W / vb.w) * 100) + '%'; }
+        }
+
+        function zoomAt(factor, clientX, clientY) {
+          var rect = svg.getBoundingClientRect();
+          if (!rect.width || !rect.height) { return; }
+          var relX = (clientX - rect.left) / rect.width;
+          var relY = (clientY - rect.top) / rect.height;
+          var newW = Math.min(W / minZoom, Math.max(W / maxZoom, vb.w / factor));
+          var newH = newW * (H / W);
+          vb.x = vb.x + (vb.w - newW) * relX;
+          vb.y = vb.y + (vb.h - newH) * relY;
+          vb.w = newW;
+          vb.h = newH;
+          applyViewBox();
+        }
+
+        function zoomCenter(factor) {
+          var rect = svg.getBoundingClientRect();
+          zoomAt(factor, rect.left + rect.width / 2, rect.top + rect.height / 2);
+        }
+
+        function resetView() {
+          vb = { x: 0, y: 0, w: W, h: H };
+          applyViewBox();
+        }
+
+        function onWheel(e) {
+          e.preventDefault();
+          var factor = e.deltaY < 0 ? 1.25 : 0.8;
+          zoomAt(factor, e.clientX, e.clientY);
+        }
+
+        var panActive = false;
+        var panDragged = false;
+        var suppressClick = false;
+        var panStartX = 0, panStartY = 0, panVbX = 0, panVbY = 0;
+
+        function onPointerDown(e) {
+          if (e.button !== 0) { return; }
+          panActive = true;
+          panDragged = false;
+          panStartX = e.clientX;
+          panStartY = e.clientY;
+          panVbX = vb.x;
+          panVbY = vb.y;
+        }
+
+        function onPointerMove(e) {
+          if (!panActive) { return; }
+          var dx = e.clientX - panStartX;
+          var dy = e.clientY - panStartY;
+          if (!panDragged && (dx * dx + dy * dy) > 16) {
+            panDragged = true;
+            if (wrap) { wrap.classList.add('grabbing'); }
+            hideActorCard();
+          }
+          if (!panDragged) { return; }
+          var rect = svg.getBoundingClientRect();
+          if (!rect.width || !rect.height) { return; }
+          vb.x = panVbX - dx * (vb.w / rect.width);
+          vb.y = panVbY - dy * (vb.h / rect.height);
+          applyViewBox();
+        }
+
+        function onPointerUp() {
+          if (!panActive) { return; }
+          panActive = false;
+          if (wrap) { wrap.classList.remove('grabbing'); }
+          if (panDragged) {
+            suppressClick = true;
+            setTimeout(function () { suppressClick = false; }, 0);
+          }
+        }
+
+        function onSvgClick(e) {
+          if (suppressClick) {
+            e.preventDefault();
+            e.stopPropagation();
+            suppressClick = false;
+          }
+        }
+
+        svg.addEventListener('wheel', onWheel, { passive: false });
+        svg.addEventListener('pointerdown', onPointerDown);
+        svg.addEventListener('dblclick', resetView);
+        svg.addEventListener('click', onSvgClick, true);
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', onPointerUp);
+        window.addEventListener('pointercancel', onPointerUp);
+
+        if (btnIn) { btnIn.addEventListener('click', function () { zoomCenter(1.35); }); }
+        if (btnOut) { btnOut.addEventListener('click', function () { zoomCenter(1 / 1.35); }); }
+        if (btnReset) { btnReset.addEventListener('click', resetView); }
+
+        graphCleanup = function () {
+          window.removeEventListener('pointermove', onPointerMove);
+          window.removeEventListener('pointerup', onPointerUp);
+          window.removeEventListener('pointercancel', onPointerUp);
+        };
       }
 
       // Actor lookup: turn a handle into an id as the person types.

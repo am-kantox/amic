@@ -266,6 +266,31 @@ defmodule AmicNlp.LlmTest do
       assert summary == "They all write about systems programming."
     end
 
+    test "summarises a profile into a sentence and normalised topics" do
+      content = """
+      ```json
+      {"summary":"Posts about Linux kernels, Rust tooling, and self-hosted Fediverse servers.","topics":["Linux","Rust","Fediverse"]}
+      ```
+      """
+
+      assert {:ok, %{summary: summary, topics: ["linux", "rust", "fediverse"]}} =
+               OpenAi.summarise_profile("- building a rust kernel module on linux",
+                 http_client: JsonHttp,
+                 content: content
+               )
+
+      assert summary ==
+               "Posts about Linux kernels, Rust tooling, and self-hosted Fediverse servers."
+    end
+
+    test "returns an error when profile summary is malformed" do
+      assert {:error, :invalid_profile_summary} =
+               OpenAi.summarise_profile("text",
+                 http_client: JsonHttp,
+                 content: ~s({"summary":""})
+               )
+    end
+
     test "returns an error for an unexpected response shape" do
       defmodule WeirdHttp do
         def post(_body, _opts), do: {:ok, %{"unexpected" => true}}

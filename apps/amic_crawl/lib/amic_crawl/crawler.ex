@@ -380,7 +380,13 @@ defmodule AmicCrawl.Crawler do
                 })
               end)
 
-              maybe_enqueue_profile(actor_id)
+              extra_topics =
+                case AmicCrawl.ContentSummary.maybe_summarise(actor_id, posts, store: ctx.store) do
+                  {:ok, %{topics: llm_topics}} -> llm_topics
+                  _ -> []
+                end
+
+              maybe_enqueue_profile(actor_id, extra_topics)
               state
 
             _ ->
@@ -410,9 +416,9 @@ defmodule AmicCrawl.Crawler do
     _ -> :ok
   end
 
-  defp maybe_enqueue_profile(ap_id) do
+  defp maybe_enqueue_profile(ap_id, extra_topics) do
     if Application.get_env(:amic_crawl, :start_oban, true) do
-      AmicCrawl.Worker.BuildProfile.new_job(ap_id) |> Oban.insert()
+      AmicCrawl.Worker.BuildProfile.new_job(ap_id, extra_topics: extra_topics) |> Oban.insert()
     end
   rescue
     _ -> :ok

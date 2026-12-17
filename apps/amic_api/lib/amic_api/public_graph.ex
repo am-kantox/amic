@@ -318,9 +318,19 @@ defmodule AmicApi.PublicGraph do
   end
 
   defp build_node(id, actor, ap_id, followed, quality, cluster) do
+    curated = MapSet.new(AmicNlp.Topic.topics())
+
     top_topics =
       actor.topics
-      |> Enum.sort_by(fn {topic, weight} -> {-weight, topic} end)
+      |> Enum.filter(fn {topic, _weight} -> AmicNlp.Content.clean_term?(topic) end)
+      |> Enum.sort_by(fn {topic, weight} ->
+        tier =
+          if MapSet.member?(curated, topic) or String.starts_with?(topic, "#"),
+            do: 0,
+            else: 1
+
+        {tier, -weight, topic}
+      end)
       |> Enum.map(&elem(&1, 0))
       |> Enum.take(8)
 
@@ -330,7 +340,8 @@ defmodule AmicApi.PublicGraph do
       "host" => actor.host,
       "langs" => actor.langs,
       "topics" => top_topics,
-      "inclination" => describe_inclination(top_topics, actor.langs, actor.host),
+      "inclination" =>
+        describe_inclination(actor.content_summary, top_topics, actor.langs, actor.host),
       "seed" => id == ap_id,
       "followed" => MapSet.member?(followed, id),
       "quality" => Float.round(quality * 1.0, 4),
@@ -338,27 +349,32 @@ defmodule AmicApi.PublicGraph do
     }
   end
 
-  defp describe_inclination([first], _langs, _host) do
+  defp describe_inclination(summary, _topics, _langs, _host)
+       when is_binary(summary) and summary != "" do
+    summary
+  end
+
+  defp describe_inclination(_summary, [first], _langs, _host) do
     "Inclines towards #{first}"
   end
 
-  defp describe_inclination([first, second], _langs, _host) do
+  defp describe_inclination(_summary, [first, second], _langs, _host) do
     "Inclines towards #{first} and #{second}"
   end
 
-  defp describe_inclination([first, second, third | _], _langs, _host) do
+  defp describe_inclination(_summary, [first, second, third | _], _langs, _host) do
     "Inclines towards #{first}, #{second}, and #{third}"
   end
 
-  defp describe_inclination([], [_ | _] = langs, _host) do
+  defp describe_inclination(_summary, [], [_ | _] = langs, _host) do
     "Posts in #{Enum.join(Enum.take(langs, 3), ", ")} (topics not profiled yet)"
   end
 
-  defp describe_inclination([], [], host) when is_binary(host) and host != "" do
+  defp describe_inclination(_summary, [], [], host) when is_binary(host) and host != "" do
     "Active on #{host} (content not profiled yet)"
   end
 
-  defp describe_inclination([], [], _host) do
+  defp describe_inclination(_summary, [], [], _host) do
     "Content not profiled yet"
   end
 

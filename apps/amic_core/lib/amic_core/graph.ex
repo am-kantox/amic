@@ -30,6 +30,7 @@ defmodule AmicCore.Graph do
               host: nil,
               langs: [],
               topics: %{},
+              content_summary: nil,
               discoverable: true,
               opted_out: false,
               active?: true
@@ -39,6 +40,7 @@ defmodule AmicCore.Graph do
             host: binary() | nil,
             langs: [binary()],
             topics: %{binary() => float()},
+            content_summary: binary() | nil,
             discoverable: boolean(),
             opted_out: boolean(),
             active?: boolean()

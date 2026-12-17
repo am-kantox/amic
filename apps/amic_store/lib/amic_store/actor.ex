@@ -23,6 +23,8 @@ defmodule AmicStore.Actor do
     field(:opted_out, :boolean, default: false)
     field(:active, :boolean, default: true)
     field(:indexed_at, :utc_datetime)
+    field(:content_summary, :string)
+    field(:summary_updated_at, :utc_datetime)
 
     has_many(:outgoing_follows, AmicStore.Follow, foreign_key: :follower_id)
     has_many(:incoming_follows, AmicStore.Follow, foreign_key: :followee_id)
@@ -38,7 +40,9 @@ defmodule AmicStore.Actor do
     :discoverable,
     :opted_out,
     :active,
-    :indexed_at
+    :indexed_at,
+    :content_summary,
+    :summary_updated_at
   ]
 
   @doc "Changeset for inserting or updating an actor."

@@ -103,6 +103,30 @@ defmodule AmicNlp.Llm.OpenAi do
     end
   end
 
+  @impl true
+  def summarise_profile(text, opts \\ []) when is_binary(text) do
+    prompt = """
+    You analyse public Fediverse posts to describe what an account mainly posts about.
+
+    Posts (may be in any language):
+    #{String.slice(text, 0, 3_500)}
+
+    Reply with JSON only, no prose, in this exact shape:
+    {"summary":"One concise sentence (max 140 chars) in English describing their main topics and interests, starting with 'Posts about ...' or 'Focuses on ...'.","topics":["topic1","topic2","topic3"]}
+
+    Rules:
+    - topics: 3 to 6 clean, lowercase, 1-2 word English topic labels (e.g. "linux", "rust", "photography", "geopolitics", "indie games")
+    - never include usernames, @handles, URLs, or generic filler words
+    - be factual and neutral; if posts are mostly casual everyday chatter, say so plainly
+    """
+
+    with {:ok, content} <- complete(prompt, opts),
+         {:ok, decoded} <- decode_json(content),
+         {:ok, parsed} <- parse_profile_summary(decoded) do
+      {:ok, parsed}
+    end
+  end
+
   # --- transport ------------------------------------------------------------
 
   defp complete(prompt, opts) do
@@ -202,6 +226,29 @@ defmodule AmicNlp.Llm.OpenAi do
   end
 
   defp parse_subjects(_), do: {:error, :missing_subjects}
+
+  defp parse_profile_summary(%{"summary" => summary, "topics" => topics})
+       when is_binary(summary) and is_list(topics) do
+    clean_summary =
+      summary
+      |> String.trim()
+      |> String.replace(~r/\s+/, " ")
+      |> String.slice(0, 200)
+
+    clean_topics =
+      topics
+      |> normalise_list()
+      |> Enum.reject(&(String.length(&1) > 40))
+      |> Enum.take(6)
+
+    if clean_summary == "" do
+      {:error, :empty_summary}
+    else
+      {:ok, %{summary: clean_summary, topics: clean_topics}}
+    end
+  end
+
+  defp parse_profile_summary(_), do: {:error, :invalid_profile_summary}
 
   defp normalise_list(list) do
     list

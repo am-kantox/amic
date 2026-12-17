@@ -56,6 +56,7 @@ defmodule AmicStore.GraphLoader do
           host: actor.host,
           langs: actor.langs || [],
           topics: Map.get(topics, actor.id, %{}),
+          content_summary: actor.content_summary,
           discoverable: actor.discoverable,
           opted_out: actor.opted_out or MapSet.member?(opted_out, actor.ap_id),
           active?: actor.active
@@ -265,6 +266,7 @@ defmodule AmicStore.GraphLoader do
           host: actor.host,
           langs: actor.langs || [],
           topics: Map.get(topics, actor.id, %{}),
+          content_summary: actor.content_summary,
           discoverable: actor.discoverable,
           opted_out: actor.opted_out or MapSet.member?(opted_out, actor.ap_id),
           active?: actor.active

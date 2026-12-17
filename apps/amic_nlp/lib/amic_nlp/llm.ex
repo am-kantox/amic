@@ -72,6 +72,15 @@ defmodule AmicNlp.Llm do
               {:ok, [subject()]} | {:error, term()}
 
   @doc """
+  Summarise an actor's recent posts into a concise one-sentence description
+  and 3-6 normalised topic tags.
+  """
+  @callback summarise_profile(text :: String.t(), opts :: keyword()) ::
+              {:ok, %{summary: String.t(), topics: [subject()]}} | {:error, term()}
+
+  @optional_callbacks [summarise_profile: 2]
+
+  @doc """
   Whether this implementation is usable.
 
   Callers SHOULD check this before calling other callbacks, so that a
@@ -141,4 +150,26 @@ defmodule AmicNlp.Llm do
       {:error, _reason} -> {:ok, []}
     end
   end
+
+  @doc """
+  Summarise an actor's recent posts into `%{summary: String.t(), topics: [subject()]}`.
+
+  Returns `{:error, :not_configured}` when no LLM is configured or the adapter
+  does not implement `summarise_profile/2`.
+  """
+  @spec summarise_profile(String.t(), keyword()) ::
+          {:ok, %{summary: String.t(), topics: [subject()]}} | {:error, term()}
+  def summarise_profile(text, opts \\ [])
+
+  def summarise_profile(text, opts) when is_binary(text) do
+    mod = impl()
+
+    if Code.ensure_loaded?(mod) and function_exported?(mod, :summarise_profile, 2) do
+      mod.summarise_profile(text, opts)
+    else
+      {:error, :not_configured}
+    end
+  end
+
+  def summarise_profile(_, _opts), do: {:error, :invalid_text}
 end

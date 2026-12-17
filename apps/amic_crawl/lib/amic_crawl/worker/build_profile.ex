@@ -27,12 +27,14 @@ defmodule AmicCrawl.Worker.BuildProfile do
   import Ecto.Query
 
   alias AmicCrawl.Store.Ecto, as: EctoStore
-  alias AmicStore.{Actor, Post, Repo}
+  alias AmicStore.{Actor, ActorTopic, Post, Repo}
 
   require Logger
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"ap_id" => ap_id}}) do
+  def perform(%Oban.Job{args: %{"ap_id" => ap_id} = args}) do
+    extra_topics = Map.get(args, "extra_topics", [])
+
     case Repo.get_by(Actor, ap_id: ap_id) do
       nil ->
         # Nothing to profile; not an error worth retrying.
@@ -40,7 +42,7 @@ defmodule AmicCrawl.Worker.BuildProfile do
 
       actor ->
         posts = load_posts(actor.id)
-        topics = aggregate_topics(posts)
+        topics = aggregate_topics(posts, extra_topics)
         langs = aggregate_langs(posts)
 
         with :ok <- EctoStore.upsert_topics(ap_id, topics),
@@ -60,8 +62,17 @@ defmodule AmicCrawl.Worker.BuildProfile do
   """
   @spec new_job(String.t(), keyword()) :: Oban.Job.changeset()
   def new_job(ap_id, opts \\ []) do
-    opts = Keyword.take(opts, [:queue, :scheduled_at, :max_attempts, :unique])
-    new(%{"ap_id" => ap_id}, opts)
+    args =
+      case Keyword.get(opts, :extra_topics) do
+        topics when is_list(topics) and topics != [] ->
+          %{"ap_id" => ap_id, "extra_topics" => topics}
+
+        _ ->
+          %{"ap_id" => ap_id}
+      end
+
+    job_opts = Keyword.take(opts, [:queue, :scheduled_at, :max_attempts, :unique])
+    new(args, job_opts)
   end
 
   @max_posts 100
@@ -77,8 +88,43 @@ defmodule AmicCrawl.Worker.BuildProfile do
     )
   end
 
-  defp aggregate_topics(posts) do
-    AmicNlp.Content.build_profile(posts, max_posts: @max_posts)
+  defp aggregate_topics(posts, extra_topics) do
+    {corpus_df, corpus_size} = corpus_stats(posts)
+
+    AmicNlp.Content.build_profile(posts,
+      max_posts: @max_posts,
+      extra_topics: extra_topics,
+      corpus_df: corpus_df,
+      corpus_size: corpus_size
+    )
+  end
+
+  defp corpus_stats([]), do: {%{}, 0}
+
+  defp corpus_stats(posts) do
+    candidate_terms =
+      posts
+      |> Enum.flat_map(&(&1.topics || []))
+      |> Enum.uniq()
+
+    corpus_size =
+      Repo.one(from(t in ActorTopic, select: count(t.actor_id, :distinct))) || 0
+
+    if corpus_size < 10 or candidate_terms == [] do
+      {%{}, corpus_size}
+    else
+      df =
+        Repo.all(
+          from(t in ActorTopic,
+            where: t.topic in ^candidate_terms,
+            group_by: t.topic,
+            select: {t.topic, count(t.actor_id, :distinct)}
+          )
+        )
+        |> Map.new()
+
+      {df, corpus_size}
+    end
   end
 
   defp aggregate_langs(posts) do

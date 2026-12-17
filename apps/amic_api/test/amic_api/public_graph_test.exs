@@ -13,6 +13,7 @@ defmodule AmicApi.PublicGraphTest do
           ap_id: ap_id,
           host: host,
           langs: Keyword.get(opts, :langs, []),
+          content_summary: Keyword.get(opts, :content_summary),
           discoverable: Keyword.get(opts, :discoverable, true),
           opted_out: Keyword.get(opts, :opted_out, false)
         })
@@ -170,6 +171,24 @@ defmodule AmicApi.PublicGraphTest do
     assert by_id[friend.ap_id]["topics"] == ["elixir", "#beam", "rust"]
     assert by_id[friend.ap_id]["inclination"] == "Inclines towards elixir, #beam, and rust"
     assert by_id[seed.ap_id]["inclination"] =~ "Posts in en"
+  end
+
+  test "prefers persisted LLM content_summary over keyword inclination" do
+    seed = insert_actor("https://a.example/users/seed", langs: ["en"])
+
+    friend =
+      insert_actor("https://b.example/users/summarised",
+        langs: ["ru"],
+        content_summary: "Posts about Linux kernels, Rust tooling, and photography."
+      )
+
+    follow(seed, friend)
+
+    {:ok, payload} = PublicGraph.build(seed.ap_id, limit: 10)
+    by_id = Map.new(payload["nodes"], &{&1["id"], &1})
+
+    assert by_id[friend.ap_id]["inclination"] ==
+             "Posts about Linux kernels, Rust tooling, and photography."
   end
 
   test "queues profile backfill for unprofiled non-seed neighbourhood actors" do

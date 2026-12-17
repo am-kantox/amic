@@ -28,24 +28,118 @@ defmodule AmicNlp.Content do
   @half_life_days 30.0
 
   @extra_stopwords MapSet.new(~w(
-    about after again also another back because been before being between both
-    came come could didn does doing done down each even every from good great
-    have having here into just know like little look made make many more most
-    much must need never next nice only other our over own part people really
-    right said same should some something still such take than that their them
-    then there these they thing think this those through time today too under
-    very want well were what when where which while will with would year years
-    your youve youre dont cant wont isnt arent wasnt werent doesnt didnt havent
-    http https www com org net mastodon status statuses reblog boost reply quote
-    todo para como pero porque cuando donde quien cual unos unas sobre entre
-    desde hasta hacia tambien también muy mas más esta está este esto estos
-    estas eran fueron sido tiene tienen hacer hace puede pueden
+    about after again also always another around away back because been before being
+    better between both came come could didn does doing done down each else enough
+    even ever every everyone everything feel find first from getting give goes going
+    good great guess hard have having hear here high however idea into isnt just keep
+    kind know last least left less lets life like likely line little long look looking
+    looks lot lots made make makes making many maybe mean means might mind minute
+    minutes miss more most much must name need needed needs never next nice night
+    nothing notice number often once only open order other others otherwise ought our
+    ourselves over own part people person place play point post posts pretty probably
+    problem put quite rather read reading real really reason remember right said same
+    saying says second seem seems seen send sense several shall should show side
+    since small some someone something sometimes soon sorry sort sound start started
+    still stop stuff such sure take taken takes taking talk talking tell than thank
+    thanks that thats their them then there theres these they theyre thing things
+    think thinking this those though thought three through time times today together
+    told tomorrow tonight took toward towards tried true truly trying turn turned
+    under understand until upon used using usually very wait waiting want wanted wants
+    wasnt watch water week weeks well went were werent what whats when where whether
+    which while whole whom whose will with without wont word words work working works
+    world worse worst would wouldnt write writing wrong wrote yeah year years yesterday
+    your youre yourself youve dont cant havent doesnt didnt arent wasnt
+    http https www com org net io co mastodon status statuses reblog boost reply quote
+    todo para como pero porque cuando donde quien cual unos unas sobre entre desde
+    hasta hacia tambien también muy mas más esta está este esto estos estas eran
+    fueron sido tiene tienen hacer hace puede pueden ahora siempre nunca mucho poco
+    algo nada alguien nadie bueno malo mejor peor creo pienso quiero digo dice
     avec pour dans plus tout tous cette sont être fait faire comme mais nous vous
-    auch noch oder aber sehr mehr kann sind wird werden haben dieser diese
-    anche come sono essere stato fare molto tutto tutti questa questo
+    bien aussi encore toujours jamais beaucoup peu rien quelque autre autres
+    auch noch oder aber sehr mehr kann sind wird werden haben dieser diese dieses
+    nicht immer wieder schon ganz viel wenig etwas nichts gut schlecht
+    anche come sono essere stato fare molto tutto tutti questa questo sempre mai
     этот этой этим этом этого этой этих была были быть есть надо очень можно
-    просто только чтобы когда через после перед здесь сейчас потом почти
+    просто только чтобы чтоб когда через после перед здесь сейчас потом почти
+    идёт идет идут пошёл пошел пришёл пришел вышел нашёл нашел взял взять дать
+    итоге итоге сделать сделал сделала сделали делать делает делаю делал
+    случайно вообще кстати потому поэтому конечно наверное кажется думаю знаю
+    хочу могу нужно нельзя будет будут будем было стать стал стала стали
+    сказать сказал сказала говорит говорить говорил видел видеть смотреть смотрю
+    понять понятно значит даже если тогда теперь туда сюда куда откуда почему
+    зачем какой какая какие какое какого какой каких который которая которые
+    которое которого которой которых свой своя свои своё свое своих своим себе
+    собой меня мной тебя тебе тобой него нему неё нее ними весь вся всё все
+    всех всем всего всегда никогда ничего никто либо нибудь разве вроде типа
+    прям прямо короче ладно хорошо плохо больше меньше лучше хуже много мало
+    один одна одно одни одного одной другой другая другие других самый самая
+    самые самом самое такой такая такие такое таких каждый любая любой сколько
+    столько совсем слишком достаточно вполне именно ведь лишь хотя хоть пока
+    вдруг снова опять вместе рядом вокруг внутри между около против среди
+    вместо кроме ради время жизнь день дня дней года году лет люди людей человек
+    дело дела руки место слово слова вопрос ответ раза нужен нужна нужны должен
+    должна должны хочет хотят может могут имеет стоит жить живёт живет работать
+    работает читать читаю писать пишет пишу написал пост посты коммент спасибо
+    привет пожалуйста извините утро вечер ночь сегодня вчера завтра неделю месяц
+    собственно действительно реально серьёзно серьезно обычно иногда часто редко
+    быстро долго скоро давно рано поздно сразу постепенно особенно примерно точно
+    наверняка видимо очевидно впрочем однако зато причём причем итак например
+    допустим скажем интересно странно смешно грустно классно круто супер отлично
+    нормально ужасно страшно сложно легко простой новый новая новые нового старый
+    большой маленький первый второй последний целый разные разных
   ))
+
+  @doc """
+  Strip HTML, ActivityPub mention spans/links, bare `@mentions`, and URLs from
+  post text so usernames and domains never leak into keyword extraction or LLM
+  digests.
+  """
+  @spec clean_text(String.t() | nil) :: String.t()
+  def clean_text(nil), do: ""
+
+  def clean_text(text) when is_binary(text) do
+    text
+    # Remove Mastodon h-card / mention anchors wholesale so @username never leaks.
+    |> String.replace(~r/<span[^>]*class="[^"]*h-card[^"]*"[^>]*>.*?<\/span>/isu, " ")
+    |> String.replace(~r/<a[^>]*class="[^"]*mention[^"]*"[^>]*>.*?<\/a>/isu, " ")
+    |> String.replace(~r/<[^>]+>/u, " ")
+    |> decode_entities()
+    # Remove bare URLs and @mentions (including @user@domain).
+    |> String.replace(~r/https?:\/\/\S+/iu, " ")
+    |> String.replace(~r/\bwww\.\S+/iu, " ")
+    |> String.replace(~r/(?:^|[\s(\[.,;:!?])@[\p{L}\p{N}._-]+(?:@[\p{L}\p{N}._-]+)?/u, " ")
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+  end
+
+  def clean_text(_), do: ""
+
+  @doc """
+  Build a compact, mention-free, URL-free text excerpt from a list of posts
+  (maps with `:text` or plain binaries) for LLM summarisation.
+  """
+  @spec clean_excerpt([map() | String.t()], keyword()) :: String.t()
+  def clean_excerpt(posts, opts \\ []) when is_list(posts) do
+    max_posts = Keyword.get(opts, :max_posts, 40)
+    max_chars = Keyword.get(opts, :max_chars, 3_500)
+
+    posts
+    |> Enum.map(fn
+      %{text: t} when is_binary(t) -> clean_text(t)
+      t when is_binary(t) -> clean_text(t)
+      _ -> ""
+    end)
+    |> Enum.reject(&(String.length(&1) < 12))
+    |> Enum.take(max_posts)
+    |> Enum.reduce_while([], fn line, acc ->
+      clipped = String.slice(line, 0, 240)
+      next = [clipped | acc]
+      joined_len = Enum.reduce(next, 0, fn s, sum -> sum + String.length(s) + 3 end)
+      if joined_len > max_chars, do: {:halt, acc}, else: {:cont, next}
+    end)
+    |> Enum.reverse()
+    |> Enum.map_join("\n", &("- " <> &1))
+  end
 
   @doc """
   Extract derived content features (curated topics, hashtags, and salient terms)
@@ -59,10 +153,11 @@ defmodule AmicNlp.Content do
 
   def extract_terms(text, opts) when is_binary(text) do
     max_per_post = Keyword.get(opts, :max_terms, @default_max_terms_per_post)
+    cleaned = clean_text(text)
 
-    topics = text |> Topic.extract() |> Map.keys()
+    topics = cleaned |> Topic.extract() |> Map.keys()
     hashtags = extract_hashtags(text)
-    keywords = extract_keywords(text, max_per_post)
+    keywords = extract_keywords(cleaned, max_per_post)
 
     (topics ++ hashtags ++ keywords)
     |> Enum.uniq()
@@ -79,10 +174,11 @@ defmodule AmicNlp.Content do
     plain =
       text
       |> String.replace(~r/<[^>]+>/, " ")
-      |> String.replace(~r/&[a-z#0-9]+;/i, " ")
+      |> decode_entities()
 
     Regex.scan(~r/(?:^|[\s(])#([\p{L}\p{N}_]{2,40})/u, plain)
     |> Enum.map(fn [_, tag] -> "#" <> String.downcase(tag) end)
+    |> Enum.reject(&numeric?(String.trim_leading(&1, "#")))
     |> Enum.uniq()
   end
 
@@ -90,6 +186,16 @@ defmodule AmicNlp.Content do
   Build a normalised content profile vector from up to `:max_posts` (default 100)
   posts. Each post map must carry `:topics` (list of feature strings) and
   optionally `:published_at`.
+
+  ## Options
+
+    * `:max_posts` — cap on recent posts inspected (default `100`)
+    * `:max_terms` — cap on returned terms (default `30`)
+    * `:now` — reference timestamp for recency decay
+    * `:half_life_days` — recency half-life (default `30.0`)
+    * `:extra_topics` — curated/LLM topics to fold in with high weight
+    * `:corpus_df` — optional `%{term => actor_count}` map for IDF downweighting
+    * `:corpus_size` — total profiled actors when `:corpus_df` is supplied
 
   Returns `%{term => weight}` with L2 norm `1.0`, capped at `:max_terms`
   (default 30) highest-weight terms.
@@ -100,6 +206,9 @@ defmodule AmicNlp.Content do
     max_terms = Keyword.get(opts, :max_terms, @default_max_terms)
     now = Keyword.get_lazy(opts, :now, &DateTime.utc_now/0)
     half_life = Keyword.get(opts, :half_life_days, @half_life_days)
+    extra_topics = Keyword.get(opts, :extra_topics, [])
+    corpus_df = Keyword.get(opts, :corpus_df, %{})
+    corpus_size = Keyword.get(opts, :corpus_size, 0)
 
     recent =
       posts
@@ -109,19 +218,26 @@ defmodule AmicNlp.Content do
     post_count = length(recent)
     min_doc_freq = if post_count >= 5, do: 2, else: 1
     curated = MapSet.new(Topic.topics())
+    stopwords = all_stopwords()
 
     # Track both recency-weighted score and document frequency per term.
     {weights, doc_freqs} =
       Enum.reduce(recent, {%{}, %{}}, fn post, {w_acc, df_acc} ->
         decay = recency_weight(Map.get(post, :published_at), now, half_life)
-        terms = post |> Map.get(:topics, []) |> List.wrap() |> Enum.uniq()
+
+        terms =
+          post
+          |> Map.get(:topics, [])
+          |> List.wrap()
+          |> Enum.filter(&valid_term?(&1, curated, stopwords))
+          |> Enum.uniq()
 
         Enum.reduce(terms, {w_acc, df_acc}, fn term, {wa, da} ->
           boost =
             cond do
-              MapSet.member?(curated, term) -> 1.5
-              String.starts_with?(term, "#") -> 1.35
-              true -> 1.0
+              MapSet.member?(curated, term) -> 2.2
+              String.starts_with?(term, "#") -> 1.6
+              true -> 0.8
             end
 
           {
@@ -131,14 +247,35 @@ defmodule AmicNlp.Content do
         end)
       end)
 
+    # Fold in LLM-derived or explicitly supplied high-level topics.
+    {weights, doc_freqs, extra_set} =
+      Enum.reduce(extra_topics, {weights, doc_freqs, MapSet.new()}, fn raw, {wa, da, es} ->
+        term = raw |> to_string() |> String.trim() |> String.downcase()
+
+        if term != "" and String.length(term) <= 40 do
+          {
+            Map.update(wa, term, 6.0, &(&1 + 6.0)),
+            Map.update(da, term, min_doc_freq, &max(&1, min_doc_freq)),
+            MapSet.put(es, term)
+          }
+        else
+          {wa, da, es}
+        end
+      end)
+
     filtered =
       weights
       |> Enum.filter(fn {term, _w} ->
         MapSet.member?(curated, term) or
+          MapSet.member?(extra_set, term) or
           String.starts_with?(term, "#") or
           Map.get(doc_freqs, term, 0) >= min_doc_freq
       end)
-      |> Enum.map(fn {term, w} -> {term, :math.log(1.0 + w)} end)
+      |> Enum.map(fn {term, w} ->
+        idf = idf_weight(term, curated, extra_set, corpus_df, corpus_size)
+        {term, :math.log(1.0 + w) * idf}
+      end)
+      |> Enum.reject(fn {_term, w} -> w <= 0.0 end)
       |> Enum.sort_by(fn {term, w} -> {-w, term} end)
       |> Enum.take(max_terms)
       |> Map.new()
@@ -146,20 +283,81 @@ defmodule AmicNlp.Content do
     normalise(filtered)
   end
 
-  defp extract_keywords(text, limit) do
+  @doc """
+  True when `term` is a clean displayable topic/keyword (not a stopword or
+  username-like alphanumeric token).
+  """
+  @spec clean_term?(String.t()) :: boolean()
+  def clean_term?(term) when is_binary(term) do
+    valid_term?(term, MapSet.new(Topic.topics()), all_stopwords())
+  end
+
+  def clean_term?(_), do: false
+
+  defp extract_keywords(cleaned_text, limit) do
     stopwords = all_stopwords()
 
-    text
+    cleaned_text
     |> Language.tokenize()
     |> Enum.reject(fn token ->
       String.length(token) < @min_term_length or
-        numeric?(token) or
+        has_digit?(token) or
         MapSet.member?(stopwords, token)
     end)
     |> Enum.frequencies()
     |> Enum.sort_by(fn {term, count} -> {-count, term} end)
     |> Enum.take(limit)
     |> Enum.map(&elem(&1, 0))
+  end
+
+  defp valid_term?(term, curated, stopwords) when is_binary(term) do
+    cond do
+      MapSet.member?(curated, term) ->
+        true
+
+      String.starts_with?(term, "#") ->
+        bare = String.trim_leading(term, "#")
+        String.length(bare) >= 2 and not numeric?(bare)
+
+      true ->
+        String.length(term) >= @min_term_length and
+          not has_digit?(term) and
+          not MapSet.member?(stopwords, term)
+    end
+  end
+
+  defp valid_term?(_, _, _), do: false
+
+  defp idf_weight(term, curated, extra_set, corpus_df, corpus_size)
+       when corpus_size >= 10 and is_map(corpus_df) do
+    cond do
+      MapSet.member?(curated, term) or MapSet.member?(extra_set, term) ->
+        1.0
+
+      true ->
+        df = Map.get(corpus_df, term, 0)
+
+        if df / corpus_size > 0.35 do
+          # Generic word shared by >35% of actors: heavily suppress.
+          0.15
+        else
+          :math.log((corpus_size + 1) / (df + 1)) + 0.5
+        end
+    end
+  end
+
+  defp idf_weight(_term, _curated, _extra_set, _corpus_df, _corpus_size), do: 1.0
+
+  defp decode_entities(text) do
+    text
+    |> String.replace("&amp;", "&")
+    |> String.replace("&lt;", "<")
+    |> String.replace("&gt;", ">")
+    |> String.replace("&quot;", "\"")
+    |> String.replace("&#39;", "'")
+    |> String.replace("&apos;", "'")
+    |> String.replace("&nbsp;", " ")
+    |> String.replace(~r/&[a-z#0-9]+;/i, " ")
   end
 
   defp all_stopwords do
@@ -172,6 +370,7 @@ defmodule AmicNlp.Content do
   end
 
   defp numeric?(token), do: Regex.match?(~r/^\d+$/u, token)
+  defp has_digit?(token), do: Regex.match?(~r/\d/u, token)
 
   defp post_sort_key(%{published_at: %DateTime{} = dt}), do: DateTime.to_unix(dt)
   defp post_sort_key(_), do: 0

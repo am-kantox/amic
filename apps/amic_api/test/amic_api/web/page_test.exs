@@ -103,6 +103,12 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ "Top 10%"
       assert html =~ "Next 20%"
       assert html =~ "Others"
+      assert html =~ ~s(id="graph-zoom-in")
+      assert html =~ ~s(id="graph-zoom-out")
+      assert html =~ ~s(id="graph-zoom-reset")
+      assert html =~ ~s(id="graph-zoom-pct")
+      assert html =~ "function zoomAt"
+      assert html =~ "addEventListener('wheel'"
     end
 
     test "includes favicon links, webmanifest, and header logo" do

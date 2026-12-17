@@ -400,11 +400,22 @@ defmodule AmicApi.FediverseOAuth do
             text: text
           })
 
-        %{topics: topics, langs: langs, published_at: published_at}
+        %{topics: topics, langs: langs, published_at: published_at, text: text}
       end)
 
     if parsed_posts != [] do
-      profile = Content.build_profile(parsed_posts, max_posts: @max_import_posts)
+      extra_topics =
+        case AmicCrawl.ContentSummary.maybe_summarise(ap_id, parsed_posts) do
+          {:ok, %{topics: llm_topics}} -> llm_topics
+          _ -> []
+        end
+
+      profile =
+        Content.build_profile(parsed_posts,
+          max_posts: @max_import_posts,
+          extra_topics: extra_topics
+        )
+
       _ = CrawlStore.upsert_topics(ap_id, profile)
 
       langs =

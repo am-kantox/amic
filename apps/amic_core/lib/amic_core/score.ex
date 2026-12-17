@@ -255,7 +255,10 @@ defmodule AmicCore.Score do
         seed_topics
         |> Map.keys()
         |> Enum.filter(&Map.has_key?(actor_topics, &1))
-        |> Enum.sort()
+        |> Enum.sort_by(fn t ->
+          {-(Map.get(seed_topics, t, 0.0) * Map.get(actor_topics, t, 0.0)), t}
+        end)
+        |> Enum.take(4)
 
       case shared do
         [] -> "similar subject matter"

@@ -23,10 +23,10 @@ defmodule AmicCrawl.Worker.ProfileActor do
   import Ecto.Query
 
   alias AmicActivitypub.Client
-  alias AmicCrawl.{Frontier, RateLimiter, Robots}
+  alias AmicCrawl.{ContentSummary, Frontier, RateLimiter, Robots}
   alias AmicCrawl.Store.Ecto, as: EctoStore
   alias AmicCrawl.Worker.BuildProfile
-  alias AmicNlp.{Content, Language}
+  alias AmicNlp.{Content, Language, Llm}
   alias AmicStore.{Actor, ActorTopic, CrawlBudget, OptOut, OptOutEntry, Repo}
 
   require Logger
@@ -80,21 +80,35 @@ defmodule AmicCrawl.Worker.ProfileActor do
 
   @doc """
   Return up to `limit` discoverable, non-opted-out actor `ap_id`s that have no
-  `actor_topics` rows yet.
+  `actor_topics` rows yet (or, when an LLM is configured, no `content_summary`
+  yet).
   """
   @spec unprofiled_actor_ids(pos_integer()) :: [String.t()]
   def unprofiled_actor_ids(limit \\ @default_backfill_batch) do
-    from(a in Actor,
-      left_join: t in ActorTopic,
-      on: t.actor_id == a.id,
-      left_join: o in OptOutEntry,
-      on: o.ap_id == a.ap_id,
-      where:
-        a.discoverable == true and
-          a.opted_out == false and
-          a.active == true and
-          is_nil(t.id) and
-          is_nil(o.ap_id),
+    include_missing_summary = Llm.available?()
+
+    base =
+      from(a in Actor,
+        left_join: t in ActorTopic,
+        on: t.actor_id == a.id,
+        left_join: o in OptOutEntry,
+        on: o.ap_id == a.ap_id,
+        where:
+          a.discoverable == true and
+            a.opted_out == false and
+            a.active == true and
+            is_nil(o.ap_id)
+      )
+
+    filtered =
+      if include_missing_summary do
+        from([a, t, _o] in base, where: is_nil(t.id) or is_nil(a.content_summary))
+      else
+        from([_a, t, _o] in base, where: is_nil(t.id))
+      end
+
+    from([a, _t, _o] in filtered,
+      distinct: [desc_nulls_last: a.indexed_at, desc: a.id],
       order_by: [desc_nulls_last: a.indexed_at, desc: a.id],
       limit: ^limit,
       select: a.ap_id
@@ -109,7 +123,16 @@ defmodule AmicCrawl.Worker.ProfileActor do
       persist_posts(actor_id, posts, opts.store)
 
       if posts != [] do
-        _ = BuildProfile.perform(%Oban.Job{args: %{"ap_id" => actor_id}})
+        extra_topics =
+          case ContentSummary.maybe_summarise(actor_id, posts, store: opts.store) do
+            {:ok, %{topics: llm_topics}} -> llm_topics
+            _ -> []
+          end
+
+        _ =
+          BuildProfile.perform(%Oban.Job{
+            args: %{"ap_id" => actor_id, "extra_topics" => extra_topics}
+          })
       end
 
       :ok

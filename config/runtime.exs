@@ -147,4 +147,18 @@ if config_env() != :test do
     |> Enum.uniq()
 
   config :amic_store, admin_handles: admin_handles
+
+  llm_api_key =
+    System.get_env("DEEPSEEK_API_KEY") ||
+      System.get_env("AMIC_LLM_API_KEY")
+
+  if is_binary(llm_api_key) and String.trim(llm_api_key) != "" do
+    config :amic_nlp, :llm, AmicNlp.Llm.OpenAi
+
+    config :amic_nlp, AmicNlp.Llm.OpenAi,
+      base_url: System.get_env("AMIC_LLM_BASE_URL", "https://api.deepseek.com/v1"),
+      api_key: String.trim(llm_api_key),
+      model: System.get_env("AMIC_LLM_MODEL", "deepseek-chat"),
+      timeout: parse_int.("AMIC_LLM_TIMEOUT", 30_000)
+  end
 end

@@ -110,6 +110,28 @@ defmodule AmicCrawl.Store.Ecto do
   end
 
   @doc """
+  Store an actor's LLM-generated content summary and timestamp.
+  """
+  @spec update_content_summary(String.t(), String.t()) :: :ok | {:error, term()}
+  def update_content_summary(ap_id, summary) when is_binary(ap_id) and is_binary(summary) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    case Repo.get_by(Actor, ap_id: ap_id) do
+      nil ->
+        {:error, :actor_not_found}
+
+      actor ->
+        actor
+        |> Actor.changeset(%{content_summary: summary, summary_updated_at: now})
+        |> Repo.update()
+        |> case do
+          {:ok, _} -> :ok
+          {:error, reason} -> {:error, reason}
+        end
+    end
+  end
+
+  @doc """
   Record a post's derived features.
 
   The body is hashed and discarded — `content_hash` is all that is retained.

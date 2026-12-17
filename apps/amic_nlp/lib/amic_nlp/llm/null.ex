@@ -22,5 +22,8 @@ defmodule AmicNlp.Llm.Null do
   def analyse_profile(_text, _opts), do: {:error, :not_configured}
 
   @impl true
+  def summarise_profile(_text, _opts), do: {:error, :not_configured}
+
+  @impl true
   def available?, do: false
 end
