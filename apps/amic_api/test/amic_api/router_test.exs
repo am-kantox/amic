@@ -1038,4 +1038,28 @@ defmodule AmicApi.RouterTest do
       assert conn.status == 200
     end
   end
+
+  describe "static logo and favicon assets" do
+    test "serves favicon.ico, apple-touch-icon, webmanifest, and resized PNGs" do
+      for {path, expected_ct} <- [
+            {"/favicon.ico", "image/x-icon"},
+            {"/apple-touch-icon.png", "image/png"},
+            {"/site.webmanifest", "application/manifest+json"},
+            {"/static/favicon-16x16.png", "image/png"},
+            {"/static/favicon-32x32.png", "image/png"},
+            {"/static/favicon-48x48.png", "image/png"},
+            {"/static/android-chrome-192x192.png", "image/png"},
+            {"/static/android-chrome-512x512.png", "image/png"},
+            {"/static/logo-64.png", "image/png"},
+            {"/static/logo-128.png", "image/png"},
+            {"/static/logo-256.png", "image/png"}
+          ] do
+        conn = conn(:get, path) |> AmicApi.Router.call(@opts)
+        assert conn.status == 200, "expected 200 for #{path}, got #{conn.status}"
+        assert byte_size(conn.resp_body) > 0
+        [ct] = Plug.Conn.get_resp_header(conn, "content-type")
+        assert ct =~ expected_ct
+      end
+    end
+  end
 end

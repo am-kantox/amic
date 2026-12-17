@@ -35,6 +35,25 @@ defmodule AmicApi.Router do
   alias AmicApi.Plugs.{Authorize, Session, VerifySignature}
   alias AmicCore.{Request, Suggestion}
 
+  plug(Plug.Static,
+    at: "/static",
+    from: {:amic_api, "priv/static"},
+    only: ~w(
+      favicon.ico
+      favicon-16x16.png
+      favicon-32x32.png
+      favicon-48x48.png
+      apple-touch-icon.png
+      android-chrome-192x192.png
+      android-chrome-512x512.png
+      logo-64.png
+      logo-128.png
+      logo-256.png
+      site.webmanifest
+    ),
+    headers: %{"cache-control" => "public, max-age=86400"}
+  )
+
   plug(:match)
   plug(Session)
   plug(:put_json_content_type)
@@ -76,6 +95,18 @@ defmodule AmicApi.Router do
 
   get "/health" do
     send_json(conn, 200, %{"status" => "ok", "service" => "amic"})
+  end
+
+  get "/favicon.ico" do
+    send_static_asset(conn, "favicon.ico", "image/x-icon")
+  end
+
+  get "/apple-touch-icon.png" do
+    send_static_asset(conn, "apple-touch-icon.png", "image/png")
+  end
+
+  get "/site.webmanifest" do
+    send_static_asset(conn, "site.webmanifest", "application/manifest+json")
   end
 
   get "/ready" do
@@ -907,6 +938,21 @@ defmodule AmicApi.Router do
 
   defp send_error(conn, status, code, message) do
     send_json(conn, status, %{"error" => code, "message" => message})
+  end
+
+  defp send_static_asset(conn, filename, content_type) do
+    path = Path.join(Application.app_dir(:amic_api, "priv/static"), filename)
+
+    case File.read(path) do
+      {:ok, data} ->
+        conn
+        |> Plug.Conn.put_resp_content_type(content_type)
+        |> Plug.Conn.put_resp_header("cache-control", "public, max-age=86400")
+        |> Plug.Conn.send_resp(200, data)
+
+      {:error, _} ->
+        send_error(conn, 404, "not_found", "Asset not found.")
+    end
   end
 
   @doc """

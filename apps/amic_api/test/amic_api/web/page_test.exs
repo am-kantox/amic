@@ -104,6 +104,18 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ "Next 20%"
       assert html =~ "Others"
     end
+
+    test "includes favicon links, webmanifest, and header logo" do
+      html = Page.html()
+
+      assert html =~ ~s(href="/favicon.ico")
+      assert html =~ ~s(href="/static/favicon-16x16.png")
+      assert html =~ ~s(href="/static/favicon-32x32.png")
+      assert html =~ ~s(href="/static/favicon-48x48.png")
+      assert html =~ ~s(href="/apple-touch-icon.png")
+      assert html =~ ~s(href="/site.webmanifest")
+      assert html =~ ~s(src="/static/logo-64.png")
+    end
   end
 
   describe "design" do

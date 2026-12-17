@@ -36,7 +36,14 @@ defmodule AmicApi.Web.Page do
     <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b0d10">
     <title>Amic — federated subscription suggestions</title>
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="48x48" href="/static/favicon-48x48.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/site.webmanifest">
     <style>#{css()}</style>
     </head>
     <body>
@@ -92,7 +99,8 @@ defmodule AmicApi.Web.Page do
       background: var(--panel);
       flex-wrap: wrap;
     }
-    header .brand { display: flex; align-items: baseline; gap: 14px; }
+    header .brand { display: flex; align-items: center; gap: 12px; }
+    header .logo { width: 28px; height: 28px; display: block; flex-shrink: 0; }
     header h1 { font-size: 19px; margin: 0; letter-spacing: -0.01em; font-weight: 600; }
     header .tag { color: var(--muted); font-size: 13px; }
     header nav { display: flex; align-items: center; gap: 10px; font-size: 13px; }
@@ -256,6 +264,7 @@ defmodule AmicApi.Web.Page do
     """
     <header>
       <div class="brand">
+        <img class="logo" src="/static/logo-64.png" srcset="/static/logo-64.png 1x, /static/logo-128.png 2x" width="28" height="28" alt="Amic">
         <h1>Amic</h1>
         <span class="tag">federated subscription suggestions</span>
       </div>
