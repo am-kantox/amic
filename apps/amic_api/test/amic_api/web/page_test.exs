@@ -125,6 +125,9 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ "apInput.value = d.user.handle"
       assert html =~ ~s(id="refresh-crawl")
       assert html =~ "/v1/crawl"
+      assert html =~ ~s(id="actor-card")
+      assert html =~ "data-node-id="
+      assert html =~ "showActorCard"
     end
   end
 

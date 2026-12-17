@@ -147,4 +147,28 @@ defmodule AmicApi.PublicGraphTest do
     assert length(top10) + length(next20) + length(others) == length(non_seed)
     assert Enum.any?(top10, &(&1["id"] == best.ap_id))
   end
+
+  test "includes weight-ordered topics and human-readable content inclination on each node" do
+    seed = insert_actor("https://a.example/users/seed", langs: ["en"])
+    friend = insert_actor("https://b.example/users/friend", langs: ["en", "ru"])
+    follow(seed, friend)
+
+    for {topic, weight} <- [{"rust", 0.2}, {"elixir", 0.9}, {"#beam", 0.6}] do
+      {:ok, _} =
+        Repo.insert(
+          AmicStore.ActorTopic.changeset(%AmicStore.ActorTopic{}, %{
+            actor_id: friend.id,
+            topic: topic,
+            weight: weight
+          })
+        )
+    end
+
+    {:ok, payload} = PublicGraph.build(seed.ap_id, limit: 10)
+    by_id = Map.new(payload["nodes"], &{&1["id"], &1})
+
+    assert by_id[friend.ap_id]["topics"] == ["elixir", "#beam", "rust"]
+    assert by_id[friend.ap_id]["inclination"] == "Inclines towards elixir, #beam, and rust"
+    assert by_id[seed.ap_id]["inclination"] =~ "Posts in en"
+  end
 end

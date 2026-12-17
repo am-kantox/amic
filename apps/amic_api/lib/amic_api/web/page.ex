@@ -248,6 +248,40 @@ defmodule AmicApi.Web.Page do
                      color: var(--muted); margin: 0 0 8px; font-weight: 600; }
     .graph-node { cursor: pointer; }
     .graph-node:hover circle { filter: brightness(1.2); }
+    .actor-card {
+      position: fixed;
+      z-index: 60;
+      display: none;
+      pointer-events: none;
+      width: 280px;
+      max-width: calc(100vw - 24px);
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 10px;
+      padding: 12px 14px;
+      box-shadow: 0 12px 32px rgba(0,0,0,.55);
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--text);
+    }
+    .actor-card.show { display: block; }
+    .actor-card .ac-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+    .actor-card .ac-name { font-weight: 600; font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .actor-card .ac-badge {
+      font-size: 10px; text-transform: uppercase; letter-spacing: .05em;
+      padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap;
+    }
+    .actor-card .ac-badge.seed { border-color: var(--accent); color: var(--accent); }
+    .actor-card .ac-badge.followed { border-color: rgba(240,136,62,.6); color: #f6b078; }
+    .actor-card .ac-badge.sugg { border-color: rgba(63,185,80,.6); color: #7ee787; }
+    .actor-card .ac-incl { color: #c9d1d9; margin-bottom: 8px; }
+    .actor-card .ac-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+    .actor-card .ac-tag {
+      font-size: 11px; padding: 1px 7px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border); color: #a8d1ff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .actor-card .ac-meta { color: var(--muted); font-size: 11px; display: flex; justify-content: space-between; gap: 8px; }
     .graph-wrap {
       margin-top: 10px;
       background: var(--panel-2);
@@ -339,6 +373,7 @@ defmodule AmicApi.Web.Page do
         </div>
       </section>
     </main>
+    <div id="actor-card" class="actor-card" role="tooltip" aria-hidden="true"></div>
     """
   end
 
@@ -349,6 +384,103 @@ defmodule AmicApi.Web.Page do
       var submit = document.getElementById('submit');
       var status = document.getElementById('status');
       var result = document.getElementById('result');
+      var actorCard = document.getElementById('actor-card');
+      var nodeLookup = {};
+      var suggLookup = {};
+
+      function buildInclination(n) {
+        if (n.inclination) { return n.inclination; }
+        var topics = n.topics || [];
+        if (topics.length === 1) { return 'Inclines towards ' + topics[0]; }
+        if (topics.length === 2) { return 'Inclines towards ' + topics[0] + ' and ' + topics[1]; }
+        if (topics.length >= 3) { return 'Inclines towards ' + topics[0] + ', ' + topics[1] + ', and ' + topics[2]; }
+        var langs = n.langs || [];
+        if (langs.length > 0) { return 'Posts in ' + langs.slice(0, 3).join(', ') + ' (topics not profiled yet)'; }
+        return n.host ? ('Active on ' + n.host + ' (content not profiled yet)') : 'Content not profiled yet';
+      }
+
+      function showActorCard(nodeId, clientX, clientY) {
+        var n = nodeLookup[nodeId];
+        if (!n || !actorCard) { return; }
+
+        var handle = n.host ? ('@' + shortName(n.id) + '@' + n.host) : shortName(n.id);
+        var badgeText = 'Neighbour';
+        var badgeCls = '';
+        if (n.seed) { badgeText = 'Seed'; badgeCls = ' seed'; }
+        else if (n.followed) { badgeText = 'Followed'; badgeCls = ' followed'; }
+        else if (suggLookup[n.id]) { badgeText = 'Suggested'; badgeCls = ' sugg'; }
+        else if (n.cluster === 'top_10') { badgeText = 'Top 10%'; badgeCls = ' sugg'; }
+        else if (n.cluster === 'next_20') { badgeText = 'Next 20%'; }
+
+        var html = '<div class="ac-head">' +
+          '<span class="ac-name">' + esc(handle) + '</span>' +
+          '<span class="ac-badge' + badgeCls + '">' + esc(badgeText) + '</span>' +
+          '</div>';
+        html += '<div class="ac-incl">' + esc(buildInclination(n)) + '</div>';
+
+        var topics = (n.topics || []).slice(0, 6);
+        if (topics.length > 0) {
+          html += '<div class="ac-tags">' +
+            topics.map(function (t) { return '<span class="ac-tag">' + esc(t) + '</span>'; }).join('') +
+            '</div>';
+        }
+
+        var langs = (n.langs || []).slice(0, 4);
+        var leftMeta = langs.length > 0 ? ('Langs: ' + langs.join(', ')) : (n.host || '');
+        var rightMeta = (typeof n.quality === 'number' && !n.seed)
+          ? ('Quality ' + Number(n.quality).toFixed(2))
+          : '';
+        html += '<div class="ac-meta"><span>' + esc(leftMeta) + '</span><span>' + esc(rightMeta) + '</span></div>';
+
+        actorCard.innerHTML = html;
+        actorCard.className = 'actor-card show';
+        actorCard.setAttribute('aria-hidden', 'false');
+        positionActorCard(clientX, clientY);
+      }
+
+      function positionActorCard(clientX, clientY) {
+        if (!actorCard) { return; }
+        var pad = 14;
+        var rect = actorCard.getBoundingClientRect();
+        var x = clientX + pad;
+        var y = clientY + pad;
+        if (x + rect.width > window.innerWidth - 10) { x = clientX - rect.width - pad; }
+        if (y + rect.height > window.innerHeight - 10) { y = clientY - rect.height - pad; }
+        actorCard.style.left = Math.max(10, x) + 'px';
+        actorCard.style.top = Math.max(10, y) + 'px';
+      }
+
+      function hideActorCard() {
+        if (!actorCard) { return; }
+        actorCard.className = 'actor-card';
+        actorCard.setAttribute('aria-hidden', 'true');
+      }
+
+      result.addEventListener('mouseover', function (e) {
+        var el = e.target.closest('[data-node-id]');
+        if (!el) { return; }
+        showActorCard(el.getAttribute('data-node-id'), e.clientX, e.clientY);
+      });
+      result.addEventListener('mousemove', function (e) {
+        if (actorCard && actorCard.classList.contains('show')) {
+          positionActorCard(e.clientX, e.clientY);
+        }
+      });
+      result.addEventListener('mouseout', function (e) {
+        var el = e.target.closest('[data-node-id]');
+        if (!el) { return; }
+        var rel = e.relatedTarget;
+        if (!rel || !el.contains(rel)) { hideActorCard(); }
+      });
+      result.addEventListener('focusin', function (e) {
+        var el = e.target.closest('[data-node-id]');
+        if (!el) { return; }
+        var r = el.getBoundingClientRect();
+        showActorCard(el.getAttribute('data-node-id'), r.left + r.width / 2, r.bottom);
+      });
+      result.addEventListener('focusout', function (e) {
+        if (e.target.closest('[data-node-id]')) { hideActorCard(); }
+      });
 
       function showStatus(kind, message) {
         status.className = 'status show ' + kind;
@@ -380,6 +512,12 @@ defmodule AmicApi.Web.Page do
       function render(data) {
         var suggestions = data.suggestions || [];
         var nodes = data.nodes || [];
+
+        nodeLookup = {};
+        nodes.forEach(function (n) { nodeLookup[n.id] = n; });
+        suggLookup = {};
+        suggestions.forEach(function (s, idxS) { suggLookup[s.actor] = idxS + 1; });
+        hideActorCard();
 
         var html = '';
 
@@ -473,9 +611,8 @@ defmodule AmicApi.Web.Page do
           html += '<div class="cluster-label">' + esc(cl.label) + ' (' + cl.items.length + ')</div>';
           cl.items.slice(0, 60).forEach(function (n) {
             var extraCls = n.followed ? ' followed' : (cl.cls ? ' ' + cl.cls : '');
-            var tip = n.id + (typeof n.quality === 'number' ? ' · quality ' + Number(n.quality).toFixed(3) : '');
-            html += '<a class="node' + extraCls + '" href="' + esc(safeHref(n.id)) +
-              '" target="_blank" rel="noopener" title="' + esc(tip) + '">' + esc(shortName(n.id)) + '</a>';
+            html += '<a class="node' + extraCls + '" data-node-id="' + esc(n.id) + '" href="' + esc(safeHref(n.id)) +
+              '" target="_blank" rel="noopener">' + esc(shortName(n.id)) + '</a>';
           });
           html += '</div>';
         });
@@ -660,9 +797,9 @@ defmodule AmicApi.Web.Page do
           var stroke = p.n.seed
             ? ' stroke="#ffffff" stroke-width="2"'
             : ((isSugg || isFollowed) ? ' stroke="#0b0d10" stroke-width="1.5"' : '');
-          parts.push('<a class="graph-node" href="' + esc(safeHref(p.n.id)) + '" target="_blank" rel="noopener">');
+          parts.push('<a class="graph-node" data-node-id="' + esc(p.n.id) + '" href="' + esc(safeHref(p.n.id)) + '" target="_blank" rel="noopener">');
           parts.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r +
-            '" fill="' + fill + '"' + stroke + '><title>' + esc(p.n.id) + '</title></circle>');
+            '" fill="' + fill + '"' + stroke + '></circle>');
           parts.push('</a>');
         });
 

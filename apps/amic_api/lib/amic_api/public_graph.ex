@@ -283,17 +283,48 @@ defmodule AmicApi.PublicGraph do
   end
 
   defp build_node(id, actor, ap_id, followed, quality, cluster) do
+    top_topics =
+      actor.topics
+      |> Enum.sort_by(fn {topic, weight} -> {-weight, topic} end)
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.take(8)
+
     %{
       "id" => id,
       "name" => actor.id |> Path.basename(),
       "host" => actor.host,
       "langs" => actor.langs,
-      "topics" => Map.keys(actor.topics) |> Enum.sort(),
+      "topics" => top_topics,
+      "inclination" => describe_inclination(top_topics, actor.langs, actor.host),
       "seed" => id == ap_id,
       "followed" => MapSet.member?(followed, id),
       "quality" => Float.round(quality * 1.0, 4),
       "cluster" => cluster
     }
+  end
+
+  defp describe_inclination([first], _langs, _host) do
+    "Inclines towards #{first}"
+  end
+
+  defp describe_inclination([first, second], _langs, _host) do
+    "Inclines towards #{first} and #{second}"
+  end
+
+  defp describe_inclination([first, second, third | _], _langs, _host) do
+    "Inclines towards #{first}, #{second}, and #{third}"
+  end
+
+  defp describe_inclination([], [_ | _] = langs, _host) do
+    "Posts in #{Enum.join(Enum.take(langs, 3), ", ")} (topics not profiled yet)"
+  end
+
+  defp describe_inclination([], [], host) when is_binary(host) and host != "" do
+    "Active on #{host} (content not profiled yet)"
+  end
+
+  defp describe_inclination([], [], _host) do
+    "Content not profiled yet"
   end
 
   defp quality_scores(graph, ap_id, sug) do
