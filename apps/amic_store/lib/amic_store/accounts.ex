@@ -164,6 +164,34 @@ defmodule AmicStore.Accounts do
 
   @oauth_state_ttl_seconds 600
 
+  @doc "Whether `handle` is configured in `:amic_store, :admin_handles` (`AMIC_ADMIN_HANDLES`)."
+  @spec admin_handle?(String.t() | nil) :: boolean()
+  def admin_handle?(handle) when is_binary(handle) do
+    normalized = handle |> String.trim() |> String.trim_leading("@") |> String.downcase()
+
+    if normalized == "" do
+      false
+    else
+      configured =
+        Application.get_env(:amic_store, :admin_handles, [])
+        |> Enum.map(&(&1 |> String.trim() |> String.trim_leading("@") |> String.downcase()))
+
+      normalized in configured
+    end
+  end
+
+  def admin_handle?(_), do: false
+
+  @doc "Whether `user` has admin privileges (either stored `role == \"admin\"` or via `AMIC_ADMIN_HANDLES`)."
+  @spec admin?(LocalUser.t() | nil) :: boolean()
+  def admin?(%LocalUser{role: "admin"}), do: true
+
+  def admin?(%LocalUser{auth_provider: "fediverse", external_handle: handle}) do
+    admin_handle?(handle)
+  end
+
+  def admin?(_), do: false
+
   @doc """
   Find an existing account linked to `external_ap_id` or transparently provision
   an active `LocalUser` for a remote Fediverse identity verified via OAuth2.
@@ -177,9 +205,16 @@ defmodule AmicStore.Accounts do
         opts \\ []
       )
       when is_binary(external_ap_id) and is_binary(host) and is_binary(remote_username) do
+    external_handle = "@#{remote_username}@#{String.downcase(host)}"
+    desired_role = if admin_handle?(external_handle), do: "admin", else: "user"
+
     case Repo.get_by(LocalUser, external_ap_id: external_ap_id) do
       %LocalUser{status: "active"} = user ->
-        {:ok, user}
+        if desired_role == "admin" and user.role != "admin" do
+          user |> LocalUser.status_changeset(%{role: "admin"}) |> Repo.update()
+        else
+          {:ok, user}
+        end
 
       %LocalUser{status: "suspended"} ->
         {:error, :account_suspended}
@@ -201,7 +236,7 @@ defmodule AmicStore.Accounts do
           display_name: normalize_blank(Map.get(info, :display_name)) || remote_username,
           bio: normalize_blank(Map.get(info, :bio)),
           password_hash: Crypto.hash_password(Crypto.random_token(32)),
-          role: "user",
+          role: desired_role,
           status: "active",
           approved_at: now_utc(),
           public_key_pem: public_pem,
@@ -210,7 +245,7 @@ defmodule AmicStore.Accounts do
           auth_provider: "fediverse",
           external_ap_id: external_ap_id,
           external_host: String.downcase(host),
-          external_handle: "@#{remote_username}@#{String.downcase(host)}"
+          external_handle: external_handle
         }
 
         %LocalUser{}

@@ -192,5 +192,33 @@ defmodule AmicApi.FediverseOAuthTest do
       assert fed_alice.username =~ "alice"
       assert fed_alice.external_handle == "@alice@fosstodon.org"
     end
+
+    test "grants admin privileges when handle matches AMIC_ADMIN_HANDLES", %{keypair: kp} do
+      Application.put_env(:amic_store, :admin_handles, ["mudasobwa@mastodon.social"])
+      on_exit(fn -> Application.delete_env(:amic_store, :admin_handles) end)
+
+      {:ok, admin_user} =
+        Accounts.find_or_create_federated_user(
+          %{
+            external_ap_id: "https://mastodon.social/users/mudasobwa",
+            host: "mastodon.social",
+            username: "mudasobwa",
+            display_name: "Aleksei"
+          },
+          keypair: kp
+        )
+
+      assert admin_user.role == "admin"
+      assert Accounts.admin?(admin_user)
+
+      {:ok, raw_token, _session} = Accounts.create_session(admin_user)
+
+      overview =
+        conn("GET", "/v1/admin/overview")
+        |> put_req_header("cookie", "amic_session=#{raw_token}")
+        |> Router.call(@opts)
+
+      assert overview.status == 200
+    end
   end
 end

@@ -67,9 +67,11 @@ defmodule AmicApi.Plugs.Session do
           {:ok, LocalUser.t(), UserSession.t()} | {:error, :unauthorized | :forbidden}
   def require_admin(conn) do
     case require_user(conn) do
-      {:ok, %LocalUser{role: "admin"} = admin, session} -> {:ok, admin, session}
-      {:ok, _user, _session} -> {:error, :forbidden}
-      {:error, :unauthorized} -> {:error, :unauthorized}
+      {:ok, user, session} ->
+        if Accounts.admin?(user), do: {:ok, user, session}, else: {:error, :forbidden}
+
+      {:error, :unauthorized} ->
+        {:error, :unauthorized}
     end
   end
 

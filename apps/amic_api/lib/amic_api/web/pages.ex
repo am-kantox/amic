@@ -648,6 +648,29 @@ defmodule AmicApi.Web.Pages do
       </section>
 
       <section class="panel">
+        <h2>Feed Crawl Seeds</h2>
+        <form id="seeds-form">
+          <div class="field">
+            <label for="seeds-input">Fediverse accounts to crawl (one per line or comma-separated)</label>
+            <textarea id="seeds-input" class="mono" placeholder="@alice@mastodon.social&#10;https://fosstodon.org/@kev&#10;https://lemmy.world/u/bob"></textarea>
+            <p class="hint">Accepts handles, profile URLs, or ActivityPub IDs. Blank lines and <code>#</code> comments are ignored; SSRF, opt-out, and per-host daily budgets are enforced automatically.</p>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+            <div style="width:110px">
+              <label for="seeds-depth">Depth</label>
+              <input id="seeds-depth" type="number" min="1" max="3" value="2">
+            </div>
+            <div style="width:130px">
+              <label for="seeds-max">Max actors</label>
+              <input id="seeds-max" type="number" min="1" max="500" value="100">
+            </div>
+            <button id="seeds-btn" type="submit" class="sm">Queue crawl seeds</button>
+          </div>
+          <div id="seeds-status" class="status"></div>
+        </form>
+      </section>
+
+      <section class="panel">
         <h2>All Registered Users</h2>
         <div id="users-list"></div>
       </section>
@@ -749,6 +772,42 @@ defmodule AmicApi.Web.Pages do
             headers: { 'x-csrf-token': csrf }
           }).then(function () { loadAdmin(); });
         }
+      });
+      document.getElementById('seeds-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = document.getElementById('seeds-btn');
+        var st = document.getElementById('seeds-status');
+        var raw = document.getElementById('seeds-input').value;
+        btn.disabled = true;
+        btn.textContent = 'Queueing…';
+        fetch('/v1/admin/crawl/seeds', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+          body: JSON.stringify({
+            seeds: raw,
+            max_depth: parseInt(document.getElementById('seeds-depth').value, 10) || 2,
+            max_actors: parseInt(document.getElementById('seeds-max').value, 10) || 100
+          })
+        }).then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s === 202) {
+              st.className = 'status show ok';
+              st.textContent = 'Queued ' + r.b.queued_count + ' seed(s)' +
+                (r.b.skipped_count ? ' (' + r.b.skipped_count + ' skipped).' : '.');
+              if (r.b.queued_count > 0) { document.getElementById('seeds-input').value = ''; }
+            } else {
+              st.className = 'status show err';
+              st.textContent = (r.b && r.b.message) || 'Could not queue seeds.';
+            }
+          })
+          .catch(function () {
+            st.className = 'status show err';
+            st.textContent = 'Could not reach the server.';
+          })
+          .then(function () {
+            btn.disabled = false;
+            btn.textContent = 'Queue crawl seeds';
+          });
       });
       window.AmicAuth.ready.then(loadAdmin);
     })();

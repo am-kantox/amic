@@ -7,7 +7,7 @@ defmodule AmicApi.AccountHandlers do
 
   import Plug.Conn
 
-  alias AmicApi.{ActorId, FediverseOAuth, Inbox, UserFederation}
+  alias AmicApi.{ActorId, FediverseOAuth, Inbox, SeedCrawl, UserFederation}
   alias AmicApi.Plugs.{Session, VerifySignature}
   alias AmicApi.Web.Pages
   alias AmicStore.{Accounts, InviteCode, LocalUser, UserHistory}
@@ -639,6 +639,38 @@ defmodule AmicApi.AccountHandlers do
     end
   end
 
+  def admin_enqueue_seeds(conn) do
+    with {:ok, _admin, session} <- Session.require_admin(conn),
+         :ok <- Session.verify_csrf(conn, session),
+         {:ok, body, conn} <- read_body(conn),
+         {:ok, params} <- decode_json(body) do
+      raw = params["seeds"] || params["actors"] || ""
+
+      opts =
+        [
+          max_depth: params["max_depth"] || 2,
+          max_actors: params["max_actors"] || 100
+        ]
+        |> Keyword.merge(Application.get_env(:amic_api, :seed_crawl_opts, []))
+
+      summary = SeedCrawl.enqueue_all(raw, opts)
+
+      send_json(conn, 202, %{
+        "status" => "accepted",
+        "total" => summary.total,
+        "queued_count" => length(summary.queued),
+        "skipped_count" => length(summary.skipped),
+        "queued" => summary.queued,
+        "skipped" => summary.skipped
+      })
+    else
+      {:error, :unauthorized} -> send_error(conn, 401, "unauthorized", "Admin sign in required.")
+      {:error, :forbidden} -> send_error(conn, 403, "forbidden", "Admin privileges required.")
+      {:error, :invalid_csrf} -> send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
+      {:error, :invalid_json} -> send_error(conn, 400, "invalid_json", "Invalid JSON.")
+    end
+  end
+
   @doc "Record a graph lookup in history if a signed-in user made the request."
   def maybe_record_graph_history(conn, ap_id, extra \\ %{}) do
     case conn.assigns[:current_user] do
@@ -661,7 +693,7 @@ defmodule AmicApi.AccountHandlers do
       "username" => u.username,
       "display_name" => u.display_name || u.username,
       "bio" => u.bio || "",
-      "role" => u.role,
+      "role" => if(Accounts.admin?(u), do: "admin", else: u.role),
       "status" => u.status,
       "discoverable" => u.discoverable,
       "auth_provider" => u.auth_provider,

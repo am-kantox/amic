@@ -745,6 +745,10 @@ defmodule AmicApi.Router do
     AccountHandlers.admin_revoke_invite(conn, id)
   end
 
+  post "/v1/admin/crawl/seeds" do
+    AccountHandlers.admin_enqueue_seeds(conn)
+  end
+
   # Per-user ActivityPub actor endpoints.
   get "/users/:username" do
     AccountHandlers.serve_user_actor(conn, username)

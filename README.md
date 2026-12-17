@@ -1137,6 +1137,10 @@ alongside private search/graph history and bookmarks.
 
 ### Bootstrapping the first admin
 
+Federated accounts listed in `AMIC_ADMIN_HANDLES` (comma-separated, defaulting
+to `@mudasobwa@mastodon.social`) are automatically granted admin access upon
+signing in via Fediverse OAuth. You can also create a local admin account:
+
 ```sh
 # Development
 mix amic.create_admin yourhandle "a-strong-password"
@@ -1167,7 +1171,18 @@ rest with AES-256-GCM using `AMIC_SECRET_KEY_BASE`, or derived from
 | `GET /v1/me`, `PATCH /v1/me` | Current user profile, handle, follows, and notes |
 | `GET /v1/me/history`, `POST /v1/me/bookmarks`, `DELETE /v1/me/history/:id` | Per-user graph/search history (graph requests are recorded automatically when signed in) and bookmarks |
 | `POST /v1/me/follow`, `DELETE /v1/me/follow`, `POST /v1/me/notes` | Follow/unfollow remote Fediverse actors and publish public ActivityPub `Note`s signed with the user's own key |
-| `GET /v1/admin/overview`, `POST /v1/admin/users/:id/{approve,reject,suspend}`, `POST /v1/admin/invites`, `DELETE /v1/admin/invites/:id` | Admin approval and invite-code management API |
+| `GET /v1/admin/overview`, `POST /v1/admin/users/:id/{approve,reject,suspend}`, `POST /v1/admin/invites`, `DELETE /v1/admin/invites/:id`, `POST /v1/admin/crawl/seeds` | Admin approval, invite-code management, and batch crawl-seed feeding API |
+
+### Feeding crawl seed lists
+
+Admins and operators can bulk-queue Fediverse accounts to be crawled and indexed
+for future suggestions in three ways (all accepting handles, `/@user` profile
+URLs, or canonical ActivityPub IDs, while enforcing SSRF, opt-out, and per-host
+daily budgets):
+
+- **Admin UI (`/admin`)**: paste a list of accounts into **Feed Crawl Seeds** and click **Queue crawl seeds**.
+- **Mix task (dev)**: `mix amic.seed_crawl --file seeds.txt --depth 2 --max-actors 100` (or pass accounts as positional arguments / `--file -` for stdin).
+- **Production release**: `/opt/amic/current/bin/amic eval 'AmicApi.SeedCrawl.enqueue_file("/path/to/seeds.txt")'`
 
 ---
 

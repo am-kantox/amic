@@ -138,4 +138,13 @@ if config_env() != :test do
       config :amic_store, secret_key_base: val
     end
   end
+
+  admin_handles =
+    System.get_env("AMIC_ADMIN_HANDLES", "@mudasobwa@mastodon.social")
+    |> String.split(",", trim: true)
+    |> Enum.map(&(&1 |> String.trim() |> String.trim_leading("@") |> String.downcase()))
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+
+  config :amic_store, admin_handles: admin_handles
 end
