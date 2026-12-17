@@ -563,14 +563,6 @@ defmodule AmicApi.Web.Page do
           parts.push('<a class="graph-node" href="' + esc(safeHref(p.n.id)) + '" target="_blank" rel="noopener">');
           parts.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r +
             '" fill="' + fill + '"' + stroke + '><title>' + esc(p.n.id) + '</title></circle>');
-
-          if (p.n.seed || (isSugg && suggSet[p.n.id] <= 5)) {
-            parts.push('<text x="' + p.x.toFixed(1) + '" y="' + (p.y - r - 5).toFixed(1) +
-              '" text-anchor="middle" font-size="' + (p.n.seed ? '12' : '10') +
-              '" font-weight="' + (p.n.seed ? '600' : '500') +
-              '" fill="var(--fg)" stroke="var(--panel-2)" stroke-width="3" paint-order="stroke">' +
-              esc(shortName(p.n.id)) + '</text>');
-          }
           parts.push('</a>');
         });
 
