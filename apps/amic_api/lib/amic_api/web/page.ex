@@ -345,7 +345,8 @@ defmodule AmicApi.Web.Page do
 
       function safeHref(url) {
         var s = String(url == null ? '' : url);
-        return /^https?:\/\//i.test(s) ? s : '#';
+        var low = s.toLowerCase();
+        return (low.indexOf('https://') === 0 || low.indexOf('http://') === 0) ? s : '#';
       }
 
       function shortName(id) {

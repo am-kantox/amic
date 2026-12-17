@@ -762,40 +762,51 @@ defmodule AmicApi.Router do
 
   defp handle_graph(conn, ap_id) do
     params = Plug.Conn.fetch_query_params(conn).query_params
+    key = graph_cache_key(ap_id, params)
 
-    case AmicApi.HourlyLimit.acquire(ap_id) do
-      {:error, :rate_limited, retry_after} ->
-        conn
-        |> put_resp_header("retry-after", to_string(retry_after))
-        |> send_error(
-          429,
-          "rate_limited",
-          "This graph was requested recently. Try again in #{format_wait(retry_after)}."
-        )
+    case GraphCache.lookup(key) do
+      {:ok, {:ok, payload}} ->
+        send_graph_ok(conn, ap_id, params, payload)
 
-      :ok ->
-        case cached_graph(ap_id, params) do
-          {:ok, payload} ->
-            AccountHandlers.maybe_record_graph_history(conn, ap_id, %{
-              "langs" => params["langs"] || "",
-              "limit" => parse_limit(params["limit"])
-            })
-
+      _ ->
+        case AmicApi.HourlyLimit.acquire(ap_id) do
+          {:error, :rate_limited, retry_after} ->
             conn
-            |> put_resp_header(
-              "cache-control",
-              "private, max-age=#{AmicApi.GraphCache.ttl_seconds()}"
+            |> put_resp_header("retry-after", to_string(retry_after))
+            |> send_error(
+              429,
+              "rate_limited",
+              "This graph was requested recently. Try again in #{format_wait(retry_after)}."
             )
-            |> send_json(200, payload)
 
-          {:error, :not_found} ->
-            send_error(conn, 404, "not_found", "That actor is not in the index.")
+          :ok ->
+            case cached_graph(ap_id, params) do
+              {:ok, payload} ->
+                send_graph_ok(conn, ap_id, params, payload)
 
-          {:error, reason} ->
-            Logger.error("amic: graph request failed: #{inspect(reason)}")
-            send_error(conn, 500, "internal_error", "Could not build the graph.")
+              {:error, :not_found} ->
+                send_error(conn, 404, "not_found", "That actor is not in the index.")
+
+              {:error, reason} ->
+                Logger.error("amic: graph request failed: #{inspect(reason)}")
+                send_error(conn, 500, "internal_error", "Could not build the graph.")
+            end
         end
     end
+  end
+
+  defp send_graph_ok(conn, ap_id, params, payload) do
+    AccountHandlers.maybe_record_graph_history(conn, ap_id, %{
+      "langs" => params["langs"] || "",
+      "limit" => parse_limit(params["limit"])
+    })
+
+    conn
+    |> put_resp_header(
+      "cache-control",
+      "private, max-age=#{AmicApi.GraphCache.ttl_seconds()}"
+    )
+    |> send_json(200, payload)
   end
 
   defp authorize_opts do
@@ -807,6 +818,10 @@ defmodule AmicApi.Router do
   #
   # The cache key includes the query options, so a request with different
   # languages is not served a payload built for another.
+  defp graph_cache_key(ap_id, params) do
+    {:graph, ap_id, parse_limit(params["limit"]), parse_langs(params["langs"])}
+  end
+
   defp cached_graph(ap_id, params) do
     limit = parse_limit(params["limit"])
     langs = parse_langs(params["langs"])

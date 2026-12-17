@@ -71,7 +71,10 @@ defmodule AmicApi.Web.PageTest do
     test "escapes user content before rendering" do
       # The renderer builds HTML from server data; unescaped ids would be an
       # injection vector.
-      assert Page.html() =~ "function esc"
+      html = Page.html()
+      assert html =~ "function esc"
+      assert html =~ "function safeHref"
+      refute html =~ "/^https?:///"
     end
 
     test "mentions the once-per-hour policy" do

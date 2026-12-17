@@ -949,13 +949,13 @@ defmodule AmicApi.RouterTest do
       assert conn.status == 404
     end
 
-    test "rejects a second request within the hour", %{priv: priv} do
+    test "rejects a second uncached request within the hour", %{priv: priv} do
       graph_fixture()
       ap_id = "https://a.example/seed"
 
       assert signed_graph(priv, ap_id).status == 200
 
-      second = signed_graph(priv, ap_id)
+      second = signed_graph(priv, ap_id, query: "limit=5")
       assert second.status == 429
       assert body(second)["error"] == "rate_limited"
     end
@@ -965,7 +965,7 @@ defmodule AmicApi.RouterTest do
       ap_id = "https://a.example/seed"
 
       _ = signed_graph(priv, ap_id)
-      second = signed_graph(priv, ap_id)
+      second = signed_graph(priv, ap_id, query: "limit=5")
 
       assert [retry_after] = Plug.Conn.get_resp_header(second, "retry-after")
       assert String.to_integer(retry_after) > 0
@@ -979,7 +979,7 @@ defmodule AmicApi.RouterTest do
       assert signed_graph(priv, "https://b.example/bob").status == 200
     end
 
-    test "language order in langs does not affect graph caching", %{priv: priv} do
+    test "language order in langs hits the cache without tripping the hourly limit", %{priv: priv} do
       graph_fixture()
       ap_id = "https://a.example/seed"
 
@@ -987,11 +987,8 @@ defmodule AmicApi.RouterTest do
       assert first.status == 200
       first_generated = body(first)["generatedAt"]
 
-      # Reset hourly limit only (keep GraphCache intact) to verify cache hit
-      # with reordered/duplicated/uppercase languages.
-      AmicApi.HourlyLimit.clear()
-      Process.sleep(1_100)
-
+      # Do NOT clear HourlyLimit: shuffled/duplicated/uppercase langs must hit
+      # GraphCache directly and return 200 instead of 429.
       second = signed_graph(priv, ap_id, query: "langs=ES,%20ru,%20en,%20ru")
       assert second.status == 200
       assert body(second)["generatedAt"] == first_generated
