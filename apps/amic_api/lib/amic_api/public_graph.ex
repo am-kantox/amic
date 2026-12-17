@@ -38,6 +38,7 @@ defmodule AmicApi.PublicGraph do
   @max_fallback_depth 3
   @default_limit 20
   @max_first_circle_crawl 20
+  @max_profile_backfill_per_graph 15
 
   @doc """
   Build the payload for `ap_id`.
@@ -72,8 +73,42 @@ defmodule AmicApi.PublicGraph do
         {graph, sug, note} =
           resolve_suggestions_with_fallback(graph, ap_id, depth, limit, langs, opts)
 
-        {:ok, render(graph, ap_id, sug, note, now)}
+        payload = render(graph, ap_id, sug, note, now)
+        maybe_enqueue_unprofiled_nodes(payload["nodes"], opts)
+        {:ok, payload}
     end
+  end
+
+  defp maybe_enqueue_unprofiled_nodes(nodes, opts) do
+    enqueuer =
+      case Keyword.get(opts, :profile_enqueue) do
+        fun when is_function(fun, 1) ->
+          fun
+
+        nil ->
+          if AutoCrawl.enabled?() do
+            fn ap_id ->
+              AmicCrawl.Worker.ProfileActor.new_job(ap_id) |> Oban.insert()
+            end
+          else
+            nil
+          end
+      end
+
+    if enqueuer do
+      nodes
+      |> Enum.filter(fn n -> not n["seed"] and (n["topics"] || []) == [] end)
+      |> Enum.take(@max_profile_backfill_per_graph)
+      |> Enum.each(fn n ->
+        try do
+          enqueuer.(n["id"])
+        rescue
+          _ -> :ok
+        end
+      end)
+    end
+
+    :ok
   end
 
   defp resolve_suggestions_with_fallback(graph, ap_id, depth, limit, langs, opts) do

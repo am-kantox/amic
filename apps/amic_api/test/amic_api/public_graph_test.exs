@@ -171,4 +171,34 @@ defmodule AmicApi.PublicGraphTest do
     assert by_id[friend.ap_id]["inclination"] == "Inclines towards elixir, #beam, and rust"
     assert by_id[seed.ap_id]["inclination"] =~ "Posts in en"
   end
+
+  test "queues profile backfill for unprofiled non-seed neighbourhood actors" do
+    seed = insert_actor("https://a.example/users/seed")
+    profiled = insert_actor("https://b.example/users/profiled")
+    unprofiled = insert_actor("https://c.example/users/unprofiled")
+
+    follow(seed, profiled)
+    follow(profiled, unprofiled)
+
+    {:ok, _} =
+      Repo.insert(
+        AmicStore.ActorTopic.changeset(%AmicStore.ActorTopic{}, %{
+          actor_id: profiled.id,
+          topic: "elixir",
+          weight: 1.0
+        })
+      )
+
+    parent = self()
+
+    {:ok, _payload} =
+      PublicGraph.build(seed.ap_id,
+        limit: 10,
+        profile_enqueue: fn ap_id -> send(parent, {:profile_queued, ap_id}) end
+      )
+
+    assert_received {:profile_queued, "https://c.example/users/unprofiled"}
+    refute_received {:profile_queued, "https://b.example/users/profiled"}
+    refute_received {:profile_queued, "https://a.example/users/seed"}
+  end
 end

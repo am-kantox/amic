@@ -387,12 +387,27 @@ defmodule AmicCrawl.Crawler do
               state
           end
 
+        {:error, :rate_limited} ->
+          # Outbox fetch was throttled right after fetching the actor doc on
+          # the same host: hand off to ProfileActor so it retries politely
+          # instead of silently leaving the actor unprofiled.
+          maybe_enqueue_profile_actor(actor_id, outbox_url)
+          state
+
         _ ->
           state
       end
     else
       state
     end
+  end
+
+  defp maybe_enqueue_profile_actor(ap_id, outbox_url) do
+    if Application.get_env(:amic_crawl, :start_oban, true) do
+      AmicCrawl.Worker.ProfileActor.new_job(ap_id, outbox_url: outbox_url) |> Oban.insert()
+    end
+  rescue
+    _ -> :ok
   end
 
   defp maybe_enqueue_profile(ap_id) do
