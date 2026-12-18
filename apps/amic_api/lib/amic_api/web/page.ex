@@ -1096,16 +1096,24 @@ defmodule AmicApi.Web.Page do
 
       function loadHistory() {
         if (!authCsrf) { return; }
-        fetch('/v1/me/history?limit=8', { headers: { accept: 'application/json' } })
+        fetch('/v1/me/history?limit=8&unique=true', { headers: { accept: 'application/json' } })
           .then(function (r) { return r.json(); })
           .then(function (d) {
-            var items = d.items || [];
+            var raw = d.items || [];
+            var seen = {};
+            var items = [];
+            raw.forEach(function (h) {
+              var label = h.label || shortName(h.query);
+              var key = String(label || h.query || '').toLowerCase();
+              if (!key || seen[key]) { return; }
+              seen[key] = true;
+              items.push({ query: h.query, label: label });
+            });
             if (items.length === 0) { histBox.className = 'hist-box'; return; }
             histBox.className = 'hist-box show';
             histList.innerHTML = items.map(function (h) {
-              var label = h.label || shortName(h.query);
               return '<button type="button" class="hist-item" data-q="' + esc(h.query) +
-                '" title="' + esc(h.query) + '">' + esc(label) + '</button>';
+                '" title="' + esc(h.query) + '">' + esc(h.label) + '</button>';
             }).join('');
           })
           .catch(function () {});

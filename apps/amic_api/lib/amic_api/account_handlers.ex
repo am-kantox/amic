@@ -396,12 +396,22 @@ defmodule AmicApi.AccountHandlers do
         params = Plug.Conn.fetch_query_params(conn).query_params
         kind = params["kind"]
         limit = parse_limit(params["limit"], 50)
-        items = Accounts.list_history(user, kind: kind, limit: limit)
+        unique? = params["unique"] in ["true", "1"]
+        fetch_limit = if unique?, do: min(limit * 2, 200), else: limit
+        items = Accounts.list_history(user, kind: kind, limit: fetch_limit, unique: unique?)
         labels = history_labels(items)
+        serialized = Enum.map(items, &serialize_history(&1, Map.get(labels, &1.query)))
 
-        send_json(conn, 200, %{
-          "items" => Enum.map(items, &serialize_history(&1, Map.get(labels, &1.query)))
-        })
+        serialized =
+          if unique? do
+            serialized
+            |> Enum.uniq_by(&String.downcase(&1["label"] || &1["query"] || ""))
+            |> Enum.take(limit)
+          else
+            serialized
+          end
+
+        send_json(conn, 200, %{"items" => serialized})
 
       {:error, :unauthorized} ->
         send_error(conn, 401, "unauthorized", "Sign in required.")

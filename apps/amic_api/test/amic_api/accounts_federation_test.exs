@@ -171,6 +171,31 @@ defmodule AmicApi.AccountsFederationTest do
 
     assert bm.status == 201
 
+    # Recording duplicate handle forms returns unique handles when unique=true is passed.
+    _dup1 =
+      json_req("POST", "/v1/me/history", %{"kind" => "graph", "query" => "@kev@fosstodon.org"},
+        cookie: alice_cookie,
+        csrf: alice_csrf
+      )
+
+    _dup2 =
+      json_req(
+        "POST",
+        "/v1/me/history",
+        %{"kind" => "graph", "query" => "https://fosstodon.org/users/kev"},
+        cookie: alice_cookie,
+        csrf: alice_csrf
+      )
+
+    unique_hist = json_req("GET", "/v1/me/history?limit=8&unique=true", nil, cookie: alice_cookie)
+    assert unique_hist.status == 200
+
+    unique_labels =
+      unique_hist.resp_body |> Jason.decode!() |> Map.fetch!("items") |> Enum.map(& &1["label"])
+
+    assert unique_labels == Enum.uniq_by(unique_labels, &String.downcase/1)
+    assert Enum.count(unique_labels, &(&1 == "@kev@fosstodon.org")) == 1
+
     note_res =
       json_req("POST", "/v1/me/notes", %{"content" => "Hello Fediverse from Amic!"},
         cookie: alice_cookie,

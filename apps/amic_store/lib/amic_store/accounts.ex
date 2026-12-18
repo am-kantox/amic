@@ -681,15 +681,30 @@ defmodule AmicStore.Accounts do
   def list_history(%LocalUser{id: user_id}, opts \\ []) do
     limit = Keyword.get(opts, :limit, 50)
     kind = Keyword.get(opts, :kind)
+    unique? = Keyword.get(opts, :unique, false)
+
+    base = from(h in UserHistory, where: h.user_id == ^user_id)
+    base = if kind, do: from(h in base, where: h.kind == ^kind), else: base
 
     query =
-      from(h in UserHistory,
-        where: h.user_id == ^user_id,
-        order_by: [desc: h.inserted_at, desc: h.id],
-        limit: ^limit
-      )
+      if unique? do
+        latest_per_query =
+          from(h in base,
+            distinct: [h.query],
+            order_by: [asc: h.query, desc: h.inserted_at, desc: h.id]
+          )
 
-    query = if kind, do: from(h in query, where: h.kind == ^kind), else: query
+        from(h in subquery(latest_per_query),
+          order_by: [desc: h.inserted_at, desc: h.id],
+          limit: ^limit
+        )
+      else
+        from(h in base,
+          order_by: [desc: h.inserted_at, desc: h.id],
+          limit: ^limit
+        )
+      end
+
     Repo.all(query)
   end
 

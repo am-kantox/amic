@@ -134,6 +134,7 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ ~S(id="actor-card")
       assert html =~ "data-node-id="
       assert html =~ "showActorCard"
+      assert html =~ "/v1/me/history?limit=8&unique=true"
     end
   end
 

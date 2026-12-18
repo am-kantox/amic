@@ -131,5 +131,26 @@ defmodule AmicStore.AccountsTest do
       :ok = Accounts.clear_history(user)
       assert [] == Accounts.list_history(user)
     end
+
+    test "list_history with unique: true returns only the latest entry per query", %{keypair: kp} do
+      {:ok, user} = Accounts.create_admin("operator", "supersecretpass1", keypair: kp)
+
+      {:ok, _} = Accounts.record_history(user, "graph", "https://mastodon.social/users/alice")
+      {:ok, _} = Accounts.record_history(user, "graph", "https://fosstodon.org/users/kev")
+
+      {:ok, latest_alice} =
+        Accounts.record_history(user, "graph", "https://mastodon.social/users/alice")
+
+      assert length(Accounts.list_history(user)) == 3
+
+      unique_items = Accounts.list_history(user, unique: true, limit: 8)
+
+      assert Enum.map(unique_items, & &1.query) == [
+               "https://mastodon.social/users/alice",
+               "https://fosstodon.org/users/kev"
+             ]
+
+      assert hd(unique_items).id == latest_alice.id
+    end
   end
 end
