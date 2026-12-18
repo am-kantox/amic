@@ -636,6 +636,36 @@ defmodule AmicApi.Router do
     |> send_resp(200, AmicApi.Web.Page.html())
   end
 
+  get "/docs" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Docs.overview_html())
+  end
+
+  get "/docs/gui" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Docs.gui_html())
+  end
+
+  get "/docs/http-api" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Docs.http_api_html())
+  end
+
+  get "/docs/activitypub" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Docs.activitypub_html())
+  end
+
+  get "/docs/fediverse-guide" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Docs.fediverse_guide_html())
+  end
+
   get "/login" do
     conn
     |> put_resp_content_type("text/html")

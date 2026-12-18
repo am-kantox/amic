@@ -183,6 +183,7 @@ defmodule AmicApi.Web.Pages do
       </div>
       <nav id="nav">
         <a href="/">Graph</a>
+        <a href="/docs">Docs</a>
         <a href="/account" id="nav-account" class="#{nav_class(active_nav, :account)}" style="display:none">Account</a>
         <a href="/admin" id="nav-admin" class="#{nav_class(active_nav, :admin)}" style="display:none">Admin</a>
         <a href="/login" id="nav-login" class="#{nav_class(active_nav, :login)}">Sign in</a>

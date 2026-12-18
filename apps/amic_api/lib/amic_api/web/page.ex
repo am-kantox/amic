@@ -331,6 +331,7 @@ defmodule AmicApi.Web.Page do
         <span class="tag">federated subscription suggestions</span>
       </div>
       <nav id="nav">
+        <a href="/docs">Docs</a>
         <a href="/account" id="nav-account" style="display:none">Account</a>
         <a href="/admin" id="nav-admin" style="display:none">Admin</a>
         <a href="/login" id="nav-login" class="primary">Sign in</a>
