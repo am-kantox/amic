@@ -97,7 +97,7 @@ defmodule AmicApi.PublicGraph do
 
     if enqueuer do
       nodes
-      |> Enum.filter(fn n -> not n["seed"] and (n["topics"] || []) == [] end)
+      |> Enum.filter(&needs_profile?/1)
       |> Enum.take(@max_profile_backfill_per_graph)
       |> Enum.each(fn n ->
         try do
@@ -109,6 +109,20 @@ defmodule AmicApi.PublicGraph do
     end
 
     :ok
+  end
+
+  # An account that appears on a graph is queued for profiling when it has no
+  # topics yet, or when it has no summary younger than the cache TTL. The
+  # summary check is what keeps a graph from re-summarising the same account
+  # on every request: within the TTL the node is left alone.
+  defp needs_profile?(%{"seed" => true}), do: false
+
+  defp needs_profile?(node) do
+    topics = node["topics"] || []
+
+    topics == [] or not AmicCrawl.ContentSummary.summary_fresh?(node["id"])
+  rescue
+    _ -> false
   end
 
   defp resolve_suggestions_with_fallback(graph, ap_id, depth, limit, langs, opts) do

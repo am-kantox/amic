@@ -208,6 +208,8 @@ defmodule AmicApi.PublicGraphTest do
         })
       )
 
+    # `profiled` has topics but no summary yet, so it is still queued: the
+    # summary is what the graph displays as `inclination`.
     parent = self()
 
     {:ok, _payload} =
@@ -217,7 +219,55 @@ defmodule AmicApi.PublicGraphTest do
       )
 
     assert_received {:profile_queued, "https://c.example/users/unprofiled"}
-    refute_received {:profile_queued, "https://b.example/users/profiled"}
+    assert_received {:profile_queued, "https://b.example/users/profiled"}
     refute_received {:profile_queued, "https://a.example/users/seed"}
+  end
+
+  test "queues profiling for a node whose summary is stale or missing" do
+    seed = insert_actor("https://a.example/users/seed")
+    stale = insert_actor("https://b.example/users/stale")
+    fresh = insert_actor("https://c.example/users/fresh")
+
+    follow(seed, stale)
+    follow(seed, fresh)
+
+    # Both have topics, so the old rule would skip them.
+    for actor <- [stale, fresh] do
+      {:ok, _} =
+        Repo.insert(
+          AmicStore.ActorTopic.changeset(%AmicStore.ActorTopic{}, %{
+            actor_id: actor.id,
+            topic: "elixir",
+            weight: 1.0
+          })
+        )
+    end
+
+    # `stale` was summarised long ago; `fresh` was summarised just now.
+    old = DateTime.utc_now() |> DateTime.add(-30 * 86_400, :second) |> DateTime.truncate(:second)
+
+    {:ok, _} =
+      stale
+      |> Actor.changeset(%{content_summary: "Old summary", summary_updated_at: old})
+      |> Repo.update()
+
+    {:ok, _} =
+      fresh
+      |> Actor.changeset(%{
+        content_summary: "Fresh summary",
+        summary_updated_at: DateTime.utc_now() |> DateTime.truncate(:second)
+      })
+      |> Repo.update()
+
+    parent = self()
+
+    {:ok, _payload} =
+      PublicGraph.build(seed.ap_id,
+        limit: 10,
+        profile_enqueue: fn ap_id -> send(parent, {:profile_queued, ap_id}) end
+      )
+
+    assert_received {:profile_queued, "https://b.example/users/stale"}
+    refute_received {:profile_queued, "https://c.example/users/fresh"}
   end
 end

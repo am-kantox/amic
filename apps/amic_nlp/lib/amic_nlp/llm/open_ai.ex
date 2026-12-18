@@ -105,16 +105,21 @@ defmodule AmicNlp.Llm.OpenAi do
 
   @impl true
   def summarise_profile(text, opts \\ []) when is_binary(text) do
+    lang = Keyword.get(opts, :lang)
+
     prompt = """
     You analyse public Fediverse posts to describe what an account mainly posts about.
 
     Posts (may be in any language):
-    #{String.slice(text, 0, 3_500)}
+    #{String.slice(text, 0, 6_000)}
 
     Reply with JSON only, no prose, in this exact shape:
-    {"summary":"One concise sentence (max 140 chars) in English describing their main topics and interests, starting with 'Posts about ...' or 'Focuses on ...'.","topics":["topic1","topic2","topic3"]}
+    {"summary":"A summary of 200 to 300 words describing what this account posts about, its main topics, interests, and recurring themes.","topics":["topic1","topic2","topic3"]}
 
     Rules:
+    - summary: write 200-300 words (not characters) as 2-4 plain sentences or short paragraphs
+    - write the summary in the SAME language as the posts above#{lang_clause(lang)}
+    - describe the account's main topics and interests, and name recurring themes concretely
     - topics: 3 to 6 clean, lowercase, 1-2 word English topic labels (e.g. "linux", "rust", "photography", "geopolitics", "indie games")
     - never include usernames, @handles, URLs, or generic filler words
     - be factual and neutral; if posts are mostly casual everyday chatter, say so plainly
@@ -126,6 +131,12 @@ defmodule AmicNlp.Llm.OpenAi do
       {:ok, parsed}
     end
   end
+
+  # When the caller knows the language (e.g. one group of a multi-language
+  # account), name it explicitly so the model does not fall back to English.
+  defp lang_clause(nil), do: ""
+  defp lang_clause(lang) when is_binary(lang) and lang != "", do: " (the posts are in #{lang})"
+  defp lang_clause(_), do: ""
 
   # --- transport ------------------------------------------------------------
 
@@ -227,13 +238,18 @@ defmodule AmicNlp.Llm.OpenAi do
 
   defp parse_subjects(_), do: {:error, :missing_subjects}
 
+  # Summaries are now multi-sentence (200-300 words), so the cap is generous:
+  # 2_500 characters leaves headroom for languages whose words are longer
+  # (e.g. Russian, German) without letting a runaway model response through.
+  @max_summary_chars 2_500
+
   defp parse_profile_summary(%{"summary" => summary, "topics" => topics})
        when is_binary(summary) and is_list(topics) do
     clean_summary =
       summary
       |> String.trim()
       |> String.replace(~r/\s+/, " ")
-      |> String.slice(0, 200)
+      |> String.slice(0, @max_summary_chars)
 
     clean_topics =
       topics

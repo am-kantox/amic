@@ -291,6 +291,63 @@ defmodule AmicNlp.LlmTest do
                )
     end
 
+    test "keeps a 200-300 word summary intact rather than truncating at 200 chars" do
+      long = String.duplicate("Deploying Elixir services on Linux. ", 60)
+      content = Jason.encode!(%{"summary" => long, "topics" => ["linux"]})
+
+      assert {:ok, %{summary: summary}} =
+               OpenAi.summarise_profile("- some posts",
+                 http_client: JsonHttp,
+                 content: content
+               )
+
+      assert String.length(summary) > 200
+      assert String.length(summary) <= 2_500
+    end
+
+    test "caps a runaway summary at the maximum length" do
+      huge = String.duplicate("a ", 5_000)
+      content = Jason.encode!(%{"summary" => huge, "topics" => ["linux"]})
+
+      assert {:ok, %{summary: summary}} =
+               OpenAi.summarise_profile("- some posts",
+                 http_client: JsonHttp,
+                 content: content
+               )
+
+      assert String.length(summary) == 2_500
+    end
+
+    test "passes the language hint through to the prompt" do
+      parent = self()
+
+      defmodule CapturingHttp do
+        def post(body, _opts) do
+          send(self(), {:prompt, body})
+
+          {:ok,
+           %{
+             "choices" => [
+               %{"message" => %{"content" => ~s({"summary":"ok","topics":["linux"]})}}
+             ]
+           }}
+        end
+      end
+
+      {:ok, _} =
+        OpenAi.summarise_profile("- посты на русском",
+          http_client: CapturingHttp,
+          lang: "ru"
+        )
+
+      assert_received {:prompt, body}
+      prompt = body.messages |> hd() |> Map.get(:content)
+      assert prompt =~ "the posts are in ru"
+      assert prompt =~ "SAME language as the posts"
+      assert prompt =~ "200-300 words"
+      _ = parent
+    end
+
     test "returns an error for an unexpected response shape" do
       defmodule WeirdHttp do
         def post(_body, _opts), do: {:ok, %{"unexpected" => true}}

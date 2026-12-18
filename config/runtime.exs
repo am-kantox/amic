@@ -148,6 +148,9 @@ if config_env() != :test do
 
   config :amic_store, admin_handles: admin_handles
 
+  config :amic_crawl,
+    summary_ttl_days: parse_int.("AMIC_SUMMARY_TTL_DAYS", 7)
+
   llm_api_key =
     System.get_env("DEEPSEEK_API_KEY") ||
       System.get_env("AMIC_LLM_API_KEY")

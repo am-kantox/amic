@@ -80,12 +80,13 @@ defmodule AmicCrawl.Worker.ProfileActor do
 
   @doc """
   Return up to `limit` discoverable, non-opted-out actor `ap_id`s that have no
-  `actor_topics` rows yet (or, when an LLM is configured, no `content_summary`
-  yet).
+  `actor_topics` rows yet, or (when an LLM is configured) no summary younger
+  than the cache TTL.
   """
   @spec unprofiled_actor_ids(pos_integer()) :: [String.t()]
   def unprofiled_actor_ids(limit \\ @default_backfill_batch) do
     include_missing_summary = Llm.available?()
+    stale_before = stale_cutoff()
 
     base =
       from(a in Actor,
@@ -102,7 +103,11 @@ defmodule AmicCrawl.Worker.ProfileActor do
 
     filtered =
       if include_missing_summary do
-        from([a, t, _o] in base, where: is_nil(t.id) or is_nil(a.content_summary))
+        from([a, t, _o] in base,
+          where:
+            is_nil(t.id) or is_nil(a.content_summary) or
+              is_nil(a.summary_updated_at) or a.summary_updated_at < ^stale_before
+        )
       else
         from([_a, t, _o] in base, where: is_nil(t.id))
       end
@@ -116,6 +121,14 @@ defmodule AmicCrawl.Worker.ProfileActor do
     |> Repo.all()
   end
 
+  # A summary older than the TTL is treated as missing, so the backfill
+  # regenerates it instead of leaving a stale summary in place forever.
+  defp stale_cutoff do
+    DateTime.utc_now()
+    |> DateTime.add(-ContentSummary.ttl_days() * 86_400, :second)
+    |> DateTime.truncate(:second)
+  end
+
   defp profile_one(ap_id, known_outbox, opts) do
     with {:ok, actor_id, outbox_url} <- resolve_outbox(ap_id, known_outbox, opts),
          :ok <- gate_url(outbox_url, opts),
@@ -126,6 +139,7 @@ defmodule AmicCrawl.Worker.ProfileActor do
         extra_topics =
           case ContentSummary.maybe_summarise(actor_id, posts, store: opts.store) do
             {:ok, %{topics: llm_topics}} -> llm_topics
+            {:cached, %{topics: llm_topics}} -> llm_topics
             _ -> []
           end
 

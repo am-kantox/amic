@@ -111,9 +111,14 @@ defmodule AmicCrawl.Store.Ecto do
 
   @doc """
   Store an actor's LLM-generated content summary and timestamp.
+
+  `summaries` is the per-language map (`%{lang => summary}`) for multilingual
+  accounts; pass `%{}` when only one summary was produced. `content_summary`
+  always holds the dominant language's summary.
   """
-  @spec update_content_summary(String.t(), String.t()) :: :ok | {:error, term()}
-  def update_content_summary(ap_id, summary) when is_binary(ap_id) and is_binary(summary) do
+  @spec update_content_summary(String.t(), String.t(), map()) :: :ok | {:error, term()}
+  def update_content_summary(ap_id, summary, summaries \\ %{})
+      when is_binary(ap_id) and is_binary(summary) and is_map(summaries) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     case Repo.get_by(Actor, ap_id: ap_id) do
@@ -121,13 +126,42 @@ defmodule AmicCrawl.Store.Ecto do
         {:error, :actor_not_found}
 
       actor ->
+        attrs =
+          %{content_summary: summary, summary_updated_at: now}
+          |> then(fn a ->
+            if map_size(summaries) > 0, do: Map.put(a, :summary_langs, summaries), else: a
+          end)
+
         actor
-        |> Actor.changeset(%{content_summary: summary, summary_updated_at: now})
+        |> Actor.changeset(attrs)
         |> Repo.update()
         |> case do
           {:ok, _} -> :ok
           {:error, reason} -> {:error, reason}
         end
+    end
+  end
+
+  @doc """
+  Read an actor's persisted content summary, its per-language map, and the
+  timestamp it was generated at.
+
+  Returns `{:ok, %{summary: String.t(), summaries: map(), summary_updated_at: DateTime.t() | nil}}`
+  or `{:error, :not_found}`.
+  """
+  @spec get_content_summary(String.t()) :: {:ok, map()} | {:error, :not_found}
+  def get_content_summary(ap_id) when is_binary(ap_id) do
+    case Repo.get_by(Actor, ap_id: ap_id) do
+      nil ->
+        {:error, :not_found}
+
+      actor ->
+        {:ok,
+         %{
+           summary: actor.content_summary,
+           summaries: actor.summary_langs || %{},
+           summary_updated_at: actor.summary_updated_at
+         }}
     end
   end
 

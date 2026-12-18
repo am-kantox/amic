@@ -124,13 +124,67 @@ defmodule AmicNlp.Content do
     max_chars = Keyword.get(opts, :max_chars, 3_500)
 
     posts
-    |> Enum.map(fn
-      %{text: t} when is_binary(t) -> clean_text(t)
-      t when is_binary(t) -> clean_text(t)
-      _ -> ""
-    end)
+    |> Enum.map(&post_text/1)
     |> Enum.reject(&(String.length(&1) < 12))
     |> Enum.take(max_posts)
+    |> reduce_excerpt(max_chars)
+  end
+
+  @doc """
+  Split `posts` into per-language excerpts, so a multilingual account gets one
+  summary per language instead of one blended summary.
+
+  Each post's language comes from its `:langs` field (a list of language codes,
+  as persisted on `posts`), falling back to `AmicNlp.Language.detect/1` on the
+  cleaned text. Posts whose language cannot be determined are grouped under
+  `"und"`.
+
+  Groups with fewer than `:min_posts` posts (default 3) are dropped, because a
+  handful of stray posts in another language is not a language the account
+  actually writes in.
+
+  Returns `%{lang => excerpt}`. Map ordering is not significant: callers that
+  need the dominant language derive it from the excerpt sizes (see
+  `AmicCrawl.ContentSummary.summarise_per_language/4`).
+
+  ## Options
+
+    * `:max_posts` — cap on posts inspected per group (default `40`)
+    * `:max_chars` — cap on excerpt characters per group (default `3_500`)
+    * `:min_posts` — minimum posts for a group to be kept (default `3`)
+  """
+  @spec clean_excerpt_by_lang([map() | String.t()], keyword()) :: %{String.t() => String.t()}
+  def clean_excerpt_by_lang(posts, opts \\ []) when is_list(posts) do
+    min_posts = Keyword.get(opts, :min_posts, 3)
+
+    posts
+    |> Enum.map(fn post -> {post_lang(post), post_text(post)} end)
+    |> Enum.reject(fn {_lang, text} -> String.length(text) < 12 end)
+    |> Enum.group_by(fn {lang, _text} -> lang end, fn {_lang, text} -> text end)
+    |> Enum.filter(fn {_lang, texts} -> length(texts) >= min_posts end)
+    |> Enum.sort_by(fn {lang, texts} -> {-length(texts), lang} end)
+    |> Map.new(fn {lang, texts} ->
+      {lang, reduce_excerpt(texts, Keyword.get(opts, :max_chars, 3_500))}
+    end)
+  end
+
+  defp post_text(%{text: t}) when is_binary(t), do: clean_text(t)
+  defp post_text(t) when is_binary(t), do: clean_text(t)
+  defp post_text(_), do: ""
+
+  # Prefer the language already persisted on the post (computed at crawl time
+  # from the full text); only detect when it is missing.
+  defp post_lang(%{langs: [lang | _]}) when is_binary(lang) and lang != "", do: lang
+
+  defp post_lang(post) do
+    case Language.detect(post_text(post)) do
+      {:ok, lang, _confidence} -> lang
+      _ -> "und"
+    end
+  end
+
+  defp reduce_excerpt(texts, max_chars) do
+    texts
     |> Enum.reduce_while([], fn line, acc ->
       clipped = String.slice(line, 0, 240)
       next = [clipped | acc]

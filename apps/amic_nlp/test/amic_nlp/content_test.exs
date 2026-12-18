@@ -65,6 +65,71 @@ defmodule AmicNlp.ContentTest do
     end
   end
 
+  describe "clean_excerpt_by_lang/2" do
+    test "splits posts into one excerpt per language, dominant first" do
+      posts =
+        for i <- 1..4 do
+          %{text: "Deploying Elixir services on Linux today, part #{i}.", langs: ["en"]}
+        end ++
+          for i <- 1..3 do
+            %{text: "Разворачиваю сервисы на Elixir и Linux сегодня, часть #{i}.", langs: ["ru"]}
+          end
+
+      groups = Content.clean_excerpt_by_lang(posts)
+
+      assert Map.keys(groups) |> Enum.sort() == ["en", "ru"]
+      assert groups["en"] =~ "Deploying Elixir services on Linux"
+      assert groups["ru"] =~ "Разворачиваю сервисы"
+    end
+
+    test "drops language groups below the minimum post count" do
+      posts =
+        for i <- 1..4 do
+          %{text: "Deploying Elixir services on Linux today, part #{i}.", langs: ["en"]}
+        end ++
+          [%{text: "Un seul post en français sur Elixir et Linux.", langs: ["fr"]}]
+
+      groups = Content.clean_excerpt_by_lang(posts)
+
+      assert Map.keys(groups) == ["en"]
+      refute Map.has_key?(groups, "fr")
+    end
+
+    test "falls back to detection when a post carries no language tag" do
+      posts =
+        for i <- 1..3 do
+          %{text: "Deploying Elixir services on Linux today, part #{i}."}
+        end
+
+      groups = Content.clean_excerpt_by_lang(posts)
+
+      assert Map.keys(groups) == ["en"]
+    end
+
+    test "returns an empty map when no group reaches the minimum" do
+      posts = [%{text: "Deploying Elixir services on Linux today.", langs: ["en"]}]
+
+      assert Content.clean_excerpt_by_lang(posts) == %{}
+    end
+
+    test "strips mentions and URLs from every group" do
+      posts =
+        for i <- 1..3 do
+          %{
+            text:
+              ~s(<p><span class="h-card"><a class="u-url mention">@<span>dmitry84</span></a></span> Shipping a new Rust compiler pass https://rust-lang.org #{i}</p>),
+            langs: ["en"]
+          }
+        end
+
+      excerpt = Content.clean_excerpt_by_lang(posts)["en"]
+
+      assert excerpt =~ "Shipping a new Rust compiler pass"
+      refute excerpt =~ "dmitry84"
+      refute excerpt =~ "https://"
+    end
+  end
+
   describe "build_profile/2" do
     test "downweights overly generic corpus terms and cleans stale noisy post terms" do
       posts =

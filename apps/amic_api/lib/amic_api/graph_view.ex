@@ -30,6 +30,7 @@ defmodule AmicApi.GraphView do
   @default_node_limit 500
   @default_edge_limit 2_000
   @default_suggestion_limit 10
+  @max_profile_backfill_per_graph 15
 
   @doc """
   Build the view for `ap_id`.
@@ -51,18 +52,65 @@ defmodule AmicApi.GraphView do
         {:error, :not_found}
 
       {:ok, graph} ->
-        {:ok,
-         %{
-           "personOfInterest" => ap_id,
-           "generatedAt" => DateTime.to_iso8601(DateTime.utc_now()),
-           "stats" => stats(graph),
-           "nodes" => nodes(graph, ap_id, opts),
-           "edges" => edges(graph, opts),
-           "suggestions" => suggestions(graph, ap_id, langs, opts),
-           "bridges" => bridges(graph, ap_id, langs, opts),
-           "reciprocal" => reciprocal(graph, ap_id, langs, opts)
-         }}
+        payload = %{
+          "personOfInterest" => ap_id,
+          "generatedAt" => DateTime.to_iso8601(DateTime.utc_now()),
+          "stats" => stats(graph),
+          "nodes" => nodes(graph, ap_id, opts),
+          "edges" => edges(graph, opts),
+          "suggestions" => suggestions(graph, ap_id, langs, opts),
+          "bridges" => bridges(graph, ap_id, langs, opts),
+          "reciprocal" => reciprocal(graph, ap_id, langs, opts)
+        }
+
+        maybe_enqueue_nodes(payload["nodes"], opts)
+        {:ok, payload}
     end
+  end
+
+  # Any account that appears on a graph is queued for crawl + summary when it
+  # has no topics yet or no summary younger than the cache TTL. Deduplication
+  # is Oban's `unique: [period: 3_600, fields: [:args]]` on `ProfileActor`.
+  defp maybe_enqueue_nodes(nodes, opts) do
+    enqueuer =
+      case Keyword.get(opts, :profile_enqueue) do
+        fun when is_function(fun, 1) ->
+          fun
+
+        nil ->
+          if AmicApi.AutoCrawl.enabled?() do
+            fn ap_id ->
+              AmicCrawl.Worker.ProfileActor.new_job(ap_id) |> Oban.insert()
+            end
+          else
+            nil
+          end
+      end
+
+    if enqueuer do
+      nodes
+      |> Enum.filter(&needs_profile?/1)
+      |> Enum.take(@max_profile_backfill_per_graph)
+      |> Enum.each(fn n ->
+        try do
+          enqueuer.(n["id"])
+        rescue
+          _ -> :ok
+        end
+      end)
+    end
+
+    :ok
+  end
+
+  defp needs_profile?(%{"seed" => true}), do: false
+
+  defp needs_profile?(node) do
+    topics = node["topics"] || []
+
+    topics == [] or not AmicCrawl.ContentSummary.summary_fresh?(node["id"])
+  rescue
+    _ -> false
   end
 
   defp stats(graph) do

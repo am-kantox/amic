@@ -383,6 +383,7 @@ defmodule AmicCrawl.Crawler do
               extra_topics =
                 case AmicCrawl.ContentSummary.maybe_summarise(actor_id, posts, store: ctx.store) do
                   {:ok, %{topics: llm_topics}} -> llm_topics
+                  {:cached, %{topics: llm_topics}} -> llm_topics
                   _ -> []
                 end
 

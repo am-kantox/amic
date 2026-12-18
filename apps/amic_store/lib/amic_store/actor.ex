@@ -25,6 +25,7 @@ defmodule AmicStore.Actor do
     field(:indexed_at, :utc_datetime)
     field(:content_summary, :string)
     field(:summary_updated_at, :utc_datetime)
+    field(:summary_langs, :map)
 
     has_many(:outgoing_follows, AmicStore.Follow, foreign_key: :follower_id)
     has_many(:incoming_follows, AmicStore.Follow, foreign_key: :followee_id)
@@ -42,7 +43,8 @@ defmodule AmicStore.Actor do
     :active,
     :indexed_at,
     :content_summary,
-    :summary_updated_at
+    :summary_updated_at,
+    :summary_langs
   ]
 
   @doc "Changeset for inserting or updating an actor."
