@@ -38,6 +38,7 @@ defmodule AmicApi.Web.Page do
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b0d10">
     <title>Amic — federated subscription suggestions</title>
+    #{AmicApi.Web.Meta.tags("Amic — federated subscription suggestions", "/")}
     <link rel="icon" href="/favicon.ico" sizes="any">
     <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
     <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">

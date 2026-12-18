@@ -49,6 +49,8 @@ defmodule AmicApi.Router do
       logo-64.png
       logo-128.png
       logo-256.png
+      og-card.png
+      og-square.png
       site.webmanifest
     ),
     headers: %{"cache-control" => "public, max-age=86400"}

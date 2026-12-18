@@ -146,7 +146,17 @@ defmodule AmicApi.Web.Pages do
     """
   end
 
-  defp shell(title, active_nav, body_html, script_js, main_class \\ "") do
+  defp shell(title, active_nav, body_html, script_js, main_class, meta_opts) do
+    path = Keyword.get(meta_opts, :path, "/")
+    meta_description = Keyword.get(meta_opts, :description)
+
+    meta_tags =
+      AmicApi.Web.Meta.tags(
+        title,
+        path,
+        if(meta_description, do: [description: meta_description], else: [])
+      )
+
     """
     <!DOCTYPE html>
     <html lang="en">
@@ -155,6 +165,7 @@ defmodule AmicApi.Web.Pages do
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0b0d10">
     <title>#{escape_html(title)} — Amic</title>
+    #{meta_tags}
     <link rel="icon" href="/favicon.ico" sizes="any">
     <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
     <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
@@ -342,7 +353,11 @@ defmodule AmicApi.Web.Pages do
     })();
     """
 
-    shell("Sign in", :login, body, js, "narrow")
+    shell("Sign in", :login, body, js, "narrow",
+      path: "/login",
+      description:
+        "Sign in to Amic with your Fediverse account, or with a local account on this node."
+    )
   end
 
   @spec register_html() :: String.t()
@@ -416,7 +431,11 @@ defmodule AmicApi.Web.Pages do
     })();
     """
 
-    shell("Register", :register, body, js, "narrow")
+    shell("Register", :register, body, js, "narrow",
+      path: "/register",
+      description:
+        "Register an account on this Amic node and get a Fediverse handle at this host."
+    )
   end
 
   @spec account_html() :: String.t()
@@ -665,7 +684,11 @@ defmodule AmicApi.Web.Pages do
     })();
     """
 
-    shell("Account", :account, body, js)
+    shell("Account", :account, body, js, "",
+      path: "/account",
+      description:
+        "Your Amic Fediverse identity, graph history, bookmarks, and federation settings."
+    )
   end
 
   @spec admin_html() :: String.t()
@@ -866,7 +889,10 @@ defmodule AmicApi.Web.Pages do
     })();
     """
 
-    shell("Admin", :admin, body, js)
+    shell("Admin", :admin, body, js, "",
+      path: "/admin",
+      description: "Amic instance administration: registrations, invite codes, and crawl seeds."
+    )
   end
 
   @spec profile_html(AmicStore.LocalUser.t(), keyword()) :: String.t()
@@ -911,11 +937,27 @@ defmodule AmicApi.Web.Pages do
     </section>
     """
 
-    shell(handle, :none, body, "")
+    shell(handle, :none, body, "", "",
+      path: "/users/#{user.username}",
+      description: profile_description(user, handle, followers, following)
+    )
   end
 
   defp nav_class(active, active), do: "active"
   defp nav_class(_active, _target), do: ""
+
+  # A profile's own bio is the most useful description a card can carry, so it
+  # wins when present. Without one, fall back to the counts, which at least say
+  # something true about the account rather than repeating the site tagline.
+  defp profile_description(user, handle, followers, following) do
+    case user.bio do
+      <<_::utf8, _::binary>> = bio ->
+        bio
+
+      _ ->
+        "#{handle} on Amic — #{followers} followers, #{following} following."
+    end
+  end
 
   defp escape_html(str) do
     str
