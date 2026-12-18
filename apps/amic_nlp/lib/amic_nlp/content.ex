@@ -27,7 +27,7 @@ defmodule AmicNlp.Content do
   @min_term_length 4
   @half_life_days 30.0
 
-  @extra_stopwords MapSet.new(~w(
+  @extra_stopwords MapSet.new(~W(
     about after again also always another around away back because been before being
     better between both came come could didn does doing done down each else enough
     even ever every everyone everything feel find first from getting give goes going
@@ -174,7 +174,7 @@ defmodule AmicNlp.Content do
 
   # Prefer the language already persisted on the post (computed at crawl time
   # from the full text); only detect when it is missing.
-  defp post_lang(%{langs: [lang | _]}) when is_binary(lang) and lang != "", do: lang
+  defp post_lang(%{langs: [<<_::utf8, _::binary>> = lang | _]}), do: lang
 
   defp post_lang(post) do
     case Language.detect(post_text(post)) do
@@ -319,15 +319,16 @@ defmodule AmicNlp.Content do
 
     filtered =
       weights
-      |> Enum.filter(fn {term, _w} ->
-        MapSet.member?(curated, term) or
-          MapSet.member?(extra_set, term) or
-          String.starts_with?(term, "#") or
-          Map.get(doc_freqs, term, 0) >= min_doc_freq
-      end)
-      |> Enum.map(fn {term, w} ->
-        idf = idf_weight(term, curated, extra_set, corpus_df, corpus_size)
-        {term, :math.log(1.0 + w) * idf}
+      |> Enum.flat_map(fn {term, w} ->
+        if MapSet.member?(curated, term) or
+             MapSet.member?(extra_set, term) or
+             String.starts_with?(term, "#") or
+             Map.get(doc_freqs, term, 0) >= min_doc_freq do
+          idf = idf_weight(term, curated, extra_set, corpus_df, corpus_size)
+          [{term, :math.log(1.0 + w) * idf}]
+        else
+          []
+        end
       end)
       |> Enum.reject(fn {_term, w} -> w <= 0.0 end)
       |> Enum.sort_by(fn {term, w} -> {-w, term} end)
@@ -361,7 +362,7 @@ defmodule AmicNlp.Content do
     |> Enum.frequencies()
     |> Enum.sort_by(fn {term, count} -> {-count, term} end)
     |> Enum.take(limit)
-    |> Enum.map(&elem(&1, 0))
+    |> Enum.map(fn {term, _count} -> term end)
   end
 
   defp valid_term?(term, curated, stopwords) when is_binary(term) do
@@ -382,21 +383,19 @@ defmodule AmicNlp.Content do
 
   defp valid_term?(_, _, _), do: false
 
-  defp idf_weight(term, curated, extra_set, corpus_df, corpus_size)
-       when corpus_size >= 10 and is_map(corpus_df) do
-    cond do
-      MapSet.member?(curated, term) or MapSet.member?(extra_set, term) ->
-        1.0
+  defp idf_weight(term, curated, extra_set, %{} = corpus_df, corpus_size)
+       when corpus_size >= 10 do
+    if MapSet.member?(curated, term) or MapSet.member?(extra_set, term) do
+      1.0
+    else
+      df = Map.get(corpus_df, term, 0)
 
-      true ->
-        df = Map.get(corpus_df, term, 0)
-
-        if df / corpus_size > 0.35 do
-          # Generic word shared by >35% of actors: heavily suppress.
-          0.15
-        else
-          :math.log((corpus_size + 1) / (df + 1)) + 0.5
-        end
+      if df / corpus_size > 0.35 do
+        # Generic word shared by >35% of actors: heavily suppress.
+        0.15
+      else
+        :math.log((corpus_size + 1) / (df + 1)) + 0.5
+      end
     end
   end
 

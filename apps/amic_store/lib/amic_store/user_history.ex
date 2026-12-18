@@ -8,7 +8,7 @@ defmodule AmicStore.UserHistory do
 
   @type t :: %__MODULE__{}
 
-  @kinds ~w(search graph bookmark dismiss)
+  @kinds ~W(search graph bookmark dismiss)
 
   schema "user_history" do
     field(:kind, :string)

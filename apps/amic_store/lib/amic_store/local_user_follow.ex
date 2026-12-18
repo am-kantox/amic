@@ -22,8 +22,8 @@ defmodule AmicStore.LocalUserFollow do
     follow
     |> cast(attrs, [:user_id, :direction, :remote_ap_id, :state, :activity_id])
     |> validate_required([:user_id, :direction, :remote_ap_id, :state])
-    |> validate_inclusion(:direction, ~w(follower following))
-    |> validate_inclusion(:state, ~w(pending accepted))
+    |> validate_inclusion(:direction, ~W(follower following))
+    |> validate_inclusion(:state, ~W(pending accepted))
     |> unique_constraint([:user_id, :direction, :remote_ap_id])
   end
 end

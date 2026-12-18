@@ -100,9 +100,7 @@ defmodule AmicCore.ExplainTest do
     end
 
     test "opted_out wins over already_followed" do
-      g =
-        graph()
-        |> Graph.add_edge(@seed, "https://b.example/opted_out", :social)
+      g = Graph.add_edge(graph(), @seed, "https://b.example/opted_out", :social)
 
       assert Explain.why_not(g, @seed, "https://b.example/opted_out").reason == :opted_out
     end

@@ -31,16 +31,16 @@ defmodule AmicNlp.Language do
   # Function words, chosen for high frequency and low cross-language overlap.
   @stopwords %{
     "en" =>
-      ~w(the and of to in is that it for you with this but be have are was not on his her they),
+      ~W(the and of to in is that it for you with this but be have are was not on his her they),
     "ca" =>
-      ~w(el la els les i de que en un una és amb per no es al del dels aquest aquesta també),
-    "es" => ~w(el la los las y de que en un una es con por no se al del más pero como muy),
-    "fr" => ~w(le la les et de que en un une est avec pour pas dans ce qui sur au des du),
-    "de" => ~w(der die das und ist nicht mit ein eine zu den von sich auf für wird sind),
-    "it" => ~w(il lo la gli le e di che in un una è con per non si al del più come),
-    "pt" => ~w(o a os as e de que em um uma é com por não se do da dos das mais como),
+      ~W(el la els les i de que en un una és amb per no es al del dels aquest aquesta també),
+    "es" => ~W(el la los las y de que en un una es con por no se al del más pero como muy),
+    "fr" => ~W(le la les et de que en un une est avec pour pas dans ce qui sur au des du),
+    "de" => ~W(der die das und ist nicht mit ein eine zu den von sich auf für wird sind),
+    "it" => ~W(il lo la gli le e di che in un una è con per non si al del più come),
+    "pt" => ~W(o a os as e de que em um uma é com por não se do da dos das mais como),
     "ru" =>
-      ~w(и в не на я что он с как а то все она так его но да ты к у же вы за бы по только её мне было вот от меня ещё нет о из ему теперь когда даже ну ли если уже или ни быть был него до вас опять уж вам ведь там потом себя ничего ей может они тут где есть надо ней для мы тебя их чем была сам чтоб без чего раз тоже себе под будет тогда кто этот того потому этого какой здесь этом один почти мой тем чтобы сейчас были куда зачем всех никогда можно при после над больше тот через эти нас про всего них много эту моя хорошо свою этой перед иногда лучше чуть том нельзя такой им более всегда конечно всю между)
+      ~W(и в не на я что он с как а то все она так его но да ты к у же вы за бы по только её мне было вот от меня ещё нет о из ему теперь когда даже ну ли если уже или ни быть был него до вас опять уж вам ведь там потом себя ничего ей может они тут где есть надо ней для мы тебя их чем была сам чтоб без чего раз тоже себе под будет тогда кто этот того потому этого какой здесь этом один почти мой тем чтобы сейчас были куда зачем всех никогда можно при после над больше тот через эти нас про всего них много эту моя хорошо свою этой перед иногда лучше чуть том нельзя такой им более всегда конечно всю между)
   }
 
   @default_threshold 0.15

@@ -20,8 +20,8 @@ defmodule AmicCore.Synthetic do
 
   alias AmicCore.Graph
 
-  @topics ~w(rust elixir fediverse lisp music cooking photography math)
-  @langs ~w(en ca es fr de)
+  @topics ~W(rust elixir fediverse lisp music cooking photography math)
+  @langs ~W(en ca es fr de)
 
   @doc """
   Build a synthetic graph.
@@ -49,8 +49,7 @@ defmodule AmicCore.Synthetic do
     hub_ids = Enum.take(ids, hubs)
 
     graph =
-      ids
-      |> Enum.reduce(Graph.new(), fn id, acc ->
+      Enum.reduce(ids, Graph.new(), fn id, acc ->
         Graph.put_actor(acc, %Graph.Actor{
           id: id,
           host: "instance#{rem(index_of(id), 4)}.example",

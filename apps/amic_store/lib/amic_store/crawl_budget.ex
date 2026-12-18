@@ -34,7 +34,9 @@ defmodule AmicStore.CrawlBudget do
   `{:error, {:budget_exhausted, used, limit}}`.
   """
   @spec consume(String.t(), keyword()) ::
-          :ok | {:error, {:budget_exhausted, non_neg_integer(), non_neg_integer()}}
+          :ok
+          | {:error, {:budget_exhausted, non_neg_integer(), non_neg_integer()}}
+          | {:error, {:budget_unavailable, term()}}
   def consume(host, opts \\ []) when is_binary(host) do
     # The per-host override must be resolved here, not inside the default: a
     # caller that passes no :limit still expects the host's own allowance.
@@ -76,7 +78,7 @@ defmodule AmicStore.CrawlBudget do
   @doc """
   The daily limit for a host. Hosts may have individual overrides.
   """
-  @spec daily_limit(String.t()) :: non_neg_integer()
+  @spec daily_limit(String.t() | nil) :: non_neg_integer()
   def daily_limit(host \\ nil) do
     overrides = Application.get_env(:amic_crawl, :host_daily_limits, %{})
     default = Application.get_env(:amic_crawl, :default_daily_limit, @default_daily_limit)
@@ -144,25 +146,27 @@ defmodule AmicStore.CrawlBudget do
   def report(opts \\ []) do
     day = Keyword.get_lazy(opts, :day, &today/0)
 
-    Repo.all(
-      from(b in CrawlBudgetEntry,
-        where: b.day == ^day,
-        order_by: [desc: b.count],
-        select: %{host: b.host, count: b.count}
-      )
-    )
-    |> Enum.map(fn %{host: host, count: count} ->
-      limit = Keyword.get_lazy(opts, :limit, fn -> daily_limit(host) end)
+    Enum.map(
+      Repo.all(
+        from(b in CrawlBudgetEntry,
+          where: b.day == ^day,
+          order_by: [desc: b.count],
+          select: %{host: b.host, count: b.count}
+        )
+      ),
+      fn %{host: host, count: count} ->
+        limit = Keyword.get_lazy(opts, :limit, fn -> daily_limit(host) end)
 
-      %{
-        host: host,
-        used: count,
-        limit: limit,
-        remaining: max(limit - count, 0),
-        exhausted: count >= limit,
-        fraction: if(limit > 0, do: min(count / limit, 1.0), else: 1.0)
-      }
-    end)
+        %{
+          host: host,
+          used: count,
+          limit: limit,
+          remaining: max(limit - count, 0),
+          exhausted: count >= limit,
+          fraction: if(limit > 0, do: min(count / limit, 1.0), else: 1.0)
+        }
+      end
+    )
   end
 
   @doc """
@@ -193,7 +197,7 @@ defmodule AmicStore.CrawlBudget do
   # Single-statement atomic conditional upsert: increments only when
   # `count < limit`, so concurrent callers can never race past the daily cap.
   defp atomic_consume(host, day, limit) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    now = DateTime.truncate(DateTime.utc_now(), :second)
 
     sql = """
     INSERT INTO crawl_budgets (host, day, count, inserted_at, updated_at)

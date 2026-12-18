@@ -37,7 +37,7 @@ defmodule AmicStore.InstanceHealthTest do
   end
 
   defp insert_budget(host, count) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    now = DateTime.truncate(DateTime.utc_now(), :second)
 
     {:ok, _} =
       Repo.insert(%CrawlBudgetEntry{
@@ -125,7 +125,7 @@ defmodule AmicStore.InstanceHealthTest do
       for _ <- 1..5, do: insert_actor("good.example", %{active: true, updated_at: @now})
       for _ <- 1..5, do: insert_actor("bad.example", %{active: false, updated_at: @now})
 
-      hosts = InstanceHealth.report(now: @now) |> Enum.map(& &1.host)
+      hosts = Enum.map(InstanceHealth.report(now: @now), & &1.host)
       assert hosts == ["bad.example", "good.example"]
     end
 

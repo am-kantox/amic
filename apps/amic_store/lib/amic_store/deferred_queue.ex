@@ -41,7 +41,7 @@ defmodule AmicStore.DeferredQueue do
   def push(url, seed, opts \\ []) when is_binary(url) and is_binary(seed) do
     depth = Keyword.get(opts, :depth, 0)
     reason = Keyword.get(opts, :reason, "rate_limited")
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    now = DateTime.truncate(DateTime.utc_now(), :second)
     first_next = DateTime.add(now, @default_backoff_seconds, :second)
 
     sql = """

@@ -37,12 +37,17 @@ defmodule AmicStore.InviteCode do
     |> unique_constraint(:code)
   end
 
-  def active?(%__MODULE__{revoked_at: revoked}) when not is_nil(revoked), do: false
-
-  def active?(%__MODULE__{uses_count: used, max_uses: max, expires_at: expires_at}) do
+  def active?(%__MODULE__{
+        revoked_at: nil,
+        uses_count: used,
+        max_uses: max,
+        expires_at: expires_at
+      }) do
     not_expired =
       is_nil(expires_at) or DateTime.compare(expires_at, DateTime.utc_now()) == :gt
 
     used < max and not_expired
   end
+
+  def active?(%__MODULE__{}), do: false
 end

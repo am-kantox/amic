@@ -52,7 +52,7 @@ defmodule AmicNlp.ContentTest do
       posts = [
         %{
           text:
-            ~s(<p><span class="h-card"><a class="u-url mention">@<span>dmitry84</span></a></span> Shipping a new Rust compiler pass https://rust-lang.org</p>)
+            ~S(<p><span class="h-card"><a class="u-url mention">@<span>dmitry84</span></a></span> Shipping a new Rust compiler pass https://rust-lang.org</p>)
         },
         %{text: "Short"}
       ]
@@ -77,17 +77,18 @@ defmodule AmicNlp.ContentTest do
 
       groups = Content.clean_excerpt_by_lang(posts)
 
-      assert Map.keys(groups) |> Enum.sort() == ["en", "ru"]
+      assert Enum.sort(Map.keys(groups)) == ["en", "ru"]
       assert groups["en"] =~ "Deploying Elixir services on Linux"
       assert groups["ru"] =~ "Разворачиваю сервисы"
     end
 
     test "drops language groups below the minimum post count" do
-      posts =
+      en_posts =
         for i <- 1..4 do
           %{text: "Deploying Elixir services on Linux today, part #{i}.", langs: ["en"]}
-        end ++
-          [%{text: "Un seul post en français sur Elixir et Linux.", langs: ["fr"]}]
+        end
+
+      posts = [%{text: "Un seul post en français sur Elixir et Linux.", langs: ["fr"]} | en_posts]
 
       groups = Content.clean_excerpt_by_lang(posts)
 

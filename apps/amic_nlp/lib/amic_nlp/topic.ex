@@ -33,107 +33,107 @@ defmodule AmicNlp.Topic do
 
   # topic => terms that indicate it. Terms are matched after tokenisation.
   @lexicon %{
-    "rust" => ~w(rust cargo crates borrow rustlang раст),
-    "elixir" => ~w(elixir ecto phoenix beam otp erlang genserver эликсир эрланг),
-    "fediverse" => ~w(
+    "rust" => ~W(rust cargo crates borrow rustlang раст),
+    "elixir" => ~W(elixir ecto phoenix beam otp erlang genserver эликсир эрланг),
+    "fediverse" => ~W(
       fediverse mastodon activitypub pleroma misskey fedi instance bluesky lemmy peertube pixelfed
       федиверс мастодон инстанс
     ),
-    "lisp" => ~w(lisp scheme clojure racket sexp emacs лисп),
-    "software" => ~w(
+    "lisp" => ~W(lisp scheme clojure racket sexp emacs лисп),
+    "software" => ~W(
       programming coding compiler compilers git github gitlab python javascript typescript golang
       backend frontend devops kubernetes docker postgres sql database api microservices
       программирование разработка разработчик компилятор бэкенд фронтенд девопс кубернетес докер
     ),
-    "linux" => ~w(
+    "linux" => ~W(
       linux kernel archlinux debian ubuntu nixos fedora bsd unix gnome kde systemd foss opensource
       линукс опенсорс дебиан убунту
     ),
-    "ai" => ~w(
+    "ai" => ~W(
       llm llms openai deepseek claude gemini chatgpt neural transformer machinelearning
       нейросеть нейросети промпт
     ),
-    "infosec" => ~w(
+    "infosec" => ~W(
       infosec cybersecurity vulnerability exploit malware pentest cve firewall
       кибербезопасность уязвимость эксплойт
     ),
-    "hardware" => ~w(
+    "hardware" => ~W(
       hardware electronics arduino raspberry esp32 cpu gpu keyboard thinkpad synth
       электроника процессор видеокарта клавиатура паяльник
     ),
-    "music" => ~w(
+    "music" => ~W(
       music album band guitar song concert listening spotify vinyl jazz metal synthwave
       музыка альбом песня концерт гитара винил джаз
     ),
-    "cooking" => ~w(
+    "cooking" => ~W(
       cooking recipe kitchen bake bread pasta food dinner coffee tea wine
       готовка рецепт кухня еда кофе выпечка ужин
     ),
-    "photography" => ~w(
+    "photography" => ~W(
       photography camera lens aperture photo shot iso fujifilm leica analog
       фотография камера объектив снимок плёнка пленка
     ),
-    "math" => ~w(
+    "math" => ~W(
       math mathematics theorem proof lemma algebra topology calculus
       математика теорема алгебра топология геометрия
     ),
-    "politics" => ~w(
+    "politics" => ~W(
       politics election vote policy government parliament democracy geopolitics
       политика выборы правительство государство власть санкции
     ),
-    "history" => ~w(
+    "history" => ~W(
       history historical archive medieval empire century archaeology museum
       история исторический архив музей археология
     ),
-    "climate" => ~w(
+    "climate" => ~W(
       climate carbon emissions warming renewable solar ecology wildlife
       климат экология энергетика потепление
     ),
-    "privacy" => ~w(
+    "privacy" => ~W(
       privacy encryption surveillance gdpr tracker security vpn
       приватность шифрование безопасность
     ),
-    "accessibility" => ~w(accessibility a11y screenreader wcag alttext доступность),
-    "gaming" => ~w(
+    "accessibility" => ~W(accessibility a11y screenreader wcag alttext доступность),
+    "gaming" => ~W(
       gaming game games steam console rpg speedrun nintendo playstation tabletop
       игры гейминг стим консоль настолки
     ),
-    "books" => ~w(
+    "books" => ~W(
       book books novel reading author fiction library poetry literature
       книга книги роман чтение литература библиотека стихи
     ),
-    "movies" => ~w(
+    "movies" => ~W(
       movie movies cinema film director series anime theater
       кино фильм фильмы сериал сериалы режиссёр режиссер аниме
     ),
-    "science" => ~w(
+    "science" => ~W(
       science research paper study experiment physics biology chemistry genetics neuroscience
       наука физика биология химия исследование учёные ученые
     ),
-    "space" => ~w(
+    "space" => ~W(
       space astronomy telescope galaxy rocket nasa esa cosmos cosmology orbit
       космос астрономия телескоп ракета орбита галактика
     ),
-    "art" => ~w(
+    "art" => ~W(
       art drawing painting sketch illustration design typography architecture
       искусство рисунок живопись дизайн иллюстрация архитектура
     ),
-    "travel" => ~w(
+    "travel" => ~W(
       travel trip flight train hiking mountains bicycle cycling
       путешествие путешествия поезд горы поход велосипед
     ),
-    "economics" => ~w(
+    "economics" => ~W(
       economics economy finance market inflation startup business investing
       экономика финансы рынок бизнес стартап инвестиции инфляция
     ),
-    "linguistics" => ~w(
+    "linguistics" => ~W(
       linguistics language grammar translation etymology dialect
       лингвистика грамматика этимология перевод
     )
   }
 
   # Terms too common to signal a topic on their own.
-  @stoplist ~w(the and for with this that from have been will your about)
+  @stoplist ~W(the and for with this that from have been will your about)
 
   @doc """
   Extract a normalised topic vector from `text`.
@@ -177,7 +177,7 @@ defmodule AmicNlp.Topic do
   Returns `0.0` if either vector is empty.
   """
   @spec similarity(vector(), vector()) :: float()
-  def similarity(a, b) when is_map(a) and is_map(b) do
+  def similarity(%{} = a, %{} = b) do
     dot = Enum.reduce(a, 0.0, fn {topic, w}, acc -> acc + w * Map.get(b, topic, 0.0) end)
     na = :math.sqrt(Enum.reduce(a, 0.0, fn {_t, w}, acc -> acc + w * w end))
     nb = :math.sqrt(Enum.reduce(b, 0.0, fn {_t, w}, acc -> acc + w * w end))

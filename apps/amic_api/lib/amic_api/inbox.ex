@@ -177,7 +177,7 @@ defmodule AmicApi.Inbox do
   defp maybe_deliver_accept(_signer, _follow, _opts), do: :ok
 
   defp unique_id do
-    :crypto.strong_rand_bytes(12) |> Base.url_encode64(padding: false)
+    Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
   end
 
   defp deliver(_signer, _collection, deliver: :skip), do: :ok
@@ -197,7 +197,7 @@ defmodule AmicApi.Inbox do
   @spec parse(binary()) :: {:ok, map()} | {:error, term()}
   def parse(body) when is_binary(body) do
     case Jason.decode(body) do
-      {:ok, decoded} when is_map(decoded) -> {:ok, decoded}
+      {:ok, %{} = decoded} -> {:ok, decoded}
       {:ok, _} -> {:error, :malformed_activity}
       {:error, _} -> {:error, :invalid_json}
     end

@@ -38,7 +38,7 @@ defmodule AmicApi.Router do
   plug(Plug.Static,
     at: "/static",
     from: {:amic_api, "priv/static"},
-    only: ~w(
+    only: ~W(
       favicon.ico
       favicon-16x16.png
       favicon-32x32.png
@@ -93,6 +93,14 @@ defmodule AmicApi.Router do
     Plug.Conn.put_resp_content_type(conn, "application/activity+json")
   end
 
+  defp db_ready? do
+    match?({:ok, _}, Ecto.Adapters.SQL.query(AmicStore.Repo, "SELECT 1", [], timeout: 2_000))
+  rescue
+    _ -> false
+  catch
+    :exit, _ -> false
+  end
+
   get "/health" do
     send_json(conn, 200, %{"status" => "ok", "service" => "amic"})
   end
@@ -110,16 +118,7 @@ defmodule AmicApi.Router do
   end
 
   get "/ready" do
-    ready =
-      try do
-        match?({:ok, _}, Ecto.Adapters.SQL.query(AmicStore.Repo, "SELECT 1", [], timeout: 2_000))
-      rescue
-        _ -> false
-      catch
-        :exit, _ -> false
-      end
-
-    if ready do
+    if db_ready?() do
       send_json(conn, 200, %{"status" => "ok", "service" => "amic"})
     else
       send_json(conn, 503, %{"status" => "unavailable", "service" => "amic"})
@@ -452,7 +451,7 @@ defmodule AmicApi.Router do
     rows = AmicStore.CrawlBudget.report()
 
     send_json(conn, 200, %{
-      "day" => AmicStore.CrawlBudget.today() |> Date.to_iso8601(),
+      "day" => Date.to_iso8601(AmicStore.CrawlBudget.today()),
       "hosts" => Enum.map(rows, &budget_row/1)
     })
   end
@@ -619,9 +618,7 @@ defmodule AmicApi.Router do
   get "/v1/summary" do
     {:ok, summary} =
       GraphCache.fetch({:summary, aggregator_id()}, fn ->
-        {:ok,
-         AmicApi.Peer.ours(aggregator: aggregator_id())
-         |> AmicCore.Summary.to_map()}
+        {:ok, AmicCore.Summary.to_map(AmicApi.Peer.ours(aggregator: aggregator_id()))}
       end)
 
     conn
@@ -767,8 +764,10 @@ defmodule AmicApi.Router do
       raw = decoded["actor"] || decoded["url"] || ""
 
       crawl_opts =
-        [enabled: true, unique_seconds: 300]
-        |> Keyword.merge(Application.get_env(:amic_api, :crawl_request_opts, []))
+        Keyword.merge(
+          [enabled: true, unique_seconds: 300],
+          Application.get_env(:amic_api, :crawl_request_opts, [])
+        )
 
       case AutoCrawl.maybe_enqueue(raw, crawl_opts) do
         {:queued, actor} ->
@@ -968,20 +967,19 @@ defmodule AmicApi.Router do
 
   # --- helpers --------------------------------------------------------------
 
-  defp fetch_actor(%{"actor" => actor}) when is_binary(actor) and actor != "", do: {:ok, actor}
+  defp fetch_actor(%{"actor" => <<_::utf8, _::binary>> = actor}), do: {:ok, actor}
   defp fetch_actor(_), do: {:error, :missing_actor}
 
   defp decode(body) do
     case Jason.decode(body) do
-      {:ok, decoded} when is_map(decoded) -> {:ok, decoded}
+      {:ok, %{} = decoded} -> {:ok, decoded}
       {:ok, _} -> {:error, :invalid_json}
       {:error, _} -> {:error, :invalid_json}
     end
   end
 
   defp send_json(conn, status, body) do
-    conn
-    |> Plug.Conn.send_resp(status, Jason.encode!(body))
+    Plug.Conn.send_resp(conn, status, Jason.encode!(body))
   end
 
   defp send_error(conn, status, code, message) do
@@ -1010,26 +1008,28 @@ defmodule AmicApi.Router do
   def actor_document do
     id = aggregator_id()
 
-    %{
-      "@context" => [
-        "https://www.w3.org/ns/activitystreams",
-        "https://w3id.org/security/v1",
-        "https://w3id.org/fep/7e9f"
-      ],
-      "id" => id,
-      "type" => ["Service", "amic:Aggregator"],
-      "preferredUsername" => "amic",
-      "name" => "Amic",
-      "summary" => "<p>Federated subscription suggestions.</p>",
-      "inbox" => id <> "/inbox",
-      "outbox" => id <> "/outbox",
-      "followers" => id <> "/followers",
-      "amic:queryEndpoint" => base_origin(id) <> "/v1/suggestions",
-      "amic:supportedLanguages" => AmicNlp.Language.languages(),
-      "amic:supportedSubjects" => AmicNlp.Topic.topics(),
-      "amic:vocabularyRevision" => 1
-    }
-    |> put_public_key(id)
+    put_public_key(
+      %{
+        "@context" => [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/fep/7e9f"
+        ],
+        "id" => id,
+        "type" => ["Service", "amic:Aggregator"],
+        "preferredUsername" => "amic",
+        "name" => "Amic",
+        "summary" => "<p>Federated subscription suggestions.</p>",
+        "inbox" => id <> "/inbox",
+        "outbox" => id <> "/outbox",
+        "followers" => id <> "/followers",
+        "amic:queryEndpoint" => base_origin(id) <> "/v1/suggestions",
+        "amic:supportedLanguages" => AmicNlp.Language.languages(),
+        "amic:supportedSubjects" => AmicNlp.Topic.topics(),
+        "amic:vocabularyRevision" => 1
+      },
+      id
+    )
   end
 
   defp base_origin(id) do

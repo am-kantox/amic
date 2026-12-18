@@ -65,8 +65,9 @@ defmodule AmicCore.Bridge do
       {actor, centrality, overlap(graph, seed_follows, actor)}
     end)
     |> Enum.reject(fn {actor, _c, _o} -> actor == seed or MapSet.member?(seed_follows, actor) end)
-    |> Enum.filter(fn {actor, _c, _o} -> Graph.suggestable?(graph, actor) end)
-    |> Enum.filter(fn {actor, _c, _o} -> lang_match?(graph, actor, langs) end)
+    |> Enum.filter(fn {actor, _c, _o} ->
+      Graph.suggestable?(graph, actor) and lang_match?(graph, actor, langs)
+    end)
     |> Enum.reject(fn {_actor, _c, overlap} -> overlap > max_overlap end)
     |> Enum.map(fn {actor, centrality, overlap} ->
       score = centrality * (1.0 - overlap)
@@ -104,27 +105,30 @@ defmodule AmicCore.Bridge do
   end
 
   defp explain(centrality, overlap, graph, actor) do
-    base =
+    reasons =
       if centrality > 0.5 do
         ["connects otherwise separate parts of the network"]
       else
         ["spans communities you are not in"]
       end
 
-    base =
+    reasons =
       if overlap < 0.2 do
-        base ++ ["you share almost no subscriptions with them"]
+        ["you share almost no subscriptions with them" | reasons]
       else
-        base
+        reasons
       end
 
-    case Map.get(graph.actors, actor) do
-      %Graph.Actor{topics: topics} when map_size(topics) > 0 ->
-        base ++ ["posts about " <> (topics |> Map.keys() |> Enum.sort() |> Enum.join(", "))]
+    reasons =
+      case Map.get(graph.actors, actor) do
+        %Graph.Actor{topics: topics} when map_size(topics) > 0 ->
+          ["posts about " <> (topics |> Map.keys() |> Enum.sort() |> Enum.join(", ")) | reasons]
 
-      _ ->
-        base
-    end
+        _ ->
+          reasons
+      end
+
+    Enum.reverse(reasons)
   end
 
   @doc """
@@ -139,12 +143,16 @@ defmodule AmicCore.Bridge do
     max_overlap = Keyword.get(opts, :max_overlap, 0.5)
     seed_follows = MapSet.new(Graph.out_neighbours(graph, seed, :social))
 
-    centrality
-    |> Enum.reject(fn {actor, _} -> actor == seed or MapSet.member?(seed_follows, actor) end)
-    |> Enum.filter(fn {actor, _} -> Graph.suggestable?(graph, actor) end)
-    |> Enum.map(fn {actor, c} -> {actor, c, overlap(graph, seed_follows, actor)} end)
-    |> Enum.reject(fn {_actor, _c, o} -> o > max_overlap end)
-    |> Enum.map(fn {actor, c, o} -> {actor, c * (1.0 - o)} end)
-    |> Enum.sort_by(fn {actor, s} -> {-s, actor} end)
+    scored =
+      for {actor, c} <- centrality,
+          actor != seed,
+          not MapSet.member?(seed_follows, actor),
+          Graph.suggestable?(graph, actor),
+          o = overlap(graph, seed_follows, actor),
+          o <= max_overlap do
+        {actor, c * (1.0 - o)}
+      end
+
+    Enum.sort_by(scored, fn {actor, s} -> {-s, actor} end)
   end
 end

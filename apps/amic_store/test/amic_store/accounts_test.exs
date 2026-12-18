@@ -8,7 +8,9 @@ defmodule AmicStore.AccountsTest do
   end
 
   describe "registration with and without invite codes" do
-    test "without invite code, user is pending until approved by admin", %{keypair: kp} do
+    test "without invite code, user is pending until approved by admin", %{
+      keypair: {expected_pem, _} = kp
+    } do
       {:ok, admin} = Accounts.create_admin("operator", "supersecretpass1", keypair: kp)
 
       {:ok, %LocalUser{status: "pending"} = user} =
@@ -33,7 +35,7 @@ defmodule AmicStore.AccountsTest do
       assert authed.id == user.id
 
       assert {:ok, pem} = Accounts.decrypt_private_key(approved)
-      assert pem == elem(kp, 0)
+      assert pem == expected_pem
     end
 
     test "with a valid invite code, user is activated immediately and invite count increments", %{

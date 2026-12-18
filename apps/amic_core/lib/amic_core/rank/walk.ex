@@ -121,9 +121,11 @@ defmodule AmicCore.Rank.Walk do
 
     scores
     |> Enum.reject(fn {actor, _score} -> MapSet.member?(excluded, actor) end)
-    |> Enum.filter(fn {actor, _score} -> Graph.suggestable?(graph, actor) end)
-    |> Enum.filter(fn {actor, _score} -> lang_match?(graph, actor, langs) end)
-    |> Enum.filter(fn {actor, _score} -> subject_match?(graph, actor, subjects) end)
+    |> Enum.filter(fn {actor, _score} ->
+      Graph.suggestable?(graph, actor) and
+        lang_match?(graph, actor, langs) and
+        subject_match?(graph, actor, subjects)
+    end)
     |> Enum.sort_by(fn {actor, score} -> {-score, actor} end)
     |> Enum.take(limit)
   end
@@ -210,10 +212,12 @@ defmodule AmicCore.Rank.Walk do
       |> Map.new(fn {actor, mass} -> {actor, damping * mass} end)
 
     # Restart term: the seeder is re-injected on every iteration.
-    Enum.reduce(seed_vector, propagated, fn {actor, w}, acc ->
-      Map.update(acc, actor, restart * w, &(&1 + restart * w))
-    end)
-    |> prune(prune_threshold())
+    next =
+      Enum.reduce(seed_vector, propagated, fn {actor, w}, acc ->
+        Map.update(acc, actor, restart * w, &(&1 + restart * w))
+      end)
+
+    prune(next, prune_threshold())
   end
 
   # Drop negligible mass.

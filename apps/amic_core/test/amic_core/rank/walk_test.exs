@@ -66,18 +66,14 @@ defmodule AmicCore.Rank.WalkTest do
     end
 
     test "excludes opted-out actors" do
-      graph =
-        chain()
-        |> Graph.put_actor(id: "b", opted_out: true)
+      graph = Graph.put_actor(chain(), id: "b", opted_out: true)
 
       {:ok, results} = Walk.rank(graph, "a")
       refute Enum.any?(results, fn {actor, _} -> actor == "b" end)
     end
 
     test "excludes non-discoverable actors" do
-      graph =
-        chain()
-        |> Graph.put_actor(id: "b", discoverable: false)
+      graph = Graph.put_actor(chain(), id: "b", discoverable: false)
 
       {:ok, results} = Walk.rank(graph, "a")
       refute Enum.any?(results, fn {actor, _} -> actor == "b" end)

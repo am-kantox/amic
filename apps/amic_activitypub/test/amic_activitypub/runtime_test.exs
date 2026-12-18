@@ -4,7 +4,7 @@ defmodule AmicActivitypub.RuntimeTest do
   alias AmicActivitypub.Signature
 
   @runtime Path.expand("../../../../config/runtime.exs", __DIR__)
-  @variables ~w(AMIC_DB_NAME AMIC_DB_USER AMIC_DB_PASS AMIC_DB_HOST AMIC_DB_PORT
+  @variables ~W(AMIC_DB_NAME AMIC_DB_USER AMIC_DB_PASS AMIC_DB_HOST AMIC_DB_PORT
                 AMIC_ACTOR_ID AMIC_PRIVATE_KEY_PATH AMIC_PORT AMIC_DB_POOL_SIZE)
 
   setup do
@@ -42,15 +42,15 @@ defmodule AmicActivitypub.RuntimeTest do
     config = Config.Reader.read!(@runtime, env: :prod)
     api = Keyword.fetch!(config, :amic_api)
     signing = config |> Keyword.fetch!(:amic_activitypub) |> Keyword.fetch!(:signing)
-    assert api[:public_key_pem] == context.public
-    assert api[:key_id] == signing[:key_id]
-    assert signing[:private_key_path] == context.path
-    assert api[:aggregator_id] <> "#main-key" == signing[:key_id]
-    assert api[:ip] == {127, 0, 0, 1}
+    assert Keyword.get(api, :public_key_pem) == context.public
+    assert Keyword.get(api, :key_id) == Keyword.get(signing, :key_id)
+    assert Keyword.get(signing, :private_key_path) == context.path
+    assert Keyword.get(api, :aggregator_id) <> "#main-key" == Keyword.get(signing, :key_id)
+    assert Keyword.get(api, :ip) == {127, 0, 0, 1}
   end
 
   test "production requires credentials and a signing-key path" do
-    for name <- ~w(AMIC_DB_NAME AMIC_DB_USER AMIC_DB_PASS AMIC_ACTOR_ID AMIC_PRIVATE_KEY_PATH) do
+    for name <- ~W(AMIC_DB_NAME AMIC_DB_USER AMIC_DB_PASS AMIC_ACTOR_ID AMIC_PRIVATE_KEY_PATH) do
       value = System.fetch_env!(name)
       System.delete_env(name)
 

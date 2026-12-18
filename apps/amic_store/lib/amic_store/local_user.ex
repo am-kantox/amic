@@ -8,16 +8,16 @@ defmodule AmicStore.LocalUser do
 
   @type t :: %__MODULE__{}
 
-  @statuses ~w(pending active rejected suspended)
-  @roles ~w(user admin)
-  @reserved_usernames MapSet.new(~w(
+  @statuses ~W(pending active rejected suspended)
+  @roles ~W(user admin)
+  @reserved_usernames ~W(
     amic admin administrator root system support help
     actor actors user users inbox outbox followers following
     health ready v1 api login logout register signup signin
     search graph suggestions bridges reciprocal optout
     about explore home public settings tags oauth nodeinfo
     well-known .well-known
-  ))
+  )
 
   schema "local_users" do
     field(:username, :string)
@@ -54,7 +54,11 @@ defmodule AmicStore.LocalUser do
 
   def valid_statuses, do: @statuses
   def valid_roles, do: @roles
-  def reserved_usernames, do: @reserved_usernames
+  @spec reserved_usernames() :: MapSet.t(String.t())
+  def reserved_usernames, do: MapSet.new(@reserved_usernames)
+
+  @spec reserved_username?(String.t()) :: boolean()
+  def reserved_username?(username), do: username in @reserved_usernames
 
   def registration_changeset(user \\ %__MODULE__{}, attrs) do
     user
@@ -88,7 +92,7 @@ defmodule AmicStore.LocalUser do
     |> validate_not_reserved()
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:role, @roles)
-    |> validate_inclusion(:auth_provider, ~w(local fediverse))
+    |> validate_inclusion(:auth_provider, ~W(local fediverse))
     |> unique_constraint(:username, name: :local_users_lower_username_index)
     |> unique_constraint(:external_ap_id, name: :local_users_external_ap_id_index)
   end
@@ -108,8 +112,7 @@ defmodule AmicStore.LocalUser do
   end
 
   def self_import_changeset(user, attrs) do
-    user
-    |> cast(attrs, [
+    cast(user, attrs, [
       :self_import_enabled,
       :encrypted_oauth_token,
       :last_self_import_at,
@@ -119,7 +122,7 @@ defmodule AmicStore.LocalUser do
 
   defp validate_not_reserved(changeset) do
     validate_change(changeset, :username, fn :username, username ->
-      if MapSet.member?(@reserved_usernames, username) do
+      if username in @reserved_usernames do
         [username: "is reserved"]
       else
         []

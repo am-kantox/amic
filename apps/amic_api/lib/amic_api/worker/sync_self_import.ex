@@ -53,7 +53,7 @@ defmodule AmicApi.Worker.SyncSelfImport do
     users = Accounts.list_due_self_import_users()
 
     Enum.each(users, fn user ->
-      new(%{"user_id" => user.id}) |> Oban.insert()
+      Oban.insert(new(%{"user_id" => user.id}))
     end)
 
     Logger.info("amic: queued daily live self-import for #{length(users)} user(s)")

@@ -93,8 +93,7 @@ defmodule AmicApi.Plugs.AuthorizeTest do
         )
 
       conn("GET", path)
-      |> Map.put(:host, host)
-      |> Map.put(:path_params, %{"ap_id" => URI.encode_www_form(actor)})
+      |> Map.merge(%{host: host, path_params: %{"ap_id" => URI.encode_www_form(actor)}})
       |> Plug.Conn.put_req_header("date", date)
       |> Plug.Conn.put_req_header("digest", headers["digest"])
       |> Plug.Conn.put_req_header("signature", signature)
@@ -102,8 +101,8 @@ defmodule AmicApi.Plugs.AuthorizeTest do
 
     test "allows an actor to fetch their own graph", %{private_pem: priv} do
       conn =
-        signed_conn(priv, @closed)
-        |> Authorize.call(
+        Authorize.call(
+          signed_conn(priv, @closed),
           Authorize.init(
             key_fetcher: Application.get_env(:amic_api, :authorize_opts)[:key_fetcher],
             cache_keys: false
@@ -116,8 +115,8 @@ defmodule AmicApi.Plugs.AuthorizeTest do
 
     test "allows a third party to fetch a discoverable graph", %{private_pem: priv} do
       conn =
-        signed_conn(priv, @open, key_id: "https://b.example/someone#main-key")
-        |> Authorize.call(
+        Authorize.call(
+          signed_conn(priv, @open, key_id: "https://b.example/someone#main-key"),
           Authorize.init(
             key_fetcher: Application.get_env(:amic_api, :authorize_opts)[:key_fetcher],
             cache_keys: false
@@ -129,8 +128,8 @@ defmodule AmicApi.Plugs.AuthorizeTest do
 
     test "refuses a third party fetching a private graph", %{private_pem: priv} do
       conn =
-        signed_conn(priv, @closed, key_id: "https://b.example/someone#main-key")
-        |> Authorize.call(
+        Authorize.call(
+          signed_conn(priv, @closed, key_id: "https://b.example/someone#main-key"),
           Authorize.init(
             key_fetcher: Application.get_env(:amic_api, :authorize_opts)[:key_fetcher],
             cache_keys: false
@@ -196,8 +195,10 @@ defmodule AmicApi.Plugs.AuthorizeTest do
       # see yourself — and the 404 comes later from the graph load. A third party
       # asking for an unknown actor is refused here.
       conn =
-        signed_conn(priv, "https://nope.example/x", key_id: "https://b.example/someone#main-key")
-        |> Authorize.call(
+        Authorize.call(
+          signed_conn(priv, "https://nope.example/x",
+            key_id: "https://b.example/someone#main-key"
+          ),
           Authorize.init(
             key_fetcher: Application.get_env(:amic_api, :authorize_opts)[:key_fetcher],
             cache_keys: false

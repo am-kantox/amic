@@ -18,8 +18,7 @@ defmodule AmicApi.UserFederation do
   @spec base_url() :: String.t()
   def base_url do
     uri =
-      Application.get_env(:amic_api, :aggregator_id, "https://amic.example/actor")
-      |> URI.parse()
+      URI.parse(Application.get_env(:amic_api, :aggregator_id, "https://amic.example/actor"))
 
     port_suffix =
       if uri.port && uri.port not in [80, 443] do
@@ -226,9 +225,7 @@ defmodule AmicApi.UserFederation do
   """
   @spec follow_remote(LocalUser.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def follow_remote(%LocalUser{} = user, remote_ap_id, opts \\ []) do
-    if not Client.safe_url?(remote_ap_id) do
-      {:error, :unsafe_url}
-    else
+    if Client.safe_url?(remote_ap_id) do
       activity_id = "#{actor_id(user)}/activities/#{unique_id()}"
 
       follow = %{
@@ -247,6 +244,8 @@ defmodule AmicApi.UserFederation do
         deliver_as_user(user, remote_ap_id, follow, opts)
         {:ok, follow}
       end
+    else
+      {:error, :unsafe_url}
     end
   end
 
@@ -255,9 +254,7 @@ defmodule AmicApi.UserFederation do
   """
   @spec unfollow_remote(LocalUser.t(), String.t(), keyword()) :: :ok | {:error, term()}
   def unfollow_remote(%LocalUser{} = user, remote_ap_id, opts \\ []) do
-    if not Client.safe_url?(remote_ap_id) do
-      {:error, :unsafe_url}
-    else
+    if Client.safe_url?(remote_ap_id) do
       undo = %{
         "@context" => "https://www.w3.org/ns/activitystreams",
         "id" => "#{actor_id(user)}/activities/#{unique_id()}",
@@ -273,6 +270,8 @@ defmodule AmicApi.UserFederation do
       :ok = Accounts.remove_follow(user, "following", remote_ap_id)
       deliver_as_user(user, remote_ap_id, undo, opts)
       :ok
+    else
+      {:error, :unsafe_url}
     end
   end
 
@@ -342,6 +341,6 @@ defmodule AmicApi.UserFederation do
   end
 
   defp unique_id do
-    :crypto.strong_rand_bytes(12) |> Base.url_encode64(padding: false)
+    Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
   end
 end

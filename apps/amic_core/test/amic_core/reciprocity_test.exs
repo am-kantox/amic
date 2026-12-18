@@ -37,32 +37,32 @@ defmodule AmicCore.ReciprocityTest do
     end
 
     test "excludes accounts the seed already follows" do
-      actors = Reciprocity.suggest(graph(), @seed) |> Enum.map(&elem(&1, 0))
+      actors = Enum.map(Reciprocity.suggest(graph(), @seed), fn {a, _, _} -> a end)
       refute "https://d.example/followed" in actors
     end
 
     test "excludes accounts with no relationship to the seed" do
-      actors = Reciprocity.suggest(graph(), @seed) |> Enum.map(&elem(&1, 0))
+      actors = Enum.map(Reciprocity.suggest(graph(), @seed), fn {a, _, _} -> a end)
       refute "https://c.example/stranger" in actors
     end
 
     test "never suggests the seed itself" do
-      actors = Reciprocity.suggest(graph(), @seed) |> Enum.map(&elem(&1, 0))
+      actors = Enum.map(Reciprocity.suggest(graph(), @seed), fn {a, _, _} -> a end)
       refute @seed in actors
     end
 
     test "returns an empty list when nobody follows the seed" do
-      lonely = Graph.new() |> Graph.put_actor(id: @seed)
+      lonely = Graph.put_actor(Graph.new(), id: @seed)
       assert Reciprocity.suggest(lonely, @seed) == []
     end
 
     test "results are sorted descending" do
-      scores = Reciprocity.suggest(graph(), @seed) |> Enum.map(&elem(&1, 1))
+      scores = Enum.map(Reciprocity.suggest(graph(), @seed), fn {_, s, _} -> s end)
       assert scores == Enum.sort(scores, :desc)
     end
 
     test "respects the limit" do
-      assert length(Reciprocity.suggest(graph(), @seed, limit: 0)) == 0
+      assert Reciprocity.suggest(graph(), @seed, limit: 0) == []
     end
 
     test "is deterministic" do
@@ -72,41 +72,31 @@ defmodule AmicCore.ReciprocityTest do
 
   describe "filtering" do
     test "excludes opted-out followers" do
-      g =
-        graph()
-        |> Graph.put_actor(id: "https://b.example/follower", opted_out: true)
+      g = Graph.put_actor(graph(), id: "https://b.example/follower", opted_out: true)
 
       assert Reciprocity.suggest(g, @seed) == []
     end
 
     test "excludes non-discoverable followers" do
-      g =
-        graph()
-        |> Graph.put_actor(id: "https://b.example/follower", discoverable: false)
+      g = Graph.put_actor(graph(), id: "https://b.example/follower", discoverable: false)
 
       assert Reciprocity.suggest(g, @seed) == []
     end
 
     test "excludes inactive followers" do
-      g =
-        graph()
-        |> Graph.put_actor(id: "https://b.example/follower", active?: false)
+      g = Graph.put_actor(graph(), id: "https://b.example/follower", active?: false)
 
       assert Reciprocity.suggest(g, @seed) == []
     end
 
     test "applies the language filter" do
-      g =
-        graph()
-        |> Graph.put_actor(id: "https://b.example/follower", langs: ["en"])
+      g = Graph.put_actor(graph(), id: "https://b.example/follower", langs: ["en"])
 
       assert Reciprocity.suggest(g, @seed, langs: ["ca"]) == []
     end
 
     test "keeps a follower whose language matches" do
-      g =
-        graph()
-        |> Graph.put_actor(id: "https://b.example/follower", langs: ["ca"])
+      g = Graph.put_actor(graph(), id: "https://b.example/follower", langs: ["ca"])
 
       assert [_] = Reciprocity.suggest(g, @seed, langs: ["ca"])
     end

@@ -69,7 +69,7 @@ defmodule AmicApi.AutoCrawl do
 
   defp budget_exhausted?(ap_id) do
     case URI.parse(ap_id) do
-      %URI{host: host} when is_binary(host) and host != "" ->
+      %URI{host: <<_::utf8, _::binary>> = host} ->
         CrawlBudget.status(host).exhausted
 
       _ ->

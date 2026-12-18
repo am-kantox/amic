@@ -58,7 +58,7 @@ defmodule AmicStore.Crypto do
   @doc "Generate a URL-safe random token."
   @spec random_token(pos_integer()) :: String.t()
   def random_token(bytes \\ 32) do
-    :crypto.strong_rand_bytes(bytes) |> Base.url_encode64(padding: false)
+    Base.url_encode64(:crypto.strong_rand_bytes(bytes), padding: false)
   end
 
   @doc "SHA-256 digest of a bearer/session token for storage."

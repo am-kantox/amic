@@ -40,7 +40,7 @@ defmodule AmicCore.Rank.Nif do
   # happens when the module is recompiled while a previous copy is live. That is
   # success from our point of view, not failure.
   def load_nif do
-    path = :filename.join(:code.priv_dir(:amic_core), ~c"native/amic_walk")
+    path = :filename.join(:code.priv_dir(:amic_core), ~C"native/amic_walk")
 
     case :erlang.load_nif(path, 0) do
       :ok ->
@@ -49,7 +49,7 @@ defmodule AmicCore.Rank.Nif do
       {:error, {:upgrade, _}} ->
         :ok
 
-      {:error, :reload} ->
+      {:error, {:reload, _}} ->
         :ok
 
       {:error, reason} ->
@@ -70,14 +70,12 @@ defmodule AmicCore.Rank.Nif do
   """
   @spec available?() :: boolean()
   def available? do
-    try do
-      # A one-node graph with the seed present is the cheapest call that
-      # succeeds. An empty graph would return {:error, {:unknown_seed, _}} and
-      # be indistinguishable from a missing NIF.
-      match?({:ok, _}, rank(1, [], 0, %AmicCore.Rank.Nif.Opts{limit: 1}))
-    rescue
-      ErlangError -> false
-    end
+    # A one-node graph with the seed present is the cheapest call that
+    # succeeds. An empty graph would return {:error, {:unknown_seed, _}} and
+    # be indistinguishable from a missing NIF.
+    match?({:ok, _}, rank(1, [], 0, %AmicCore.Rank.Nif.Opts{limit: 1}))
+  rescue
+    ErlangError -> false
   end
 
   @doc """
@@ -90,9 +88,13 @@ defmodule AmicCore.Rank.Nif do
   Raises `:nif_not_loaded` if the library is missing — callers should check
   `available?/0` first, which `AmicCore.Rank.Auto` does.
   """
-  @spec rank([String.t()], [AmicCore.Rank.Nif.Edge.t()], String.t(), AmicCore.Rank.Nif.Opts.t()) ::
-          {:ok, [{String.t(), float()}]} | {:error, term()}
-  def rank(_node_ids, _edges, _seed, _opts) do
+  @spec rank(
+          non_neg_integer(),
+          [{non_neg_integer(), non_neg_integer(), float()}],
+          non_neg_integer(),
+          AmicCore.Rank.Nif.Opts.t()
+        ) :: {:ok, [{non_neg_integer(), float()}]} | {:error, term()}
+  def rank(_num_nodes, _edges, _seed_index, _opts) do
     :erlang.nif_error(:nif_not_loaded)
   end
 

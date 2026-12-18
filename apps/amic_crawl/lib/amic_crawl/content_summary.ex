@@ -113,10 +113,10 @@ defmodule AmicCrawl.ContentSummary do
     ttl = Keyword.get(opts, :summary_ttl_days, ttl_days())
 
     with true <- function_exported?(store, :get_content_summary, 1),
-         {:ok, %{summary: summary} = row} when is_binary(summary) and summary != "" <-
+         {:ok, %{summary: <<_::utf8, _::binary>> = summary} = row} <-
            store.get_content_summary(ap_id),
-         true <- fresh?(row[:summary_updated_at], now, ttl) do
-      {:ok, %{summary: summary, topics: [], summaries: row[:summaries] || %{}}}
+         true <- fresh?(Map.get(row, :summary_updated_at), now, ttl) do
+      {:ok, %{summary: summary, topics: [], summaries: Map.get(row, :summaries) || %{}}}
     else
       _ -> :miss
     end
@@ -204,8 +204,7 @@ defmodule AmicCrawl.ContentSummary do
 
       _ ->
         {dominant_lang, dominant} =
-          ordered
-          |> Enum.find_value(fn {lang, _excerpt} ->
+          Enum.find_value(ordered, fn {lang, _excerpt} ->
             case Map.fetch(successes, lang) do
               {:ok, result} -> {lang, result}
               :error -> nil

@@ -59,11 +59,12 @@ defmodule AmicCore.Rank.WalkPerformanceTest do
       {:ok, pruned} = with_ratio(1.0e-3, fn -> Walk.rank(graph, "a1", limit: 20) end)
 
       overlap =
-        MapSet.intersection(
-          MapSet.new(Enum.map(exact, &elem(&1, 0))),
-          MapSet.new(Enum.map(pruned, &elem(&1, 0)))
+        MapSet.size(
+          MapSet.intersection(
+            MapSet.new(Enum.map(exact, fn {a, _} -> a end)),
+            MapSet.new(Enum.map(pruned, fn {a, _} -> a end))
+          )
         )
-        |> MapSet.size()
 
       # The head of the ranking is stable; only the tail may reorder.
       assert overlap >= 15
@@ -75,8 +76,8 @@ defmodule AmicCore.Rank.WalkPerformanceTest do
       {:ok, exact} = with_ratio(0.0, fn -> Walk.rank(graph, "a1", limit: 20) end)
       {:ok, pruned} = with_ratio(1.0e-3, fn -> Walk.rank(graph, "a1", limit: 20) end)
 
-      exact_ids = MapSet.new(Enum.map(exact, &elem(&1, 0)))
-      pruned_ids = MapSet.new(Enum.map(pruned, &elem(&1, 0)))
+      exact_ids = MapSet.new(Enum.map(exact, fn {a, _} -> a end))
+      pruned_ids = MapSet.new(Enum.map(pruned, fn {a, _} -> a end))
 
       assert MapSet.subset?(pruned_ids, exact_ids)
     end

@@ -4,6 +4,7 @@ defmodule AmicCrawl.ContentSummaryTest do
   alias AmicCrawl.ContentSummary
   alias AmicCrawl.Store.Ecto, as: EctoStore
   alias AmicStore.{Actor, Repo}
+  alias Ecto.Adapters.SQL.Sandbox
 
   # Records every call so tests can assert the cache prevented an LLM round-trip.
   defmodule FakeLlm do
@@ -75,7 +76,7 @@ defmodule AmicCrawl.ContentSummaryTest do
   end
 
   setup do
-    :ok = Ecto.Adapters.SQL.Sandbox.checkout(Repo)
+    :ok = Sandbox.checkout(Repo)
     original = Application.get_env(:amic_nlp, :llm)
 
     on_exit(fn ->
@@ -170,7 +171,7 @@ defmodule AmicCrawl.ContentSummaryTest do
     assert {:ok, %{summaries: summaries, summary: dominant}} =
              ContentSummary.maybe_summarise(ap_id, english_posts(4) ++ russian_posts(3))
 
-    assert Map.keys(summaries) |> Enum.sort() == ["en", "ru"]
+    assert Enum.sort(Map.keys(summaries)) == ["en", "ru"]
     # The dominant language (4 English posts vs 3 Russian) owns `content_summary`.
     assert dominant == summaries["en"]
 
@@ -212,7 +213,7 @@ defmodule AmicCrawl.ContentSummaryTest do
     assert {:ok, _} = ContentSummary.maybe_summarise(ap_id, english_posts())
 
     # Move the reference clock past the TTL.
-    later = DateTime.utc_now() |> DateTime.add(ContentSummary.ttl_days() * 86_400 + 60, :second)
+    later = DateTime.add(DateTime.utc_now(), ContentSummary.ttl_days() * 86_400 + 60, :second)
 
     assert {:ok, _} = ContentSummary.maybe_summarise(ap_id, english_posts(), now: later)
     assert_received {:llm_called, _lang}
@@ -227,7 +228,7 @@ defmodule AmicCrawl.ContentSummaryTest do
     {:ok, _} = ContentSummary.maybe_summarise(ap_id, english_posts())
     assert ContentSummary.summary_fresh?(ap_id)
 
-    later = DateTime.utc_now() |> DateTime.add(ContentSummary.ttl_days() * 86_400 + 60, :second)
+    later = DateTime.add(DateTime.utc_now(), ContentSummary.ttl_days() * 86_400 + 60, :second)
     refute ContentSummary.summary_fresh?(ap_id, now: later)
   end
 

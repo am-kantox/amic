@@ -68,7 +68,7 @@ defmodule AmicCore.Synthetic.CommunitiesTest do
 
     test "suggestions span the other cluster" do
       graph = Communities.build(per_community: 10)
-      actors = Bridge.suggest(graph, "a1", limit: 5) |> Enum.map(&elem(&1, 0))
+      actors = Enum.map(Bridge.suggest(graph, "a1", limit: 5), fn {a, _, _} -> a end)
 
       assert Enum.any?(actors, &String.starts_with?(&1, "b"))
     end

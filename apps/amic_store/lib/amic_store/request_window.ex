@@ -72,7 +72,7 @@ defmodule AmicStore.RequestWindow do
   def acquire(key, opts \\ []) when is_binary(key) do
     window = Keyword.get(opts, :window_seconds, window_seconds())
     now = Keyword.get_lazy(opts, :now, &DateTime.utc_now/0)
-    expires_at = DateTime.add(now, window, :second) |> DateTime.truncate(:second)
+    expires_at = DateTime.truncate(DateTime.add(now, window, :second), :second)
 
     maybe_prune()
 
@@ -83,10 +83,12 @@ defmodule AmicStore.RequestWindow do
         claimed = to_naive(claimed_until)
         wanted = to_naive(expires_at)
 
-        if NaiveDateTime.compare(claimed, wanted) == :eq do
-          :ok
-        else
-          {:error, :rate_limited, max(NaiveDateTime.diff(claimed, to_naive(now), :second), 0)}
+        case NaiveDateTime.compare(claimed, wanted) do
+          :eq ->
+            :ok
+
+          _ ->
+            {:error, :rate_limited, max(NaiveDateTime.diff(claimed, to_naive(now), :second), 0)}
         end
 
       :not_won ->
@@ -112,7 +114,7 @@ defmodule AmicStore.RequestWindow do
   """
   @spec prune(keyword()) :: non_neg_integer()
   def prune(opts \\ []) do
-    now = Keyword.get_lazy(opts, :now, &DateTime.utc_now/0) |> DateTime.truncate(:second)
+    now = DateTime.truncate(Keyword.get_lazy(opts, :now, &DateTime.utc_now/0), :second)
 
     {count, _} = Repo.delete_all(from(w in RequestWindowEntry, where: w.expires_at <= ^now))
     count

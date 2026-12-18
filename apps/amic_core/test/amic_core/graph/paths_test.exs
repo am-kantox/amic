@@ -6,7 +6,7 @@ defmodule AmicCore.Graph.PathsTest do
 
   defp chain do
     Graph.new()
-    |> then(fn g -> Enum.reduce(~w(a b c d), g, &Graph.put_actor(&2, id: &1)) end)
+    |> then(fn g -> Enum.reduce(~W(a b c d), g, &Graph.put_actor(&2, id: &1)) end)
     |> Graph.add_edge("a", "b", :social, 1.0)
     |> Graph.add_edge("b", "c", :social, 1.0)
     |> Graph.add_edge("c", "d", :social, 1.0)
@@ -15,7 +15,7 @@ defmodule AmicCore.Graph.PathsTest do
   # A strong 3-hop route and a weak 2-hop shortcut.
   defp strong_vs_short do
     Graph.new()
-    |> then(fn g -> Enum.reduce(~w(a b c d e), g, &Graph.put_actor(&2, id: &1)) end)
+    |> then(fn g -> Enum.reduce(~W(a b c d e), g, &Graph.put_actor(&2, id: &1)) end)
     |> Graph.add_edge("a", "b", :social, 1.0)
     |> Graph.add_edge("b", "c", :social, 1.0)
     |> Graph.add_edge("c", "d", :social, 1.0)

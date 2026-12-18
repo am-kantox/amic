@@ -114,14 +114,15 @@ defmodule AmicCrawl.Worker.BuildProfile do
       {%{}, corpus_size}
     else
       df =
-        Repo.all(
-          from(t in ActorTopic,
-            where: t.topic in ^candidate_terms,
-            group_by: t.topic,
-            select: {t.topic, count(t.actor_id, :distinct)}
+        Map.new(
+          Repo.all(
+            from(t in ActorTopic,
+              where: t.topic in ^candidate_terms,
+              group_by: t.topic,
+              select: {t.topic, count(t.actor_id, :distinct)}
+            )
           )
         )
-        |> Map.new()
 
       {df, corpus_size}
     end
@@ -132,7 +133,7 @@ defmodule AmicCrawl.Worker.BuildProfile do
     |> Enum.flat_map(&(&1.langs || []))
     |> Enum.frequencies()
     |> Enum.sort_by(fn {lang, count} -> {-count, lang} end)
-    |> Enum.map(&elem(&1, 0))
+    |> Enum.map(fn {lang, _count} -> lang end)
   end
 
   defp maybe_update_langs(_actor, []), do: :ok

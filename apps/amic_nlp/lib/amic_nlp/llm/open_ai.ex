@@ -59,9 +59,8 @@ defmodule AmicNlp.Llm.OpenAi do
     """
 
     with {:ok, content} <- complete(prompt, opts),
-         {:ok, decoded} <- decode_json(content),
-         {:ok, groups} <- parse_groups(decoded) do
-      {:ok, groups}
+         {:ok, decoded} <- decode_json(content) do
+      parse_groups(decoded)
     end
   end
 
@@ -97,9 +96,8 @@ defmodule AmicNlp.Llm.OpenAi do
     """
 
     with {:ok, content} <- complete(prompt, opts),
-         {:ok, decoded} <- decode_json(content),
-         {:ok, subjects} <- parse_subjects(decoded) do
-      {:ok, subjects}
+         {:ok, decoded} <- decode_json(content) do
+      parse_subjects(decoded)
     end
   end
 
@@ -126,16 +124,15 @@ defmodule AmicNlp.Llm.OpenAi do
     """
 
     with {:ok, content} <- complete(prompt, opts),
-         {:ok, decoded} <- decode_json(content),
-         {:ok, parsed} <- parse_profile_summary(decoded) do
-      {:ok, parsed}
+         {:ok, decoded} <- decode_json(content) do
+      parse_profile_summary(decoded)
     end
   end
 
   # When the caller knows the language (e.g. one group of a multi-language
   # account), name it explicitly so the model does not fall back to English.
   defp lang_clause(nil), do: ""
-  defp lang_clause(lang) when is_binary(lang) and lang != "", do: " (the posts are in #{lang})"
+  defp lang_clause(<<_::utf8, _::binary>> = lang), do: " (the posts are in #{lang})"
   defp lang_clause(_), do: ""
 
   # --- transport ------------------------------------------------------------
@@ -171,16 +168,14 @@ defmodule AmicNlp.Llm.OpenAi do
 
   defp default_post(body, _opts) do
     cfg = config()
-    url = "#{cfg[:base_url] || @default_base_url}/chat/completions"
+    url = "#{Keyword.get(cfg, :base_url) || @default_base_url}/chat/completions"
 
-    headers =
-      [{"content-type", "application/json"}]
-      |> maybe_auth(cfg[:api_key])
+    headers = maybe_auth([{"content-type", "application/json"}], Keyword.get(cfg, :api_key))
 
     case Req.post(url,
            json: body,
            headers: headers,
-           receive_timeout: cfg[:timeout] || @default_timeout,
+           receive_timeout: Keyword.get(cfg, :timeout) || @default_timeout,
            retry: false
          ) do
       {:ok, %Req.Response{status: status, body: response}} when status in 200..299 ->
@@ -267,11 +262,12 @@ defmodule AmicNlp.Llm.OpenAi do
   defp parse_profile_summary(_), do: {:error, :invalid_profile_summary}
 
   defp normalise_list(list) do
-    list
-    |> Enum.filter(&is_binary/1)
-    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.uniq()
+    for item when is_binary(item) <- list,
+        trimmed = item |> String.trim() |> String.downcase(),
+        trimmed != "",
+        uniq: true do
+      trimmed
+    end
   end
 
   defp config, do: Application.get_env(:amic_nlp, __MODULE__, [])

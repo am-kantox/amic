@@ -54,9 +54,9 @@ defmodule AmicCore.Synthetic.Communities do
           }
         )
       end)
-      |> Graph.put_actor(id: "connector", langs: langs, topics: %{})
 
     graph
+    |> Graph.put_actor(id: "connector", langs: langs, topics: %{})
     |> ring("a", per)
     |> ring("b", per)
     |> Graph.add_edge("a1", "connector", :social)

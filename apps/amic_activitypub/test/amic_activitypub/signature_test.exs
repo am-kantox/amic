@@ -117,8 +117,8 @@ defmodule AmicActivitypub.SignatureTest do
 
     test "parses a well-formed header" do
       header =
-        ~s|keyId="https://a/#k",algorithm="rsa-sha256",headers="(request-target) host date",signature="| <>
-          Base.encode64("sig") <> ~s|"|
+        ~S|keyId="https://a/#k",algorithm="rsa-sha256",headers="(request-target) host date",signature="| <>
+          Base.encode64("sig") <> ~S|"|
 
       assert {:ok, parsed} = Signature.parse_signature_header(header)
       assert parsed.key_id == "https://a/#k"
@@ -129,8 +129,8 @@ defmodule AmicActivitypub.SignatureTest do
 
     test "handles quoted values containing commas" do
       header =
-        ~s|keyId="https://a/#k",headers="(request-target) host,date",signature="| <>
-          Base.encode64("s") <> ~s|"|
+        ~S|keyId="https://a/#k",headers="(request-target) host,date",signature="| <>
+          Base.encode64("s") <> ~S|"|
 
       assert {:ok, parsed} = Signature.parse_signature_header(header)
       assert parsed.headers == ["(request-target)", "host,date"]
@@ -143,7 +143,7 @@ defmodule AmicActivitypub.SignatureTest do
 
     test "returns an error when the signature param is absent" do
       assert {:error, {:missing_param, "signature"}} =
-               Signature.parse_signature_header(~s|keyId="k"|)
+               Signature.parse_signature_header(~S|keyId="k"|)
     end
   end
 end

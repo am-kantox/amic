@@ -41,8 +41,7 @@ defmodule AmicActivitypub.Signature do
     target = "(request-target): #{String.downcase(method)} #{path}"
 
     header_lines =
-      headers
-      |> Enum.map(fn {name, value} -> "#{String.downcase(name)}: #{value}" end)
+      Enum.map(headers, fn {name, value} -> "#{String.downcase(name)}: #{value}" end)
 
     Enum.join([target | header_lines], "\n")
   end
@@ -52,8 +51,7 @@ defmodule AmicActivitypub.Signature do
   """
   @spec header_list([String.t()]) :: String.t()
   def header_list(header_names) do
-    ["(request-target)" | header_names]
-    |> Enum.map_join(" ", &String.downcase/1)
+    Enum.map_join(["(request-target)" | header_names], " ", &String.downcase/1)
   end
 
   @doc """
@@ -77,17 +75,19 @@ defmodule AmicActivitypub.Signature do
 
     with {:ok, pairs} <- collect(headers, header_names),
          {:ok, key} <- decode_private_key(private_key) do
-      string = signing_string(method, path, pairs)
-      signature = :public_key.sign(string, :sha256, key)
+      signature =
+        method
+        |> signing_string(path, pairs)
+        |> :public_key.sign(:sha256, key)
 
       {:ok,
-       "keyId=\"#{key_id}\",algorithm=\"rsa-sha256\"," <>
-         "headers=\"#{header_list(header_names)}\"," <>
-         "signature=\"#{Base.encode64(signature)}\""}
+       ~s(keyId="#{key_id}",algorithm="rsa-sha256",) <>
+         ~s(headers="#{header_list(header_names)}",) <>
+         ~s(signature="#{Base.encode64(signature)}")}
     end
   end
 
-  @supported_algorithms ["rsa-sha256", "hs2019", nil]
+  @supported_algorithms ["rsa-sha256", "hs2019"]
 
   @doc """
   Verify an inbound `Signature` header.
@@ -108,6 +108,7 @@ defmodule AmicActivitypub.Signature do
     end
   end
 
+  defp validate_algorithm(nil), do: :ok
   defp validate_algorithm(alg) when alg in @supported_algorithms, do: :ok
 
   defp validate_algorithm(alg) when is_binary(alg) do

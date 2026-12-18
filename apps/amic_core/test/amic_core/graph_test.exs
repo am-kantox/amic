@@ -5,7 +5,7 @@ defmodule AmicCore.GraphTest do
 
   describe "put_actor/2" do
     test "adds an actor and reports size" do
-      g = Graph.new() |> Graph.put_actor(id: "a")
+      g = Graph.put_actor(Graph.new(), id: "a")
       assert Graph.size(g) == 1
       assert g.actors["a"].id == "a"
     end
@@ -39,12 +39,12 @@ defmodule AmicCore.GraphTest do
         |> Graph.add_edge("a", "b", :interaction, 1.0)
 
       edge = g.edges[{"a", "b"}]
-      assert Map.keys(edge.layers) |> Enum.sort() == [:interaction, :social]
+      assert Enum.sort(Map.keys(edge.layers)) == [:interaction, :social]
       assert edge.weight == 1.0 * 1.0 + 1.0 * 0.8
     end
 
     test "edges are directed" do
-      g = Graph.new() |> Graph.add_edge("a", "b", :social)
+      g = Graph.add_edge(Graph.new(), "a", "b", :social)
       assert Graph.out_neighbours(g, "a") == ["b"]
       assert Graph.out_neighbours(g, "b") == []
       assert Graph.in_neighbours(g, "b") == ["a"]
@@ -77,7 +77,7 @@ defmodule AmicCore.GraphTest do
       assert Graph.mutual?(g, "a", "b")
       assert Graph.mutual?(g, "b", "a")
 
-      one_way = Graph.new() |> Graph.add_edge("a", "b", :social)
+      one_way = Graph.add_edge(Graph.new(), "a", "b", :social)
       refute Graph.mutual?(one_way, "a", "b")
     end
   end
@@ -88,22 +88,22 @@ defmodule AmicCore.GraphTest do
     end
 
     test "false for opted-out actors" do
-      g = Graph.new() |> Graph.put_actor(id: "a", opted_out: true)
+      g = Graph.put_actor(Graph.new(), id: "a", opted_out: true)
       refute Graph.suggestable?(g, "a")
     end
 
     test "false for non-discoverable actors" do
-      g = Graph.new() |> Graph.put_actor(id: "a", discoverable: false)
+      g = Graph.put_actor(Graph.new(), id: "a", discoverable: false)
       refute Graph.suggestable?(g, "a")
     end
 
     test "false for inactive actors" do
-      g = Graph.new() |> Graph.put_actor(id: "a", active?: false)
+      g = Graph.put_actor(Graph.new(), id: "a", active?: false)
       refute Graph.suggestable?(g, "a")
     end
 
     test "true for a normal actor" do
-      g = Graph.new() |> Graph.put_actor(id: "a")
+      g = Graph.put_actor(Graph.new(), id: "a")
       assert Graph.suggestable?(g, "a")
     end
   end

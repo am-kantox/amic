@@ -80,7 +80,7 @@ defmodule AmicCore.Summary do
   defp language_counts(graph) do
     graph.actors
     |> Map.values()
-    |> Enum.flat_map(fn actor -> actor.langs end)
+    |> Enum.flat_map(& &1.langs)
     |> Enum.frequencies()
   end
 
@@ -104,7 +104,7 @@ defmodule AmicCore.Summary do
   indicate a leak (actor ids, edge lists) rather than proving absence.
   """
   @spec safe?(t()) :: boolean()
-  def safe?(summary) when is_map(summary) do
+  def safe?(%{} = summary) do
     not Enum.any?(Map.keys(summary), fn key ->
       key in [:actors_list, :edges, :follows_list, :actor_ids]
     end)
@@ -118,7 +118,7 @@ defmodule AmicCore.Summary do
   """
   @spec to_map(t()) :: map()
   def to_map(summary) do
-    %{
+    base = %{
       "type" => "amic:GraphSummary",
       "generatedAt" => summary.generated_at,
       "actors" => summary.actors,
@@ -127,7 +127,8 @@ defmodule AmicCore.Summary do
       "languages" => summary.languages,
       "hosts" => summary.hosts
     }
-    |> put_unless_nil("attributedTo", summary.aggregator)
+
+    put_unless_nil(base, "attributedTo", summary.aggregator)
   end
 
   defp put_unless_nil(map, _key, nil), do: map
@@ -141,7 +142,7 @@ defmodule AmicCore.Summary do
   """
   @spec from_map(map()) :: {:ok, t()} | {:error, term()}
   def from_map(%{"type" => "amic:GraphSummary"} = map) do
-    if Enum.any?(~w(actors_list edges follows_list actor_ids), &Map.has_key?(map, &1)) do
+    if Enum.any?(~W(actors_list edges follows_list actor_ids), &Map.has_key?(map, &1)) do
       {:error, :summary_contains_actor_data}
     else
       {:ok,

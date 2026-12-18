@@ -24,7 +24,7 @@ defmodule AmicStore.Follow do
     follow
     |> cast(attrs, [:follower_id, :followee_id, :source])
     |> validate_required([:follower_id, :followee_id])
-    |> validate_inclusion(:source, ~w(ap inferred))
+    |> validate_inclusion(:source, ~W(ap inferred))
     |> unique_constraint([:follower_id, :followee_id])
   end
 end

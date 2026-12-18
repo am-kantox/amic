@@ -93,10 +93,12 @@ defmodule AmicCore.Rank.AutoTest do
       assert {:ok, elixir_results} = elixir
       assert {:ok, nif_results} = nif
 
-      assert Enum.map(elixir_results, &elem(&1, 0)) == Enum.map(nif_results, &elem(&1, 0))
+      assert Enum.map(elixir_results, fn {a, _} -> a end) ==
+               Enum.map(nif_results, fn {a, _} -> a end)
 
-      Enum.zip(elixir_results, nif_results)
-      |> Enum.each(fn {{_a, s1}, {_b, s2}} -> assert_in_delta s1, s2, 1.0e-9 end)
+      Enum.each(Enum.zip(elixir_results, nif_results), fn {{_a, s1}, {_b, s2}} ->
+        assert_in_delta s1, s2, 1.0e-9
+      end)
     end
 
     test "both engines agree on a mesh" do
@@ -108,7 +110,7 @@ defmodule AmicCore.Rank.AutoTest do
       Application.put_env(:amic_core, :engine, :nif)
       {:ok, nif} = Auto.rank(graph, "a1", limit: 20)
 
-      assert Enum.map(elixir, &elem(&1, 0)) == Enum.map(nif, &elem(&1, 0))
+      assert Enum.map(elixir, fn {a, _} -> a end) == Enum.map(nif, fn {a, _} -> a end)
     end
 
     test "both engines exclude the seed" do
@@ -142,9 +144,7 @@ defmodule AmicCore.Rank.AutoTest do
     test "excludes opted-out actors" do
       Application.put_env(:amic_core, :engine, :nif)
 
-      graph =
-        chain()
-        |> Graph.put_actor(id: "b", opted_out: true)
+      graph = Graph.put_actor(chain(), id: "b", opted_out: true)
 
       {:ok, results} = Auto.rank(graph, "a")
       refute Enum.any?(results, fn {actor, _} -> actor == "b" end)
@@ -153,9 +153,7 @@ defmodule AmicCore.Rank.AutoTest do
     test "excludes non-discoverable actors" do
       Application.put_env(:amic_core, :engine, :nif)
 
-      graph =
-        chain()
-        |> Graph.put_actor(id: "b", discoverable: false)
+      graph = Graph.put_actor(chain(), id: "b", discoverable: false)
 
       {:ok, results} = Auto.rank(graph, "a")
       refute Enum.any?(results, fn {actor, _} -> actor == "b" end)
@@ -173,7 +171,7 @@ defmodule AmicCore.Rank.AutoTest do
         |> Graph.add_edge("a", "c", :social)
 
       {:ok, results} = Auto.rank(graph, "a", langs: ["ca"])
-      assert Enum.map(results, &elem(&1, 0)) == ["b"]
+      assert Enum.map(results, fn {a, _} -> a end) == ["b"]
     end
 
     test "applies the subject filter" do
@@ -188,7 +186,7 @@ defmodule AmicCore.Rank.AutoTest do
         |> Graph.add_edge("a", "c", :social)
 
       {:ok, results} = Auto.rank(graph, "a", subjects: ["rust"])
-      assert Enum.map(results, &elem(&1, 0)) == ["b"]
+      assert Enum.map(results, fn {a, _} -> a end) == ["b"]
     end
 
     test "respects the exclude option" do

@@ -130,11 +130,13 @@ defmodule AmicApi.FediverseOAuthTest do
 
       # 2. Callback completes login, creates local user transparently, and sets session cookie.
       cb_res =
-        conn(
-          "GET",
-          "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state)}"
+        Router.call(
+          conn(
+            "GET",
+            "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state)}"
+          ),
+          @opts
         )
-        |> Router.call(@opts)
 
       assert cb_res.status == 302
       assert get_resp_header(cb_res, "location") == ["/account"]
@@ -162,10 +164,7 @@ defmodule AmicApi.FediverseOAuthTest do
       kev = Repo.get_by!(Actor, ap_id: "https://fosstodon.org/users/kev")
       assert Repo.get_by(Follow, follower_id: actor.id, followee_id: kev.id) != nil
 
-      topics =
-        Repo.all(ActorTopic)
-        |> Enum.filter(&(&1.actor_id == actor.id))
-        |> Enum.map(& &1.topic)
+      topics = for t <- Repo.all(ActorTopic), t.actor_id == actor.id, do: t.topic
 
       assert "elixir" in topics
       assert "#kubernetes" in topics
@@ -181,18 +180,22 @@ defmodule AmicApi.FediverseOAuthTest do
 
       # Unauthenticated caller is still refused with 401 on the non-discoverable actor.
       anon_graph =
-        conn("GET", "/v1/graph/" <> URI.encode_www_form("https://mastodon.social/@mudasobwa"))
-        |> Router.call(@opts)
+        Router.call(
+          conn("GET", "/v1/graph/" <> URI.encode_www_form("https://mastodon.social/@mudasobwa")),
+          @opts
+        )
 
       assert anon_graph.status == 401
 
       # 3. Replaying the same state fails cleanly (redirects to /login?error=...).
       replay =
-        conn(
-          "GET",
-          "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state)}"
+        Router.call(
+          conn(
+            "GET",
+            "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state)}"
+          ),
+          @opts
         )
-        |> Router.call(@opts)
 
       assert replay.status == 302
       assert hd(get_resp_header(replay, "location")) =~ "/login?error="
@@ -221,11 +224,13 @@ defmodule AmicApi.FediverseOAuthTest do
         |> Map.fetch!("state")
 
       cb2 =
-        conn(
-          "GET",
-          "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state2)}"
+        Router.call(
+          conn(
+            "GET",
+            "/v1/auth/fediverse/callback?code=auth-code-1&state=#{URI.encode_www_form(state2)}"
+          ),
+          @opts
         )
-        |> Router.call(@opts)
 
       assert cb2.status == 302
       cookie2 = cb2.resp_cookies["amic_session"].value

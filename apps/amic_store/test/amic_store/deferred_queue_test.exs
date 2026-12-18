@@ -93,7 +93,7 @@ defmodule AmicStore.DeferredQueueTest do
       :ok = DeferredQueue.push("https://b.example/first", @seed)
 
       later = DateTime.add(DateTime.utc_now(), 120, :second)
-      urls = DeferredQueue.due(@seed, now: later) |> Enum.map(& &1.url)
+      urls = Enum.map(DeferredQueue.due(@seed, now: later), & &1.url)
 
       assert urls == ["https://b.example/first"]
     end

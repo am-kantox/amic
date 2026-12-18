@@ -8,7 +8,7 @@ defmodule AmicCore.Graph.BetweennessTest do
   defp two_clusters do
     Graph.new()
     |> then(fn g ->
-      Enum.reduce(~w(a1 a2 a3 b1 b2 b3 bridge), g, &Graph.put_actor(&2, id: &1))
+      Enum.reduce(~W(a1 a2 a3 b1 b2 b3 bridge), g, &Graph.put_actor(&2, id: &1))
     end)
     |> Graph.add_edge("a1", "a2", :social)
     |> Graph.add_edge("a2", "a3", :social)
@@ -45,14 +45,14 @@ defmodule AmicCore.Graph.BetweennessTest do
     end
 
     test "a single isolated actor yields no scores" do
-      graph = Graph.new() |> Graph.put_actor(id: "a")
+      graph = Graph.put_actor(Graph.new(), id: "a")
       assert Betweenness.scores(graph) == %{}
     end
 
     test "a path graph puts the midpoint highest" do
       graph =
         Graph.new()
-        |> then(fn g -> Enum.reduce(~w(a b c d e), g, &Graph.put_actor(&2, id: &1)) end)
+        |> then(fn g -> Enum.reduce(~W(a b c d e), g, &Graph.put_actor(&2, id: &1)) end)
         |> Graph.add_edge("a", "b", :social)
         |> Graph.add_edge("b", "c", :social)
         |> Graph.add_edge("c", "d", :social)
@@ -70,7 +70,7 @@ defmodule AmicCore.Graph.BetweennessTest do
     test "a star graph puts the centre highest" do
       graph =
         Graph.new()
-        |> then(fn g -> Enum.reduce(~w(centre l1 l2 l3 l4), g, &Graph.put_actor(&2, id: &1)) end)
+        |> then(fn g -> Enum.reduce(~W(centre l1 l2 l3 l4), g, &Graph.put_actor(&2, id: &1)) end)
         |> Graph.add_edge("centre", "l1", :social)
         |> Graph.add_edge("centre", "l2", :social)
         |> Graph.add_edge("centre", "l3", :social)
@@ -101,7 +101,7 @@ defmodule AmicCore.Graph.BetweennessTest do
     end
 
     test "results are sorted descending" do
-      scores = Betweenness.top(two_clusters(), 10) |> Enum.map(&elem(&1, 1))
+      scores = Enum.map(Betweenness.top(two_clusters(), 10), fn {_, s} -> s end)
       assert scores == Enum.sort(scores, :desc)
     end
   end

@@ -54,11 +54,14 @@ defmodule AmicCore.Reciprocity do
 
     seed_follows = MapSet.new(Graph.out_neighbours(graph, seed, :social))
 
-    graph
-    |> candidates(seed, seed_follows)
-    |> Enum.filter(fn actor -> Graph.suggestable?(graph, actor) end)
-    |> Enum.filter(fn actor -> lang_match?(graph, actor, langs) end)
-    |> Enum.map(fn actor -> {actor, score(graph, seed, actor), explain(graph, seed, actor)} end)
+    scored =
+      for actor <- candidates(graph, seed, seed_follows),
+          Graph.suggestable?(graph, actor),
+          lang_match?(graph, actor, langs) do
+        {actor, score(graph, seed, actor), explain(graph, seed, actor)}
+      end
+
+    scored
     |> Enum.sort_by(fn {actor, score, _} -> {-score, actor} end)
     |> Enum.take(limit)
   end
@@ -80,8 +83,7 @@ defmodule AmicCore.Reciprocity do
   defp candidates(graph, seed, seed_follows) do
     graph
     |> Graph.in_neighbours(seed, :social)
-    |> Enum.reject(&(&1 == seed))
-    |> Enum.reject(&MapSet.member?(seed_follows, &1))
+    |> Enum.reject(&(&1 == seed or MapSet.member?(seed_follows, &1)))
     |> Enum.uniq()
     |> Enum.sort()
   end
@@ -138,22 +140,25 @@ defmodule AmicCore.Reciprocity do
   end
 
   defp explain(graph, seed, actor) do
-    base = ["follows you, but you do not follow back"]
+    reasons = ["follows you, but you do not follow back"]
 
-    base =
+    reasons =
       if interaction_strength(graph, seed, actor) > 0.0 do
-        base ++ ["you have interacted before"]
+        ["you have interacted before" | reasons]
       else
-        base
+        reasons
       end
 
-    case topic_overlap(graph, seed, actor) do
-      overlap when overlap > 0.3 ->
-        base ++ ["posts about " <> shared_topics(graph, seed, actor)]
+    reasons =
+      case topic_overlap(graph, seed, actor) do
+        overlap when overlap > 0.3 ->
+          ["posts about " <> shared_topics(graph, seed, actor) | reasons]
 
-      _ ->
-        base
-    end
+        _ ->
+          reasons
+      end
+
+    Enum.reverse(reasons)
   end
 
   defp shared_topics(graph, seed, actor) do

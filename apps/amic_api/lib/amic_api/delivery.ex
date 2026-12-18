@@ -157,7 +157,7 @@ defmodule AmicApi.Delivery do
   end
 
   defp unique_id do
-    :crypto.strong_rand_bytes(12) |> Base.url_encode64(padding: false)
+    Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
   end
 
   defp aggregator_id do
@@ -194,8 +194,7 @@ defmodule AmicApi.Delivery do
           end
 
         headers =
-          base_headers()
-          |> Map.merge(%{
+          Map.merge(base_headers(), %{
             "host" => host,
             "date" => Client.http_date(),
             "digest" => digest
@@ -234,13 +233,13 @@ defmodule AmicApi.Delivery do
   end
 
   defp default_post(inbox, headers, raw_body) do
-    if not Client.safe_url?(inbox) do
-      {:error, :unsafe_url}
-    else
+    if Client.safe_url?(inbox) do
       case Req.post(inbox, body: raw_body, headers: Map.to_list(headers), retry: false) do
         {:ok, %Req.Response{status: status}} -> {:ok, status}
         {:error, reason} -> {:error, reason}
       end
+    else
+      {:error, :unsafe_url}
     end
   end
 

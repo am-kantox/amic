@@ -24,7 +24,7 @@ defmodule AmicApi.InboxTest do
   end
 
   defp conn_for(signer) do
-    %Plug.Conn{} |> Plug.Conn.assign(:signer, signer)
+    Plug.Conn.assign(%Plug.Conn{}, :signer, signer)
   end
 
   defp create(object) do
@@ -163,7 +163,7 @@ defmodule AmicApi.InboxTest do
 
   describe "parse/1" do
     test "parses a JSON object" do
-      assert {:ok, %{"type" => "Follow"}} = Inbox.parse(~s({"type":"Follow"}))
+      assert {:ok, %{"type" => "Follow"}} = Inbox.parse(~S({"type":"Follow"}))
     end
 
     test "rejects invalid JSON" do

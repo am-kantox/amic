@@ -115,7 +115,7 @@ defmodule AmicCrawl.CrawlerResumeTest do
 
       assert result.deferred != []
       assert_received {:defer_url, _url, @seed, opts}
-      assert opts[:reason] == "rate_limited"
+      assert Keyword.get(opts, :reason) == "rate_limited"
     end
 
     test "a successful fetch resolves a previously deferred URL" do

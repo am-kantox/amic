@@ -161,10 +161,10 @@ defmodule AmicApi.PeerTest do
 
   describe "round trip" do
     test "our summary can be parsed back by a peer" do
-      insert_actor("https://a.example/alice", %{langs: ["ca"]}) |> put_topics(%{"rust" => 1.0})
-      insert_actor("https://a.example/bob", %{langs: ["ca"]}) |> put_topics(%{"rust" => 1.0})
+      put_topics(insert_actor("https://a.example/alice", %{langs: ["ca"]}), %{"rust" => 1.0})
+      put_topics(insert_actor("https://a.example/bob", %{langs: ["ca"]}), %{"rust" => 1.0})
 
-      ours = Peer.ours(k: 1) |> Summary.to_map()
+      ours = Summary.to_map(Peer.ours(k: 1))
       client = fn _url, _opts -> {:ok, ours} end
 
       assert {:ok, parsed} = Peer.fetch(@url, http_client: client, rate_limiter: :peer_limiter)

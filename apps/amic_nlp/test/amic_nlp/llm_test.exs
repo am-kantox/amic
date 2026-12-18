@@ -205,7 +205,7 @@ defmodule AmicNlp.LlmTest do
 
     test "groups a well-formed response" do
       content =
-        ~s({"groups":[{"label":"systems","subjects":["rust","cargo"],"description":"d"}]})
+        ~S({"groups":[{"label":"systems","subjects":["rust","cargo"],"description":"d"}]})
 
       assert {:ok, [group]} =
                OpenAi.group_subjects(["rust"], http_client: JsonHttp, content: content)
@@ -224,7 +224,7 @@ defmodule AmicNlp.LlmTest do
     end
 
     test "normalises subject terms" do
-      content = ~s({"groups":[{"label":"a","subjects":["Rust"," rust ","","CARGO"]}]})
+      content = ~S({"groups":[{"label":"a","subjects":["Rust"," rust ","","CARGO"]}]})
 
       assert {:ok, [group]} =
                OpenAi.group_subjects(["rust"], http_client: JsonHttp, content: content)
@@ -239,7 +239,7 @@ defmodule AmicNlp.LlmTest do
 
     test "returns an error when groups are missing" do
       assert {:error, :missing_groups} =
-               OpenAi.group_subjects(["rust"], http_client: JsonHttp, content: ~s({"x":1}))
+               OpenAi.group_subjects(["rust"], http_client: JsonHttp, content: ~S({"x":1}))
     end
 
     test "returns an error on transport failure" do
@@ -248,7 +248,7 @@ defmodule AmicNlp.LlmTest do
     end
 
     test "parses subjects" do
-      content = ~s({"subjects":["Rust","Systems"]})
+      content = ~S({"subjects":["Rust","Systems"]})
 
       assert {:ok, ["rust", "systems"]} =
                OpenAi.analyse_profile("text", http_client: JsonHttp, content: content)
@@ -287,7 +287,7 @@ defmodule AmicNlp.LlmTest do
       assert {:error, :invalid_profile_summary} =
                OpenAi.summarise_profile("text",
                  http_client: JsonHttp,
-                 content: ~s({"summary":""})
+                 content: ~S({"summary":""})
                )
     end
 
@@ -328,7 +328,7 @@ defmodule AmicNlp.LlmTest do
           {:ok,
            %{
              "choices" => [
-               %{"message" => %{"content" => ~s({"summary":"ok","topics":["linux"]})}}
+               %{"message" => %{"content" => ~S({"summary":"ok","topics":["linux"]})}}
              ]
            }}
         end

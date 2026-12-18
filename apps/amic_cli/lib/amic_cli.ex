@@ -248,23 +248,20 @@ defmodule AmicCli do
 
   # Synchronous crawl: useful for a one-off, but not durable.
   defp run_crawl(seed, opts) do
-    IO.puts("Crawling from #{seed} (depth #{opts[:max_depth]}, max #{opts[:max_actors]})...")
+    IO.puts(
+      "Crawling from #{seed} (depth #{Keyword.get(opts, :max_depth)}, max #{Keyword.get(opts, :max_actors)})..."
+    )
 
-    case AmicCrawl.Crawler.crawl(seed, opts) do
-      {:ok, result} ->
-        IO.puts("\nCrawl #{result.stopped}.")
-        IO.puts("  actors persisted:  #{result.actors}")
-        IO.puts("  follows persisted: #{result.follows}")
+    {:ok, result} = AmicCrawl.Crawler.crawl(seed, opts)
+    IO.puts("\nCrawl #{result.stopped}.")
+    IO.puts("  actors persisted:  #{result.actors}")
+    IO.puts("  follows persisted: #{result.follows}")
 
-        if result.deferred != [] do
-          IO.puts("  deferred (rate limited): #{length(result.deferred)}")
-        end
-
-        :ok
-
-      {:error, reason} ->
-        {:error, "crawl failed: #{inspect(reason)}"}
+    if result.deferred != [] do
+      IO.puts("  deferred (rate limited): #{length(result.deferred)}")
     end
+
+    :ok
   end
 
   # Durable crawl: hands the work to Oban, which retries and resumes.

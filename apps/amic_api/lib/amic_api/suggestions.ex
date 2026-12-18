@@ -18,8 +18,8 @@ defmodule AmicApi.Suggestions do
   without a server, and the Plug only does request parsing and serialisation.
   """
 
-  alias AmicCore.{Request, Score, Suggestion}
   alias AmicCore.Rank.Walk
+  alias AmicCore.{Request, Score, Suggestion}
   alias AmicStore.GraphLoader
 
   @default_depth 2

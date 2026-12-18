@@ -31,7 +31,7 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
   end
 
   defp signed_conn(private_pem, opts \\ []) do
-    body = Keyword.get(opts, :body, ~s({"type":"Follow"}))
+    body = Keyword.get(opts, :body, ~S({"type":"Follow"}))
     path = Keyword.get(opts, :path, "/inbox")
     method = Keyword.get(opts, :method, "POST")
     key_id = Keyword.get(opts, :key_id, @key_id)
@@ -63,8 +63,7 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
   describe "call/2 with a valid signature" do
     test "passes and assigns the signer", %{private_pem: priv, public_pem: pub} do
       conn =
-        signed_conn(priv)
-        |> VerifySignature.call(VerifySignature.init(key_fetcher: fetcher(pub)))
+        VerifySignature.call(signed_conn(priv), VerifySignature.init(key_fetcher: fetcher(pub)))
 
       refute conn.halted
       assert conn.assigns.signed == true
@@ -74,18 +73,18 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
 
     test "exposes the raw body", %{private_pem: priv, public_pem: pub} do
       conn =
-        signed_conn(priv, body: ~s({"type":"Create"}))
-        |> VerifySignature.call(VerifySignature.init(key_fetcher: fetcher(pub)))
+        VerifySignature.call(
+          signed_conn(priv, body: ~S({"type":"Create"})),
+          VerifySignature.init(key_fetcher: fetcher(pub))
+        )
 
-      assert conn.assigns.raw_body == ~s({"type":"Create"})
+      assert conn.assigns.raw_body == ~S({"type":"Create"})
     end
   end
 
   describe "call/2 rejections" do
     test "401 when the Signature header is absent" do
-      conn =
-        conn(:post, "/inbox", "{}")
-        |> VerifySignature.call(VerifySignature.init([]))
+      conn = VerifySignature.call(conn(:post, "/inbox", "{}"), VerifySignature.init([]))
 
       assert conn.halted
       assert conn.status == 401
@@ -96,25 +95,27 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
       {_, other_pub} = Signature.generate_keypair()
 
       conn =
-        signed_conn(priv)
-        |> VerifySignature.call(VerifySignature.init(key_fetcher: fetcher(other_pub)))
+        VerifySignature.call(
+          signed_conn(priv),
+          VerifySignature.init(key_fetcher: fetcher(other_pub))
+        )
 
       assert conn.status == 401
       assert Jason.decode!(conn.resp_body)["error"] == "invalid_signature"
     end
 
     test "401 when the body was tampered with", %{private_pem: priv, public_pem: pub} do
-      conn = signed_conn(priv, body: ~s({"type":"Follow"}))
+      conn = signed_conn(priv, body: ~S({"type":"Follow"}))
 
       # Same signature headers, different body: the digest no longer matches.
       tampered =
-        conn(:post, "/inbox", ~s({"type":"Undo"}))
+        conn(:post, "/inbox", ~S({"type":"Undo"}))
         |> Map.put(:host, "amic.example")
-        |> Plug.Conn.put_req_header("date", Plug.Conn.get_req_header(conn, "date") |> hd())
-        |> Plug.Conn.put_req_header("digest", Plug.Conn.get_req_header(conn, "digest") |> hd())
+        |> Plug.Conn.put_req_header("date", hd(Plug.Conn.get_req_header(conn, "date")))
+        |> Plug.Conn.put_req_header("digest", hd(Plug.Conn.get_req_header(conn, "digest")))
         |> Plug.Conn.put_req_header(
           "signature",
-          Plug.Conn.get_req_header(conn, "signature") |> hd()
+          hd(Plug.Conn.get_req_header(conn, "signature"))
         )
         |> VerifySignature.call(VerifySignature.init(key_fetcher: fetcher(pub)))
 
@@ -143,9 +144,7 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
     test "401 when the key cannot be fetched", %{private_pem: priv} do
       failing = fn _key_id -> {:error, {:http_status, 404}} end
 
-      conn =
-        signed_conn(priv)
-        |> VerifySignature.call(VerifySignature.init(key_fetcher: failing))
+      conn = VerifySignature.call(signed_conn(priv), VerifySignature.init(key_fetcher: failing))
 
       assert conn.status == 401
       assert Jason.decode!(conn.resp_body)["error"] == "key_fetch_failed"
@@ -154,9 +153,7 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
     test "401 when the key fetcher returns no PEM", %{private_pem: priv} do
       empty = fn _key_id -> {:ok, nil} end
 
-      conn =
-        signed_conn(priv)
-        |> VerifySignature.call(VerifySignature.init(key_fetcher: empty))
+      conn = VerifySignature.call(signed_conn(priv), VerifySignature.init(key_fetcher: empty))
 
       assert conn.status == 401
     end
@@ -165,8 +162,7 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
   describe "optional signing" do
     test "passes an unsigned request when required: false" do
       conn =
-        conn(:post, "/inbox", "{}")
-        |> VerifySignature.call(VerifySignature.init(required: false))
+        VerifySignature.call(conn(:post, "/inbox", "{}"), VerifySignature.init(required: false))
 
       refute conn.halted
       assert conn.assigns.signed == false
@@ -176,8 +172,8 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
   describe "Date validation" do
     test "accepts a Date within the window", %{private_pem: priv, public_pem: pub} do
       conn =
-        signed_conn(priv)
-        |> VerifySignature.call(
+        VerifySignature.call(
+          signed_conn(priv),
           VerifySignature.init(key_fetcher: fetcher(pub), cache_keys: false)
         )
 
@@ -191,8 +187,8 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
       date = Client.http_date(DateTime.add(DateTime.utc_now(), -60, :second))
 
       conn =
-        signed_conn(priv, date: date)
-        |> VerifySignature.call(
+        VerifySignature.call(
+          signed_conn(priv, date: date),
           VerifySignature.init(key_fetcher: fetcher(pub), cache_keys: false)
         )
 
@@ -203,8 +199,8 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
       date = Client.http_date(DateTime.add(DateTime.utc_now(), -3600, :second))
 
       conn =
-        signed_conn(priv, date: date)
-        |> VerifySignature.call(
+        VerifySignature.call(
+          signed_conn(priv, date: date),
           VerifySignature.init(key_fetcher: fetcher(pub), cache_keys: false)
         )
 
@@ -216,8 +212,8 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
       date = Client.http_date(DateTime.add(DateTime.utc_now(), 3600, :second))
 
       conn =
-        signed_conn(priv, date: date)
-        |> VerifySignature.call(
+        VerifySignature.call(
+          signed_conn(priv, date: date),
           VerifySignature.init(key_fetcher: fetcher(pub), cache_keys: false)
         )
 
@@ -227,8 +223,8 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
 
     test "rejects a malformed Date", %{private_pem: priv, public_pem: pub} do
       conn =
-        signed_conn(priv, date: "yesterday")
-        |> VerifySignature.call(
+        VerifySignature.call(
+          signed_conn(priv, date: "yesterday"),
           VerifySignature.init(key_fetcher: fetcher(pub), cache_keys: false)
         )
 
@@ -254,8 +250,8 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
       date = Client.http_date(DateTime.add(DateTime.utc_now(), -600, :second))
 
       conn =
-        signed_conn(priv, date: date)
-        |> VerifySignature.call(
+        VerifySignature.call(
+          signed_conn(priv, date: date),
           VerifySignature.init(
             key_fetcher: fetcher(pub),
             cache_keys: false,
@@ -302,7 +298,7 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
       opts = VerifySignature.init(key_fetcher: counting, cache_keys: true)
 
       for _ <- 1..3 do
-        conn = signed_conn(priv) |> VerifySignature.call(opts)
+        conn = VerifySignature.call(signed_conn(priv), opts)
         refute conn.halted
       end
 
@@ -324,7 +320,7 @@ defmodule AmicApi.Plugs.VerifySignatureTest do
       opts = VerifySignature.init(key_fetcher: counting, cache_keys: false)
 
       for _ <- 1..2 do
-        conn = signed_conn(priv) |> VerifySignature.call(opts)
+        conn = VerifySignature.call(signed_conn(priv), opts)
         refute conn.halted
       end
 

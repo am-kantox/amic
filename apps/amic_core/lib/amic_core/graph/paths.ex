@@ -92,13 +92,14 @@ defmodule AmicCore.Graph.Paths do
         |> neighbours(node, directed)
         |> Enum.reduce({queue, best}, fn {neighbour, weight}, {q, b} ->
           step = cost + edge_cost(weight)
-          current = Map.get(b, {neighbour, next_depth})
 
-          if is_nil(current) or step < elem(current, 0) do
-            {[{step, next_depth, neighbour} | q],
-             Map.put(b, {neighbour, next_depth}, {step, {node, depth}})}
-          else
-            {q, b}
+          case Map.get(b, {neighbour, next_depth}) do
+            {best_step, _} when step >= best_step ->
+              {q, b}
+
+            _ ->
+              {[{step, next_depth, neighbour} | q],
+               Map.put(b, {neighbour, next_depth}, {step, {node, depth}})}
           end
         end)
 
@@ -147,8 +148,6 @@ defmodule AmicCore.Graph.Paths do
     }
   end
 
-  defp walk_back(_graph, _best, nil, acc), do: acc
-
   defp walk_back(graph, best, {node, _depth} = state, acc) do
     case Map.get(best, state) do
       nil ->
@@ -183,7 +182,6 @@ defmodule AmicCore.Graph.Paths do
   def format(%{hops: []}), do: "(same actor)"
 
   def format(%{hops: [first | _] = hops}) do
-    [first.from | Enum.map(hops, & &1.to)]
-    |> Enum.join(" -> ")
+    Enum.join([first.from | Enum.map(hops, & &1.to)], " -> ")
   end
 end

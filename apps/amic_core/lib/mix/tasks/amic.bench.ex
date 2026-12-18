@@ -34,10 +34,10 @@ defmodule Mix.Tasks.Amic.Bench do
 
     Mix.Task.run("app.start")
 
-    results = select(opts) |> Enum.map(&Ranking.run/1)
+    results = Enum.map(select(opts), &Ranking.run/1)
     failed = Enum.reject(results, & &1.ok)
 
-    if opts[:json] do
+    if Keyword.get(opts, :json) do
       IO.puts(Jason.encode!(%{results: results, ok: failed == []}, pretty: true))
     else
       IO.puts(Ranking.format(results))
@@ -51,7 +51,7 @@ defmodule Mix.Tasks.Amic.Bench do
   end
 
   defp select(opts) do
-    case opts[:scenario] do
+    case Keyword.get(opts, :scenario) do
       nil ->
         Ranking.scenarios()
 

@@ -112,13 +112,15 @@ defmodule AmicStore.InstanceHealth do
       )
 
     budgets =
-      Repo.all(
-        from(b in CrawlBudgetEntry,
-          group_by: b.host,
-          select: %{host: b.host, requests: sum(b.count)}
-        )
+      Map.new(
+        Repo.all(
+          from(b in CrawlBudgetEntry,
+            group_by: b.host,
+            select: %{host: b.host, requests: sum(b.count)}
+          )
+        ),
+        fn %{host: host, requests: requests} -> {host, requests || 0} end
       )
-      |> Map.new(fn %{host: host, requests: requests} -> {host, requests || 0} end)
 
     seen = MapSet.new(actors, & &1.host)
 

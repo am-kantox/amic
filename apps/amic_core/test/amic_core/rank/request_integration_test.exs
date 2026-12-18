@@ -110,10 +110,12 @@ defmodule AmicCore.Rank.RequestIntegrationTest do
       without = Score.rerank(graph(), @alice, candidates, subjects: [])
       with_subject = Score.rerank(graph(), @alice, candidates, subjects: ["rust"])
 
-      bob_without = Enum.find(without, fn {a, _, _} -> a == "https://b.example/bob" end)
-      bob_with = Enum.find(with_subject, fn {a, _, _} -> a == "https://b.example/bob" end)
+      {_, score_without, _} = Enum.find(without, fn {a, _, _} -> a == "https://b.example/bob" end)
 
-      assert elem(bob_with, 1) > elem(bob_without, 1)
+      {_, score_with, _} =
+        Enum.find(with_subject, fn {a, _, _} -> a == "https://b.example/bob" end)
+
+      assert score_with > score_without
     end
   end
 

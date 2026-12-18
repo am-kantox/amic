@@ -51,6 +51,44 @@ jobs:
           mix release amic --overwrite
           sh ops/scripts/smoke-release.sh
 
+  quality:
+    name: Code quality
+    runs-on: ubuntu-latest
+    env:
+      MIX_ENV: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+
+      - name: Cache deps and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-mix-quality-${{ hashFiles('mix.lock') }}
+          restore-keys: ${{ runner.os }}-mix-quality-
+
+      - name: Cache Dialyzer PLTs
+        uses: actions/cache@v4
+        with:
+          path: .dialyzer/*.plt*
+          key: ${{ runner.os }}-plt-${{ hashFiles('mix.lock') }}
+          restore-keys: ${{ runner.os }}-plt-
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Check for unused dependencies
+        run: mix deps.unlock --check-unused
+
+      - name: Run quality checks
+        run: mix quality.ci
+
   test:
     name: Test and benchmark
     runs-on: ubuntu-latest

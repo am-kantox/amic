@@ -60,7 +60,7 @@ defmodule AmicCrawl.Robots do
     case String.split(line, ":", parts: 2) do
       [field, value] ->
         key = field |> String.trim() |> String.downcase()
-        value = strip_comment(value) |> String.trim()
+        value = String.trim(strip_comment(value))
 
         case key do
           "user-agent" -> {:agent, String.downcase(value)}
@@ -103,20 +103,22 @@ defmodule AmicCrawl.Robots do
   end
 
   defp add_agent([%{rules: []} = current | rest], agent) do
-    [%{current | agents: current.agents ++ [agent]} | rest]
+    [%{current | agents: [agent | current.agents]} | rest]
   end
 
   defp add_agent(acc, agent) do
     [%{agents: [agent], rules: [], crawl_delay: nil} | acc]
   end
 
-  defp add_rule([current | rest], rule), do: [%{current | rules: current.rules ++ [rule]} | rest]
+  defp add_rule([current | rest], rule), do: [%{current | rules: [rule | current.rules]} | rest]
   defp add_rule([], rule), do: [%{agents: [], rules: [rule], crawl_delay: nil}]
 
   defp add_delay([current | rest], delay), do: [%{current | crawl_delay: delay} | rest]
   defp add_delay([], _delay), do: []
 
-  defp finalise(group), do: group
+  defp finalise(group) do
+    %{group | agents: Enum.reverse(group.agents), rules: Enum.reverse(group.rules)}
+  end
 
   @doc """
   Whether `path` may be fetched, given a parsed `robots.txt` and a user agent.
@@ -177,10 +179,8 @@ defmodule AmicCrawl.Robots do
   defp agent_matches?(token, agent), do: String.contains?(agent, token)
 
   defp longest_agent(agents, agent) do
-    agents
-    |> Enum.filter(&agent_matches?(&1, agent))
-    |> Enum.map(&String.length/1)
-    |> Enum.max(fn -> 0 end)
+    lengths = for token <- agents, agent_matches?(token, agent), do: String.length(token)
+    Enum.max(lengths, fn -> 0 end)
   end
 
   defp matching_rules(rules, path) do

@@ -299,32 +299,30 @@ defmodule AmicApi.AccountHandlers do
     state = params["state"]
     oauth_error = params["error"]
 
-    cond do
-      is_binary(oauth_error) and oauth_error != "" ->
-        redirect_with_error(conn, "Authorization was cancelled or denied by your instance.")
+    if is_binary(oauth_error) and oauth_error != "" do
+      redirect_with_error(conn, "Authorization was cancelled or denied by your instance.")
+    else
+      case FediverseOAuth.complete(code, state) do
+        {:ok, user, return_to} ->
+          {:ok, raw_token, _session} = Accounts.create_session(user)
 
-      true ->
-        case FediverseOAuth.complete(code, state) do
-          {:ok, user, return_to} ->
-            {:ok, raw_token, _session} = Accounts.create_session(user)
+          conn
+          |> Session.put_session_cookie(raw_token)
+          |> put_resp_header("location", return_to)
+          |> send_resp(302, "")
 
-            conn
-            |> Session.put_session_cookie(raw_token)
-            |> put_resp_header("location", return_to)
-            |> send_resp(302, "")
+        {:error, :invalid_state} ->
+          redirect_with_error(conn, "Sign-in session expired or invalid. Please try again.")
 
-          {:error, :invalid_state} ->
-            redirect_with_error(conn, "Sign-in session expired or invalid. Please try again.")
+        {:error, :account_suspended} ->
+          redirect_with_error(conn, "This account has been suspended.")
 
-          {:error, :account_suspended} ->
-            redirect_with_error(conn, "This account has been suspended.")
+        {:error, :account_rejected} ->
+          redirect_with_error(conn, "This account is not permitted to sign in.")
 
-          {:error, :account_rejected} ->
-            redirect_with_error(conn, "This account is not permitted to sign in.")
-
-          {:error, _reason} ->
-            redirect_with_error(conn, "Could not complete Fediverse sign-in. Please try again.")
-        end
+        {:error, _reason} ->
+          redirect_with_error(conn, "Could not complete Fediverse sign-in. Please try again.")
+      end
     end
   end
 
@@ -463,7 +461,7 @@ defmodule AmicApi.AccountHandlers do
          :ok <- Session.verify_csrf(conn, session),
          {:ok, body, conn} <- read_body(conn),
          {:ok, params} <- decode_json(body) do
-      target = params["actor"] |> ActorId.resolve_id()
+      target = ActorId.resolve_id(params["actor"])
       deliver_opts = Application.get_env(:amic_api, :user_inbox_opts, [])
 
       case UserFederation.follow_remote(user, target, deliver_opts) do
@@ -493,7 +491,7 @@ defmodule AmicApi.AccountHandlers do
          :ok <- Session.verify_csrf(conn, session),
          {:ok, body, conn} <- read_body(conn),
          {:ok, params} <- decode_json(body) do
-      target = params["actor"] |> ActorId.resolve_id()
+      target = ActorId.resolve_id(params["actor"])
       deliver_opts = Application.get_env(:amic_api, :user_inbox_opts, [])
 
       case UserFederation.unfollow_remote(user, target, deliver_opts) do
@@ -705,11 +703,13 @@ defmodule AmicApi.AccountHandlers do
       raw = params["seeds"] || params["actors"] || ""
 
       opts =
-        [
-          max_depth: params["max_depth"] || 2,
-          max_actors: params["max_actors"] || 100
-        ]
-        |> Keyword.merge(Application.get_env(:amic_api, :seed_crawl_opts, []))
+        Keyword.merge(
+          [
+            max_depth: params["max_depth"] || 2,
+            max_actors: params["max_actors"] || 100
+          ],
+          Application.get_env(:amic_api, :seed_crawl_opts, [])
+        )
 
       summary = SeedCrawl.enqueue_all(raw, opts)
 
@@ -770,8 +770,7 @@ defmodule AmicApi.AccountHandlers do
   end
 
   defp serialize_admin_user(%LocalUser{} = u) do
-    serialize_user(u)
-    |> Map.merge(%{
+    Map.merge(serialize_user(u), %{
       "registration_note" => u.registration_note,
       "invite_code_id" => u.invite_code_id,
       "approved_at" => u.approved_at && DateTime.to_iso8601(u.approved_at),
@@ -849,7 +848,7 @@ defmodule AmicApi.AccountHandlers do
 
   defp decode_json(body) do
     case Jason.decode(body) do
-      {:ok, map} when is_map(map) -> {:ok, map}
+      {:ok, %{} = map} -> {:ok, map}
       _ -> {:error, :invalid_json}
     end
   end

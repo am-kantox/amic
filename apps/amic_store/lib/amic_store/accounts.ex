@@ -39,7 +39,7 @@ defmodule AmicStore.Accounts do
   @spec register(map(), keyword()) ::
           {:ok, LocalUser.t()}
           | {:error, :invalid_password | :invalid_invite_code | Ecto.Changeset.t()}
-  def register(attrs, opts \\ []) when is_map(attrs) do
+  def register(%{} = attrs, opts \\ []) do
     password = map_get(attrs, :password)
 
     if not is_binary(password) or String.length(password) < @min_password_length do
@@ -218,15 +218,16 @@ defmodule AmicStore.Accounts do
     interval = Keyword.get(opts, :interval_seconds, 23 * 3_600)
     cutoff = DateTime.add(now_utc(), -interval, :second)
 
-    from(u in LocalUser,
-      where:
-        u.status == "active" and
-          u.self_import_enabled == true and
-          not is_nil(u.encrypted_oauth_token) and
-          (is_nil(u.last_self_import_at) or u.last_self_import_at <= ^cutoff),
-      order_by: [asc_nulls_first: u.last_self_import_at, asc: u.id]
+    Repo.all(
+      from(u in LocalUser,
+        where:
+          u.status == "active" and
+            u.self_import_enabled == true and
+            not is_nil(u.encrypted_oauth_token) and
+            (is_nil(u.last_self_import_at) or u.last_self_import_at <= ^cutoff),
+        order_by: [asc_nulls_first: u.last_self_import_at, asc: u.id]
+      )
     )
-    |> Repo.all()
   end
 
   # ---------------------------------------------------------------------------
@@ -244,8 +245,10 @@ defmodule AmicStore.Accounts do
       false
     else
       configured =
-        Application.get_env(:amic_store, :admin_handles, [])
-        |> Enum.map(&(&1 |> String.trim() |> String.trim_leading("@") |> String.downcase()))
+        Enum.map(
+          Application.get_env(:amic_store, :admin_handles, []),
+          &(&1 |> String.trim() |> String.trim_leading("@") |> String.downcase())
+        )
 
       normalized in configured
     end
@@ -388,7 +391,7 @@ defmodule AmicStore.Accounts do
 
   @spec consume_oauth_state(String.t() | nil) ::
           {:ok, FediverseOAuthState.t()} | {:error, :invalid_state}
-  def consume_oauth_state(raw_state) when is_binary(raw_state) and raw_state != "" do
+  def consume_oauth_state(<<_::utf8, _::binary>> = raw_state) do
     hash = Crypto.hash_token(raw_state)
     now = now_utc()
 
@@ -420,15 +423,15 @@ defmodule AmicStore.Accounts do
     candidates = [
       base,
       truncate_username("#{base}_#{host_slug}"),
-      truncate_username("#{base}_#{:crypto.strong_rand_bytes(3) |> Base.encode16(case: :lower)}")
+      truncate_username("#{base}_#{Base.encode16(:crypto.strong_rand_bytes(3), case: :lower)}")
     ]
 
     Enum.find(candidates, fn cand ->
       String.length(cand) >= 3 and
-        not MapSet.member?(LocalUser.reserved_usernames(), cand) and
+        not LocalUser.reserved_username?(cand) and
         is_nil(get_by_username(cand))
     end) ||
-      "u_" <> (:crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower))
+      "u_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
   end
 
   defp sanitize_username(raw) do
@@ -463,8 +466,7 @@ defmodule AmicStore.Accounts do
     if down == "" do
       nil
     else
-      from(u in LocalUser, where: fragment("lower(?)", u.username) == ^down, limit: 1)
-      |> Repo.one()
+      Repo.one(from(u in LocalUser, where: fragment("lower(?)", u.username) == ^down, limit: 1))
     end
   end
 
@@ -516,7 +518,7 @@ defmodule AmicStore.Accounts do
 
   @doc "Look up an active, non-expired session and its active user by raw cookie token."
   @spec get_session(String.t() | nil) :: {:ok, UserSession.t(), LocalUser.t()} | :error
-  def get_session(raw_token) when is_binary(raw_token) and raw_token != "" do
+  def get_session(<<_::utf8, _::binary>> = raw_token) do
     hash = Crypto.hash_token(raw_token)
     now = now_utc()
 
@@ -538,7 +540,7 @@ defmodule AmicStore.Accounts do
 
   @doc "Revoke a session by raw cookie token."
   @spec delete_session(String.t() | nil) :: :ok
-  def delete_session(raw_token) when is_binary(raw_token) and raw_token != "" do
+  def delete_session(<<_::utf8, _::binary>> = raw_token) do
     hash = Crypto.hash_token(raw_token)
     Repo.delete_all(from(s in UserSession, where: s.token_hash == ^hash))
     :ok
@@ -655,8 +657,7 @@ defmodule AmicStore.Accounts do
 
   @spec list_invites() :: [InviteCode.t()]
   def list_invites do
-    from(i in InviteCode, order_by: [desc: i.inserted_at, desc: i.id])
-    |> Repo.all()
+    Repo.all(from(i in InviteCode, order_by: [desc: i.inserted_at, desc: i.id]))
   end
 
   # ---------------------------------------------------------------------------
@@ -792,12 +793,13 @@ defmodule AmicStore.Accounts do
   def list_notes(%LocalUser{id: user_id}, opts \\ []) do
     limit = Keyword.get(opts, :limit, 20)
 
-    from(n in LocalUserNote,
-      where: n.user_id == ^user_id,
-      order_by: [desc: n.published_at, desc: n.id],
-      limit: ^limit
+    Repo.all(
+      from(n in LocalUserNote,
+        where: n.user_id == ^user_id,
+        order_by: [desc: n.published_at, desc: n.id],
+        limit: ^limit
+      )
     )
-    |> Repo.all()
   end
 
   @spec get_note_by_ap_id(String.t()) :: LocalUserNote.t() | nil
@@ -834,11 +836,11 @@ defmodule AmicStore.Accounts do
   end
 
   defp generate_invite_code do
-    raw = :crypto.strong_rand_bytes(9) |> Base.url_encode64(padding: false)
+    raw = Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false)
     "amic-" <> raw
   end
 
-  defp now_utc, do: DateTime.utc_now() |> DateTime.truncate(:second)
+  defp now_utc, do: DateTime.truncate(DateTime.utc_now(), :second)
 
   defp normalize_blank(nil), do: nil
 

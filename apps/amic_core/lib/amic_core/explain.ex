@@ -184,8 +184,7 @@ defmodule AmicCore.Explain do
 
       candidates ->
         limit = Keyword.get(opts, :limit, 200)
-        ids = candidates |> Enum.take(limit) |> Enum.map(&elem(&1, 0))
-        not Enum.member?(ids, actor)
+        not Enum.any?(Enum.take(candidates, limit), fn {id, _} -> id == actor end)
     end
   end
 

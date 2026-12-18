@@ -127,9 +127,7 @@ defmodule AmicCrawl.Worker.ProfileActorTest do
       assert :ok = ProfileActor.perform(job)
 
       topics =
-        Repo.all(ActorTopic)
-        |> Enum.filter(&(&1.actor_id == alice.id))
-        |> Enum.map(& &1.topic)
+        for row <- Repo.all(ActorTopic), row.actor_id == alice.id, do: row.topic
 
       assert "elixir" in topics
       assert "#kubernetes" in topics

@@ -39,7 +39,7 @@ defmodule AmicCrawl.Worker.ProfileActor do
   def new_job(ap_id, opts \\ []) when is_binary(ap_id) do
     args =
       case Keyword.get(opts, :outbox_url) do
-        url when is_binary(url) and url != "" -> %{"ap_id" => ap_id, "outbox_url" => url}
+        <<_::utf8, _::binary>> = url -> %{"ap_id" => ap_id, "outbox_url" => url}
         _ -> %{"ap_id" => ap_id}
       end
 
@@ -49,11 +49,13 @@ defmodule AmicCrawl.Worker.ProfileActor do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"backfill" => true} = args}) do
-    batch_size = Map.get(args, "limit", @default_backfill_batch)
-    ap_ids = unprofiled_actor_ids(batch_size)
+    ap_ids =
+      args
+      |> Map.get("limit", @default_backfill_batch)
+      |> unprofiled_actor_ids()
 
     Enum.each(ap_ids, fn ap_id ->
-      new_job(ap_id) |> Oban.insert()
+      Oban.insert(new_job(ap_id))
     end)
 
     if ap_ids != [] do
@@ -112,13 +114,14 @@ defmodule AmicCrawl.Worker.ProfileActor do
         from([_a, t, _o] in base, where: is_nil(t.id))
       end
 
-    from([a, _t, _o] in filtered,
-      distinct: [desc_nulls_last: a.indexed_at, desc: a.id],
-      order_by: [desc_nulls_last: a.indexed_at, desc: a.id],
-      limit: ^limit,
-      select: a.ap_id
+    Repo.all(
+      from([a, _t, _o] in filtered,
+        distinct: [desc_nulls_last: a.indexed_at, desc: a.id],
+        order_by: [desc_nulls_last: a.indexed_at, desc: a.id],
+        limit: ^limit,
+        select: a.ap_id
+      )
     )
-    |> Repo.all()
   end
 
   # A summary older than the TTL is treated as missing, so the backfill
@@ -169,8 +172,7 @@ defmodule AmicCrawl.Worker.ProfileActor do
     end
   end
 
-  defp resolve_outbox(ap_id, outbox_url, _opts)
-       when is_binary(outbox_url) and outbox_url != "" do
+  defp resolve_outbox(ap_id, <<_::utf8, _::binary>> = outbox_url, _opts) do
     {:ok, ap_id, outbox_url}
   end
 

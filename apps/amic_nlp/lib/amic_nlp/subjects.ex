@@ -62,12 +62,12 @@ defmodule AmicNlp.Subjects do
   """
   @spec canonicalise([String.t()]) :: [String.t()]
   def canonicalise(subjects) when is_list(subjects) do
-    subjects
-    |> Enum.filter(&is_binary/1)
-    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.map(fn term -> canonical_topic(term) || term end)
-    |> Enum.uniq()
+    for subject when is_binary(subject) <- subjects,
+        term = subject |> String.trim() |> String.downcase(),
+        term != "",
+        uniq: true do
+      canonical_topic(term) || term
+    end
   end
 
   def canonicalise(_), do: []
@@ -79,9 +79,10 @@ defmodule AmicNlp.Subjects do
   def canonical_topic(term) when is_binary(term) do
     normalised = term |> String.trim() |> String.downcase()
 
-    cond do
-      normalised in Topic.topics() -> normalised
-      true -> find_topic_for_term(normalised)
+    if normalised in Topic.topics() do
+      normalised
+    else
+      find_topic_for_term(normalised)
     end
   end
 

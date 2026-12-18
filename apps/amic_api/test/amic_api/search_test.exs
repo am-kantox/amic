@@ -48,7 +48,7 @@ defmodule AmicApi.SearchTest do
     end
 
     test "finds both actors sharing a prefix" do
-      ids = Search.actors("ali") |> Enum.map(& &1["id"])
+      ids = Enum.map(Search.actors("ali"), & &1["id"])
 
       assert "https://mastodon.example/users/alice" in ids
       assert "https://mastodon.example/users/alicia" in ids

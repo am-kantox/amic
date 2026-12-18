@@ -159,7 +159,7 @@ defmodule AmicActivitypub.Client do
   defp prepend_ids(items, acc) do
     Enum.reduce(items, acc, fn item, inner ->
       case item_id(item) do
-        id when is_binary(id) and id != "" -> [id | inner]
+        <<_::utf8, _::binary>> = id -> [id | inner]
         _ -> inner
       end
     end)
@@ -168,21 +168,19 @@ defmodule AmicActivitypub.Client do
   defp follow_next(next_ref, opts, pages_left, acc, seen) do
     next_url = page_url(next_ref)
 
-    cond do
-      pages_left <= 0 or is_nil(next_url) or MapSet.member?(seen, next_url) ->
-        {:ok, Enum.reverse(acc)}
+    if pages_left <= 0 or is_nil(next_url) or MapSet.member?(seen, next_url) do
+      {:ok, Enum.reverse(acc)}
+    else
+      case maybe_gate_page(next_url, opts) do
+        :ok ->
+          do_fetch_collection(next_url, opts, pages_left, acc, MapSet.put(seen, next_url))
 
-      true ->
-        case maybe_gate_page(next_url, opts) do
-          :ok ->
-            do_fetch_collection(next_url, opts, pages_left, acc, MapSet.put(seen, next_url))
+        {:error, :rate_limited} ->
+          {:ok, Enum.reverse(acc)}
 
-          {:error, :rate_limited} ->
-            {:ok, Enum.reverse(acc)}
-
-          {:error, _reason} ->
-            {:ok, Enum.reverse(acc)}
-        end
+        {:error, _reason} ->
+          {:ok, Enum.reverse(acc)}
+      end
     end
   end
 
@@ -249,19 +247,17 @@ defmodule AmicActivitypub.Client do
     next_url = page_url(next_ref)
     max_posts = Keyword.get(opts, :max_posts, 100)
 
-    cond do
-      length(acc) >= max_posts or pages_left <= 0 or is_nil(next_url) or
-          MapSet.member?(seen, next_url) ->
-        {:ok, Enum.reverse(acc)}
+    if length(acc) >= max_posts or pages_left <= 0 or is_nil(next_url) or
+         MapSet.member?(seen, next_url) do
+      {:ok, Enum.reverse(acc)}
+    else
+      case maybe_gate_page(next_url, opts) do
+        :ok ->
+          do_fetch_outbox(next_url, opts, pages_left, acc, MapSet.put(seen, next_url))
 
-      true ->
-        case maybe_gate_page(next_url, opts) do
-          :ok ->
-            do_fetch_outbox(next_url, opts, pages_left, acc, MapSet.put(seen, next_url))
-
-          {:error, _reason} ->
-            {:ok, Enum.reverse(acc)}
-        end
+        {:error, _reason} ->
+          {:ok, Enum.reverse(acc)}
+      end
     end
   end
 
@@ -279,14 +275,14 @@ defmodule AmicActivitypub.Client do
   (`as:Public` in `to` or `cc`).
   """
   @spec public_addressing?(map()) :: boolean()
-  def public_addressing?(obj) when is_map(obj) do
+  def public_addressing?(%{} = obj) do
     recipients = List.wrap(obj["to"]) ++ List.wrap(obj["cc"])
     Enum.any?(recipients, &(&1 in @public_collections))
   end
 
   def public_addressing?(_), do: false
 
-  defp extract_public_post(%{"type" => "Create", "object" => obj} = activity) when is_map(obj) do
+  defp extract_public_post(%{"type" => "Create", "object" => %{} = obj} = activity) do
     if public_addressing?(activity) or public_addressing?(obj) do
       extract_note(obj)
     else
@@ -303,15 +299,11 @@ defmodule AmicActivitypub.Client do
   defp extract_note(%{"id" => id, "content" => content} = obj)
        when is_binary(id) and is_binary(content) do
     published_at =
-      case obj["published"] do
-        ts when is_binary(ts) ->
-          case DateTime.from_iso8601(ts) do
-            {:ok, dt, _} -> DateTime.truncate(dt, :second)
-            _ -> nil
-          end
-
-        _ ->
-          nil
+      with ts when is_binary(ts) <- obj["published"],
+           {:ok, dt, _} <- DateTime.from_iso8601(ts) do
+        DateTime.truncate(dt, :second)
+      else
+        _ -> nil
       end
 
     {:ok, %{ap_id: id, text: content, published_at: published_at}}
@@ -369,8 +361,7 @@ defmodule AmicActivitypub.Client do
   defp extract_langs(doc) do
     doc
     |> Map.get("attachment", [])
-    |> Enum.filter(&is_map/1)
-    |> Enum.filter(fn a -> a["name"] == "Languages" end)
+    |> Enum.filter(fn a -> is_map(a) and a["name"] == "Languages" end)
     |> Enum.flat_map(fn a -> String.split(to_string(a["value"]), ~r/[,;\s]+/, trim: true) end)
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
@@ -440,9 +431,7 @@ defmodule AmicActivitypub.Client do
   end
 
   defp default_http_get(url, headers, _opts) do
-    if not safe_url?(url) do
-      {:error, :unsafe_url}
-    else
+    if safe_url?(url) do
       # `retry: false` is deliberate. Req retries 5xx by default, which means
       # hammering a server that is already struggling — the opposite of the
       # politeness this project is built around. Retry policy belongs to Oban
@@ -462,6 +451,8 @@ defmodule AmicActivitypub.Client do
         {:error, reason} ->
           {:error, {:http_error, reason}}
       end
+    else
+      {:error, :unsafe_url}
     end
   end
 

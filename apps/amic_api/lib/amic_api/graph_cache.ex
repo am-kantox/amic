@@ -160,7 +160,7 @@ defmodule AmicApi.GraphCache do
     poi == actor_id or Enum.any?(items, &(&1.actor == actor_id))
   end
 
-  defp mentions?(map, actor_id) when is_map(map) do
+  defp mentions?(%{} = map, actor_id) do
     Enum.any?(map, fn {_k, v} -> mentions?(v, actor_id) end)
   end
 

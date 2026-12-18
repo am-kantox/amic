@@ -23,7 +23,7 @@ defmodule AmicApi.Web.PageTest do
     end
 
     test "declares a viewport so it works on phones" do
-      assert Page.html() =~ ~s(name="viewport")
+      assert Page.html() =~ ~S(name="viewport")
     end
 
     test "has a title" do
@@ -42,8 +42,8 @@ defmodule AmicApi.Web.PageTest do
 
       # No CDN links, no external scripts, no remote fonts: the page must work
       # offline and add no supply-chain surface.
-      refute html =~ ~s(<script src=)
-      refute html =~ ~s(<link rel="stylesheet")
+      refute html =~ ~S(<script src=)
+      refute html =~ ~S(<link rel="stylesheet")
       refute html =~ "cdn."
       refute html =~ "googleapis"
     end
@@ -51,9 +51,9 @@ defmodule AmicApi.Web.PageTest do
     test "contains the request form" do
       html = Page.html()
 
-      assert html =~ ~s(id="form")
-      assert html =~ ~s(id="ap-id")
-      assert html =~ ~s(id="submit")
+      assert html =~ ~S(id="form")
+      assert html =~ ~S(id="ap-id")
+      assert html =~ ~S(id="submit")
     end
 
     test "calls the graph endpoint" do
@@ -84,9 +84,9 @@ defmodule AmicApi.Web.PageTest do
     test "exposes sign-in and Fediverse login directly from the home page" do
       html = Page.html()
 
-      assert html =~ ~s(href="/login")
-      assert html =~ ~s(href="/register")
-      assert html =~ ~s(id="home-fedi-form")
+      assert html =~ ~S(href="/login")
+      assert html =~ ~S(href="/register")
+      assert html =~ ~S(id="home-fedi-form")
       assert html =~ "/v1/auth/fediverse/start"
     end
 
@@ -98,15 +98,15 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ "var scale = Math.min"
       assert html =~ "--followed:"
       assert html =~ "Followed"
-      assert html =~ ~s(<a class="node)
-      assert html =~ ~s(<a class="graph-node")
+      assert html =~ ~S(<a class="node)
+      assert html =~ ~S(<a class="graph-node")
       assert html =~ "Top 10%"
       assert html =~ "Next 20%"
       assert html =~ "Others"
-      assert html =~ ~s(id="graph-zoom-in")
-      assert html =~ ~s(id="graph-zoom-out")
-      assert html =~ ~s(id="graph-zoom-reset")
-      assert html =~ ~s(id="graph-zoom-pct")
+      assert html =~ ~S(id="graph-zoom-in")
+      assert html =~ ~S(id="graph-zoom-out")
+      assert html =~ ~S(id="graph-zoom-reset")
+      assert html =~ ~S(id="graph-zoom-pct")
       assert html =~ "function zoomAt"
       assert html =~ "addEventListener('wheel'"
     end
@@ -114,13 +114,13 @@ defmodule AmicApi.Web.PageTest do
     test "includes favicon links, webmanifest, and header logo" do
       html = Page.html()
 
-      assert html =~ ~s(href="/favicon.ico")
-      assert html =~ ~s(href="/static/favicon-16x16.png")
-      assert html =~ ~s(href="/static/favicon-32x32.png")
-      assert html =~ ~s(href="/static/favicon-48x48.png")
-      assert html =~ ~s(href="/apple-touch-icon.png")
-      assert html =~ ~s(href="/site.webmanifest")
-      assert html =~ ~s(src="/static/logo-64.png")
+      assert html =~ ~S(href="/favicon.ico")
+      assert html =~ ~S(href="/static/favicon-16x16.png")
+      assert html =~ ~S(href="/static/favicon-32x32.png")
+      assert html =~ ~S(href="/static/favicon-48x48.png")
+      assert html =~ ~S(href="/apple-touch-icon.png")
+      assert html =~ ~S(href="/site.webmanifest")
+      assert html =~ ~S(src="/static/logo-64.png")
     end
 
     test "persists last person of interest in a cookie and defaults to signed-in user handle" do
@@ -129,9 +129,9 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ "amic_last_poi"
       assert html =~ "setCookie('amic_last_poi'"
       assert html =~ "apInput.value = d.user.handle"
-      assert html =~ ~s(id="refresh-crawl")
+      assert html =~ ~S(id="refresh-crawl")
       assert html =~ "/v1/crawl"
-      assert html =~ ~s(id="actor-card")
+      assert html =~ ~S(id="actor-card")
       assert html =~ "data-node-id="
       assert html =~ "showActorCard"
     end

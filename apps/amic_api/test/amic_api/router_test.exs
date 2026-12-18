@@ -108,7 +108,7 @@ defmodule AmicApi.RouterTest do
   end
 
   defp get_json(path) do
-    conn(:get, path) |> AmicApi.Router.call(@opts)
+    AmicApi.Router.call(conn(:get, path), @opts)
   end
 
   defp body(conn), do: Jason.decode!(conn.resp_body)
@@ -141,19 +141,19 @@ defmodule AmicApi.RouterTest do
     end
 
     test "advertises the query endpoint" do
-      doc = get_json("/actor") |> body()
+      doc = body(get_json("/actor"))
       assert doc["amic:queryEndpoint"] =~ "/v1/suggestions"
     end
 
     test "advertises supported languages and subjects" do
-      doc = get_json("/actor") |> body()
+      doc = body(get_json("/actor"))
       assert is_list(doc["amic:supportedLanguages"])
       assert "ca" in doc["amic:supportedLanguages"]
       assert is_list(doc["amic:supportedSubjects"])
     end
 
     test "is valid JSON-LD with both contexts" do
-      doc = get_json("/actor") |> body()
+      doc = body(get_json("/actor"))
       assert "https://www.w3.org/ns/activitystreams" in doc["@context"]
       assert "https://w3id.org/fep/7e9f" in doc["@context"]
     end
@@ -488,7 +488,7 @@ defmodule AmicApi.RouterTest do
 
       assert conn.status == 200
       assert body(conn)["hosts"] == []
-      assert body(conn)["day"] == Date.utc_today() |> Date.to_iso8601()
+      assert body(conn)["day"] == Date.to_iso8601(Date.utc_today())
     end
 
     test "reports spent budget per host" do
@@ -1054,7 +1054,7 @@ defmodule AmicApi.RouterTest do
             {"/static/logo-128.png", "image/png"},
             {"/static/logo-256.png", "image/png"}
           ] do
-        conn = conn(:get, path) |> AmicApi.Router.call(@opts)
+        conn = AmicApi.Router.call(conn(:get, path), @opts)
         assert conn.status == 200, "expected 200 for #{path}, got #{conn.status}"
         assert byte_size(conn.resp_body) > 0
         [ct] = Plug.Conn.get_resp_header(conn, "content-type")

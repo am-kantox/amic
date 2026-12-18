@@ -60,7 +60,7 @@ defmodule AmicCore.Request do
   @spec new(keyword() | map()) :: {:ok, t()} | {:error, term()}
   def new(attrs) when is_list(attrs), do: new(Map.new(attrs))
 
-  def new(attrs) when is_map(attrs) do
+  def new(%{} = attrs) do
     with {:ok, poi} <- fetch_person_of_interest(attrs) do
       {:ok,
        %__MODULE__{
@@ -98,11 +98,14 @@ defmodule AmicCore.Request do
   """
   @spec normalise_languages(term()) :: [String.t()]
   def normalise_languages(languages) when is_list(languages) do
-    languages
-    |> Enum.filter(&is_binary/1)
-    |> Enum.map(&String.downcase(String.trim(&1)))
-    |> Enum.filter(&valid_language_tag?/1)
-    |> Enum.uniq()
+    normalised =
+      for lang when is_binary(lang) <- languages,
+          tag = String.downcase(String.trim(lang)),
+          valid_language_tag?(tag) do
+        tag
+      end
+
+    Enum.uniq(normalised)
   end
 
   def normalise_languages(_), do: []
@@ -112,11 +115,14 @@ defmodule AmicCore.Request do
   """
   @spec normalise_subjects(term()) :: [String.t()]
   def normalise_subjects(subjects) when is_list(subjects) do
-    subjects
-    |> Enum.filter(&is_binary/1)
-    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.uniq()
+    normalised =
+      for subject when is_binary(subject) <- subjects,
+          term = subject |> String.trim() |> String.downcase(),
+          term != "" do
+        term
+      end
+
+    Enum.uniq(normalised)
   end
 
   def normalise_subjects(_), do: []

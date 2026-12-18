@@ -48,21 +48,19 @@ defmodule AmicApi.FediverseOAuth do
     trimmed = String.trim(input)
 
     host =
-      cond do
-        trimmed == "" ->
-          nil
+      if trimmed == "" do
+        nil
+      else
+        case ActorId.extract_handle(trimmed) do
+          {:ok, {h, _user}} ->
+            h
 
-        true ->
-          case ActorId.extract_handle(trimmed) do
-            {:ok, {h, _user}} ->
-              h
-
-            :error ->
-              parse_bare_host(trimmed)
-          end
+          :error ->
+            parse_bare_host(trimmed)
+        end
       end
 
-    with h when is_binary(h) and h != "" <- host,
+    with <<_::utf8, _::binary>> = h <- host,
          true <- String.contains?(h, "."),
          true <- Client.safe_url?("https://#{h}/api/v1/apps") do
       {:ok, String.downcase(h)}
@@ -147,8 +145,7 @@ defmodule AmicApi.FediverseOAuth do
   def sync_user(%AmicStore.LocalUser{self_import_enabled: false}, _opts),
     do: {:error, :self_import_disabled}
 
-  def sync_user(%AmicStore.LocalUser{external_host: host} = user, opts)
-      when is_binary(host) and host != "" do
+  def sync_user(%AmicStore.LocalUser{external_host: <<_::utf8, _::binary>> = host} = user, opts) do
     with {:ok, token} <- Accounts.decrypt_oauth_token(user),
          {:ok, remote_info} <- verify_credentials(host, token, opts) do
       :ok = do_import_self_profile(host, remote_info, token, opts)
@@ -221,7 +218,7 @@ defmodule AmicApi.FediverseOAuth do
     }
 
     case http_request(:post, url, body, [], opts) do
-      {:ok, %{"access_token" => token}} when is_binary(token) and token != "" ->
+      {:ok, %{"access_token" => <<_::utf8, _::binary>> = token}} ->
         {:ok, token}
 
       {:ok, _} ->
@@ -237,7 +234,7 @@ defmodule AmicApi.FediverseOAuth do
     headers = [{"authorization", "Bearer #{access_token}"}]
 
     case http_request(:get, url, nil, headers, opts) do
-      {:ok, %{"username" => username} = acct} when is_binary(username) and username != "" ->
+      {:ok, %{"username" => <<_::utf8, _::binary>> = username} = acct} ->
         external_ap_id = canonical_account_ap_id(host, acct)
 
         {:ok,
@@ -263,7 +260,7 @@ defmodule AmicApi.FediverseOAuth do
     username = acct["username"]
 
     case acct["url"] do
-      u when is_binary(u) and u != "" ->
+      <<_::utf8, _::binary>> = u ->
         case URI.parse(u) do
           %URI{scheme: "https", host: uhost, path: "/@" <> u_name} when is_binary(uhost) ->
             "https://#{String.downcase(uhost)}/users/#{u_name}"
@@ -310,7 +307,7 @@ defmodule AmicApi.FediverseOAuth do
       })
 
     case remote_info.remote_id do
-      id when is_binary(id) and id != "" ->
+      <<_::utf8, _::binary>> = id ->
         headers = [{"authorization", "Bearer #{access_token}"}]
         import_self_following(host, id, ap_id, headers, opts)
         import_self_statuses(host, id, ap_id, headers, opts)
@@ -323,17 +320,17 @@ defmodule AmicApi.FediverseOAuth do
   end
 
   defp import_self_following(host, remote_id, ap_id, headers, opts) do
-    fetch_following_pages(host, remote_id, headers, opts, @max_following_pages, nil, [])
-    |> Enum.each(fn acct ->
-      target_url = canonical_account_ap_id(host, acct)
+    Enum.each(
+      fetch_following_pages(host, remote_id, headers, opts, @max_following_pages, nil, []),
+      fn acct ->
+        target_url = canonical_account_ap_id(host, acct)
 
-      if Client.safe_url?(target_url) do
-        _ = CrawlStore.insert_follow(ap_id, target_url)
+        if Client.safe_url?(target_url) do
+          _ = CrawlStore.insert_follow(ap_id, target_url)
+        end
       end
-    end)
+    )
   end
-
-  defp fetch_following_pages(_host, _remote_id, _headers, _opts, 0, _max_id, acc), do: acc
 
   defp fetch_following_pages(host, remote_id, headers, opts, pages_left, max_id, acc) do
     qs =
@@ -347,8 +344,8 @@ defmodule AmicApi.FediverseOAuth do
       {:ok, list} when is_list(list) and list != [] ->
         next_acc = acc ++ list
 
-        case List.last(list) do
-          %{"id" => last_id} when length(list) >= 80 and pages_left > 1 ->
+        case {List.last(list), Enum.drop(list, 79)} do
+          {%{"id" => last_id}, [_ | _]} when pages_left > 1 ->
             fetch_following_pages(
               host,
               remote_id,
@@ -423,7 +420,7 @@ defmodule AmicApi.FediverseOAuth do
         |> Enum.flat_map(& &1.langs)
         |> Enum.frequencies()
         |> Enum.sort_by(fn {lang, count} -> {-count, lang} end)
-        |> Enum.map(&elem(&1, 0))
+        |> Enum.map(fn {lang, _count} -> lang end)
 
       if langs != [] do
         case Repo.get_by(Actor, ap_id: ap_id) do
@@ -437,8 +434,6 @@ defmodule AmicApi.FediverseOAuth do
       end
     end
   end
-
-  defp fetch_status_pages(_host, _remote_id, _headers, _opts, 0, _max_id, acc), do: acc
 
   defp fetch_status_pages(host, remote_id, headers, opts, pages_left, max_id, acc) do
     if length(acc) >= @max_import_posts do
@@ -454,8 +449,8 @@ defmodule AmicApi.FediverseOAuth do
         {:ok, list} when is_list(list) and list != [] ->
           next_acc = acc ++ list
 
-          case List.last(list) do
-            %{"id" => last_id} when length(list) >= 40 and pages_left > 1 ->
+          case {List.last(list), Enum.drop(list, 39)} do
+            {%{"id" => last_id}, [_ | _]} when pages_left > 1 ->
               fetch_status_pages(
                 host,
                 remote_id,
@@ -486,15 +481,15 @@ defmodule AmicApi.FediverseOAuth do
   defp parse_datetime(_), do: nil
 
   defp http_request(method, url, body, headers, opts) do
-    if not Client.safe_url?(url) do
-      {:error, :unsafe_url}
-    else
+    if Client.safe_url?(url) do
       client =
         Keyword.get(opts, :http_client) ||
           Application.get_env(:amic_api, :fediverse_oauth_http_client) ||
           (&default_http_request/4)
 
       client.(method, url, body, headers)
+    else
+      {:error, :unsafe_url}
     end
   end
 
@@ -547,7 +542,7 @@ defmodule AmicApi.FediverseOAuth do
       end
 
     case URI.parse(normalized) do
-      %URI{host: host} when is_binary(host) and host != "" -> String.downcase(host)
+      %URI{host: <<_::utf8, _::binary>> = host} -> String.downcase(host)
       _ -> nil
     end
   end

@@ -23,8 +23,8 @@ defmodule AmicApi.Peer do
   """
 
   alias AmicActivitypub.Client
-  alias AmicCrawl.RateLimiter
   alias AmicCore.Summary
+  alias AmicCrawl.RateLimiter
 
   require Logger
 
@@ -65,9 +65,8 @@ defmodule AmicApi.Peer do
 
       :ok ->
         with {:ok, body} <- get(url, opts),
-             {:ok, decoded} <- decode(body),
-             {:ok, summary} <- Summary.from_map(decoded) do
-          {:ok, summary}
+             {:ok, decoded} <- decode(body) do
+          Summary.from_map(decoded)
         end
     end
   end
@@ -98,11 +97,11 @@ defmodule AmicApi.Peer do
     client.(url, [])
   end
 
-  defp decode(body) when is_map(body), do: {:ok, body}
+  defp decode(%{} = body), do: {:ok, body}
 
   defp decode(body) when is_binary(body) do
     case Jason.decode(body) do
-      {:ok, decoded} when is_map(decoded) -> {:ok, decoded}
+      {:ok, %{} = decoded} -> {:ok, decoded}
       {:ok, _} -> {:error, :invalid_summary}
       {:error, reason} -> {:error, {:invalid_json, reason}}
     end

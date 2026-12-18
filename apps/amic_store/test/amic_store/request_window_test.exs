@@ -7,7 +7,7 @@ defmodule AmicStore.RequestWindowTest do
   """
   use AmicStore.DataCase, async: false
 
-  alias AmicStore.{RequestWindow, RequestWindowEntry, Repo}
+  alias AmicStore.{Repo, RequestWindow, RequestWindowEntry}
 
   @now ~U[2026-12-14 12:00:00Z]
 

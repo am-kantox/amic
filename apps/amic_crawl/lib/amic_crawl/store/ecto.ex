@@ -41,7 +41,7 @@ defmodule AmicCrawl.Store.Ecto do
       langs: doc.langs,
       discoverable: doc.discoverable,
       opted_out: opted_out,
-      indexed_at: DateTime.utc_now() |> DateTime.truncate(:second)
+      indexed_at: DateTime.truncate(DateTime.utc_now(), :second)
     }
 
     if opted_out do
@@ -91,18 +91,17 @@ defmodule AmicCrawl.Store.Ecto do
   `topics` is a `%{topic => weight}` map as produced by `AmicNlp.Topic`.
   """
   @spec upsert_topics(String.t(), %{String.t() => float()}) :: :ok | {:error, term()}
-  def upsert_topics(ap_id, topics) when is_map(topics) do
+  def upsert_topics(ap_id, %{} = topics) do
     with {:ok, actor_id} <- ensure_actor(ap_id) do
-      Repo.transaction(fn ->
-        Repo.delete_all(from(t in ActorTopic, where: t.actor_id == ^actor_id))
+      case Repo.transaction(fn ->
+             Repo.delete_all(from(t in ActorTopic, where: t.actor_id == ^actor_id))
 
-        Enum.each(topics, fn {topic, weight} ->
-          %ActorTopic{}
-          |> ActorTopic.changeset(%{actor_id: actor_id, topic: topic, weight: weight})
-          |> Repo.insert(on_conflict: :nothing)
-        end)
-      end)
-      |> case do
+             Enum.each(topics, fn {topic, weight} ->
+               %ActorTopic{}
+               |> ActorTopic.changeset(%{actor_id: actor_id, topic: topic, weight: weight})
+               |> Repo.insert(on_conflict: :nothing)
+             end)
+           end) do
         {:ok, _} -> :ok
         {:error, reason} -> {:error, reason}
       end
@@ -118,8 +117,10 @@ defmodule AmicCrawl.Store.Ecto do
   """
   @spec update_content_summary(String.t(), String.t(), map()) :: :ok | {:error, term()}
   def update_content_summary(ap_id, summary, summaries \\ %{})
-      when is_binary(ap_id) and is_binary(summary) and is_map(summaries) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+  def update_content_summary(ap_id, summary, %{} = summaries)
+      when is_binary(ap_id) and is_binary(summary) do
+    now = DateTime.truncate(DateTime.utc_now(), :second)
 
     case Repo.get_by(Actor, ap_id: ap_id) do
       nil ->
@@ -127,10 +128,11 @@ defmodule AmicCrawl.Store.Ecto do
 
       actor ->
         attrs =
-          %{content_summary: summary, summary_updated_at: now}
-          |> then(fn a ->
-            if map_size(summaries) > 0, do: Map.put(a, :summary_langs, summaries), else: a
-          end)
+          if map_size(summaries) > 0 do
+            %{content_summary: summary, summary_updated_at: now, summary_langs: summaries}
+          else
+            %{content_summary: summary, summary_updated_at: now}
+          end
 
         actor
         |> Actor.changeset(attrs)

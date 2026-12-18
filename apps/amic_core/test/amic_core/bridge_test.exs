@@ -47,7 +47,7 @@ defmodule AmicCore.BridgeTest do
 
     test "never suggests already-followed actors" do
       results = Bridge.suggest(two_clusters(), @seed, limit: 10, max_overlap: 1.0)
-      actors = Enum.map(results, &elem(&1, 0))
+      actors = Enum.map(results, fn {actor, _, _} -> actor end)
       refute "a1" in actors
       refute "a2" in actors
     end
@@ -62,27 +62,29 @@ defmodule AmicCore.BridgeTest do
         |> Graph.add_edge("c1", "a1", :social)
         |> Graph.add_edge("c1", "b1", :social)
 
-      assert "c1" in (Bridge.suggest(graph, @seed, limit: 10, max_overlap: 0.5)
-                      |> Enum.map(&elem(&1, 0)))
+      assert "c1" in Enum.map(
+               Bridge.suggest(graph, @seed, limit: 10, max_overlap: 0.5),
+               fn {actor, _, _} -> actor end
+             )
 
-      refute "c1" in (Bridge.suggest(graph, @seed, limit: 10, max_overlap: 0.4)
-                      |> Enum.map(&elem(&1, 0)))
+      refute "c1" in Enum.map(
+               Bridge.suggest(graph, @seed, limit: 10, max_overlap: 0.4),
+               fn {actor, _, _} -> actor end
+             )
     end
 
     test "a candidate following exactly what the seed follows is excluded" do
-      # Make a1 follow exactly the seed's set: overlap becomes 1.0.
+      # Make a1 follow itself (meaningless) and a2 follow a1 so a2's follow set
+      # is a strict subset of the seed's.
       graph =
         two_clusters()
         |> Graph.add_edge("a1", "a1", :social)
-
-      # Self-edges are meaningless, so check the real case instead: an actor
-      # whose follow set is a strict subset of the seed's.
-      graph =
-        graph
         |> Graph.add_edge("a2", "a1", :social)
 
-      refute "a2" in (Bridge.suggest(graph, @seed, limit: 10, max_overlap: 0.5)
-                      |> Enum.map(&elem(&1, 0)))
+      refute "a2" in Enum.map(
+               Bridge.suggest(graph, @seed, limit: 10, max_overlap: 0.5),
+               fn {actor, _, _} -> actor end
+             )
     end
 
     test "a permissive overlap threshold admits more candidates" do
@@ -97,7 +99,7 @@ defmodule AmicCore.BridgeTest do
     end
 
     test "results are sorted descending" do
-      scores = Bridge.suggest(two_clusters(), @seed, limit: 10) |> Enum.map(&elem(&1, 1))
+      scores = Enum.map(Bridge.suggest(two_clusters(), @seed, limit: 10), fn {_, s, _} -> s end)
       assert scores == Enum.sort(scores, :desc)
     end
 
@@ -106,17 +108,13 @@ defmodule AmicCore.BridgeTest do
     end
 
     test "excludes opted-out actors" do
-      graph =
-        two_clusters()
-        |> Graph.put_actor(id: "connector", opted_out: true)
+      graph = Graph.put_actor(two_clusters(), id: "connector", opted_out: true)
 
       refute Enum.any?(Bridge.suggest(graph, @seed), fn {a, _, _} -> a == "connector" end)
     end
 
     test "excludes non-discoverable actors" do
-      graph =
-        two_clusters()
-        |> Graph.put_actor(id: "connector", discoverable: false)
+      graph = Graph.put_actor(two_clusters(), id: "connector", discoverable: false)
 
       refute Enum.any?(Bridge.suggest(graph, @seed), fn {a, _, _} -> a == "connector" end)
     end

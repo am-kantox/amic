@@ -42,7 +42,7 @@ defmodule AmicStore.DeferredUrl do
     deferred
     |> cast(attrs, @required ++ [:depth, :reason, :attempts, :next_attempt_at])
     |> validate_required(@required)
-    |> validate_inclusion(:reason, ~w(rate_limited budget_exhausted))
+    |> validate_inclusion(:reason, ~W(rate_limited budget_exhausted))
     |> validate_number(:depth, greater_than_or_equal_to: 0)
     |> validate_number(:attempts, greater_than_or_equal_to: 0)
     |> unique_constraint([:url, :seed])

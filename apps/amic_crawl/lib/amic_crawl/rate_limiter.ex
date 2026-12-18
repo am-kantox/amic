@@ -104,8 +104,11 @@ defmodule AmicCrawl.RateLimiter do
     now = state.clock.()
     rate = effective_rate(state, host)
     burst = effective_burst(state, host)
-    bucket = Map.get(state.buckets, host, new_bucket(burst, now))
-    bucket = refill(bucket, now, rate, burst)
+
+    bucket =
+      state.buckets
+      |> Map.get(host, new_bucket(burst, now))
+      |> refill(now, rate, burst)
 
     if bucket.tokens >= 1.0 do
       bucket = %{bucket | tokens: bucket.tokens - 1.0}

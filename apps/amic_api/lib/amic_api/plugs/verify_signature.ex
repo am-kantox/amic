@@ -297,8 +297,10 @@ defmodule AmicApi.Plugs.VerifySignature do
     headers =
       conn.req_headers
       |> Map.new()
-      |> Map.put("host", host_header)
-      |> Map.put("digest", digest_of(conn, body))
+      |> Map.merge(%{
+        "host" => host_header,
+        "digest" => digest_of(conn, body)
+      })
 
     Signature.verify(method, path, headers, pem)
   end

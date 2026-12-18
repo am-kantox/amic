@@ -255,7 +255,7 @@ defmodule AmicApi.PublicGraphTest do
       fresh
       |> Actor.changeset(%{
         content_summary: "Fresh summary",
-        summary_updated_at: DateTime.utc_now() |> DateTime.truncate(:second)
+        summary_updated_at: DateTime.truncate(DateTime.utc_now(), :second)
       })
       |> Repo.update()
 

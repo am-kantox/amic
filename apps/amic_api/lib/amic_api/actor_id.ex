@@ -223,14 +223,15 @@ defmodule AmicApi.ActorId do
         down_user = String.downcase(username)
 
         by_username =
-          from(a in Actor,
-            where:
-              fragment("lower(?)", a.host) == ^down_host and
-                fragment("lower(?)", a.preferred_username) == ^down_user,
-            order_by: [desc_nulls_last: a.indexed_at, asc: a.id],
-            limit: 1
+          Repo.one(
+            from(a in Actor,
+              where:
+                fragment("lower(?)", a.host) == ^down_host and
+                  fragment("lower(?)", a.preferred_username) == ^down_user,
+              order_by: [desc_nulls_last: a.indexed_at, asc: a.id],
+              limit: 1
+            )
           )
-          |> Repo.one()
 
         by_username || lookup_by_candidate_ap_ids(input)
 
@@ -249,12 +250,13 @@ defmodule AmicApi.ActorId do
     if candidates == [] do
       nil
     else
-      from(a in Actor,
-        where: fragment("lower(?)", a.ap_id) in ^candidates,
-        order_by: [desc_nulls_last: a.indexed_at, asc: a.id],
-        limit: 1
+      Repo.one(
+        from(a in Actor,
+          where: fragment("lower(?)", a.ap_id) in ^candidates,
+          order_by: [desc_nulls_last: a.indexed_at, asc: a.id],
+          limit: 1
+        )
       )
-      |> Repo.one()
     end
   end
 
@@ -282,8 +284,7 @@ defmodule AmicApi.ActorId do
             "#{scheme}://#{remote_host}/m/#{mag}"
 
           :none ->
-            %URI{uri | scheme: scheme, host: host, path: path, fragment: nil}
-            |> URI.to_string()
+            URI.to_string(%URI{uri | scheme: scheme, host: host, path: path, fragment: nil})
         end
 
       _ ->
@@ -306,7 +307,7 @@ defmodule AmicApi.ActorId do
   defp remote_profile_target(nil), do: :none
 
   defp remote_profile_target(path) do
-    segments = path |> String.split("/", trim: true)
+    segments = String.split(path, "/", trim: true)
 
     case segments do
       ["@" <> rest] ->

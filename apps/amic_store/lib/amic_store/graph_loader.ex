@@ -74,8 +74,7 @@ defmodule AmicStore.GraphLoader do
   defp opted_out_set([]), do: MapSet.new()
 
   defp opted_out_set(ap_ids) do
-    Repo.all(from(o in OptOutEntry, where: o.ap_id in ^ap_ids, select: o.ap_id))
-    |> MapSet.new()
+    MapSet.new(Repo.all(from(o in OptOutEntry, where: o.ap_id in ^ap_ids, select: o.ap_id)))
   end
 
   defp add_follow_edges(graph, follows, id_to_ap) do
@@ -117,7 +116,7 @@ defmodule AmicStore.GraphLoader do
           weighted_ids
           |> Enum.sort_by(fn {w, id} -> {-w, id} end)
           |> Enum.take(max_bucket)
-          |> Enum.map(&elem(&1, 1))
+          |> Enum.map(fn {_w, id} -> id end)
 
         unordered_pairs(ids)
       end)
@@ -176,8 +175,11 @@ defmodule AmicStore.GraphLoader do
 
       actor ->
         # The seed is always included, even at depth 0.
-        ids = MapSet.put(expand([actor.id], depth, MapSet.new(), opts), actor.id)
-        id_list = MapSet.to_list(ids)
+        id_list =
+          [actor.id]
+          |> expand(depth, MapSet.new(), opts)
+          |> MapSet.put(actor.id)
+          |> MapSet.to_list()
 
         actors = Repo.all(from(a in Actor, where: a.id in ^id_list))
 

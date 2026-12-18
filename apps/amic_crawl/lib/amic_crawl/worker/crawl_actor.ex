@@ -51,10 +51,6 @@ defmodule AmicCrawl.Worker.CrawlActor do
         )
 
         :ok
-
-      {:error, reason} ->
-        Logger.warning("amic: crawl failed for #{url}: #{inspect(reason)}")
-        {:error, reason}
     end
   end
 
@@ -116,13 +112,15 @@ defmodule AmicCrawl.Worker.CrawlActor do
   # tests can run the worker without a network or a live instance. In production
   # the args are absent and the defaults (enforce robots and budgets) apply.
   defp collaborator_opts(args) do
-    [
-      client: module_arg(args, "client"),
-      store: module_arg(args, "store"),
-      robots: atom_arg(args, "robots"),
-      budget: atom_arg(args, "budget")
-    ]
-    |> Enum.reject(fn {_k, v} -> is_nil(v) end)
+    Enum.reject(
+      [
+        client: module_arg(args, "client"),
+        store: module_arg(args, "store"),
+        robots: atom_arg(args, "robots"),
+        budget: atom_arg(args, "budget")
+      ],
+      fn {_k, v} -> is_nil(v) end
+    )
   end
 
   defp module_arg(args, key) do

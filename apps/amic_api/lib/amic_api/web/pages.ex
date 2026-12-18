@@ -171,11 +171,11 @@ defmodule AmicApi.Web.Pages do
         <span class="tag">federated subscription suggestions</span>
       </div>
       <nav id="nav">
-        <a href="/" class="#{if active_nav == :home, do: "active"}">Graph</a>
-        <a href="/account" id="nav-account" class="#{if active_nav == :account, do: "active"}" style="display:none">Account</a>
-        <a href="/admin" id="nav-admin" class="#{if active_nav == :admin, do: "active"}" style="display:none">Admin</a>
-        <a href="/login" id="nav-login" class="#{if active_nav == :login, do: "active"}">Sign in</a>
-        <a href="/register" id="nav-register" class="#{if active_nav == :register, do: "active"}">Register</a>
+        <a href="/">Graph</a>
+        <a href="/account" id="nav-account" class="#{nav_class(active_nav, :account)}" style="display:none">Account</a>
+        <a href="/admin" id="nav-admin" class="#{nav_class(active_nav, :admin)}" style="display:none">Admin</a>
+        <a href="/login" id="nav-login" class="#{nav_class(active_nav, :login)}">Sign in</a>
+        <a href="/register" id="nav-register" class="#{nav_class(active_nav, :register)}">Register</a>
         <button type="button" id="nav-logout" class="link" style="display:none">Sign out</button>
       </nav>
     </header>
@@ -879,7 +879,7 @@ defmodule AmicApi.Web.Pages do
 
     notes_html =
       if notes == [] do
-        ~s(<div class="empty">No public notes yet.</div>)
+        ~S(<div class="empty">No public notes yet.</div>)
       else
         Enum.map_join(notes, "", fn n ->
           """
@@ -913,6 +913,9 @@ defmodule AmicApi.Web.Pages do
 
     shell(handle, :none, body, "")
   end
+
+  defp nav_class(active, active), do: "active"
+  defp nav_class(_active, _target), do: ""
 
   defp escape_html(str) do
     str

@@ -172,9 +172,11 @@ defmodule AmicCore.Rank.Auto do
     results
     |> Enum.map(fn {i, score} -> {elem(node_tuple, i), score} end)
     |> Enum.reject(fn {actor, _} -> MapSet.member?(exclude, actor) end)
-    |> Enum.filter(fn {actor, _} -> Graph.suggestable?(graph, actor) end)
-    |> Enum.filter(fn {actor, _} -> lang_match?(graph, actor, langs) end)
-    |> Enum.filter(fn {actor, _} -> subject_match?(graph, actor, subjects) end)
+    |> Enum.filter(fn {actor, _} ->
+      Graph.suggestable?(graph, actor) and
+        lang_match?(graph, actor, langs) and
+        subject_match?(graph, actor, subjects)
+    end)
     |> Enum.take(limit)
   end
 

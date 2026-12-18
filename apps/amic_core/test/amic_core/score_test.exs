@@ -28,7 +28,7 @@ defmodule AmicCore.ScoreTest do
 
     test "scores are descending" do
       candidates = [{"close", 0.5}, {"far", 0.9}]
-      scores = Score.rerank(graph(), "seed", candidates) |> Enum.map(fn {_, s, _} -> s end)
+      scores = Enum.map(Score.rerank(graph(), "seed", candidates), fn {_, s, _} -> s end)
       assert scores == Enum.sort(scores, :desc)
     end
 

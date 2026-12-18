@@ -48,7 +48,7 @@ defmodule AmicCrawl.Crawler do
     * `:rate_limiter` — name of the limiter (default `AmicCrawl.RateLimiter`)
     * `:signing` — keyword passed to the client (`key_id`, `private_key`)
   """
-  @spec crawl(String.t(), keyword()) :: {:ok, result()} | {:error, term()}
+  @spec crawl(String.t(), keyword()) :: {:ok, result()}
   def crawl(seed_url, opts \\ []) do
     store = Keyword.get(opts, :store, AmicCrawl.Store.Ecto)
 
@@ -71,29 +71,34 @@ defmodule AmicCrawl.Crawler do
     default_max_actors = Application.get_env(:amic_crawl, :max_actors, 500)
 
     frontier =
-      Frontier.new(seed_url,
-        max_depth: Keyword.get(opts, :max_depth, default_max_depth),
-        max_actors: Keyword.get(opts, :max_actors, default_max_actors),
-        max_requests_per_host: Keyword.get(opts, :max_requests_per_host, 100)
+      enqueue_deferred(
+        Frontier.new(seed_url,
+          max_depth: Keyword.get(opts, :max_depth, default_max_depth),
+          max_actors: Keyword.get(opts, :max_actors, default_max_actors),
+          max_requests_per_host: Keyword.get(opts, :max_requests_per_host, 100)
+        ),
+        store,
+        seed_url,
+        opts
       )
-      |> enqueue_deferred(store, seed_url, opts)
 
     state = %{actors: 0, follows: 0, deferred: [], blocked: 0}
 
-    case walk(frontier, state, ctx) do
-      {:ok, state, stopped} -> {:ok, Map.put(state, :stopped, stopped)}
-      {:error, reason} -> {:error, reason}
-    end
+    {:ok, state, stopped} = walk(frontier, state, ctx)
+    {:ok, Map.put(state, :stopped, stopped)}
   end
 
   # Resume work a previous run deferred, so a crawl finishes rather than
   # repeatedly reaching the same wall.
   defp enqueue_deferred(frontier, store, seed, opts) do
     if Keyword.get(opts, :resume, true) and can_resume?(store) do
-      store.due_urls(seed, limit: Keyword.get(opts, :resume_limit, 100))
-      |> Enum.reduce(frontier, fn %{url: url, depth: depth}, acc ->
-        Frontier.push_at(acc, [url], max(depth, 0))
-      end)
+      Enum.reduce(
+        store.due_urls(seed, limit: Keyword.get(opts, :resume_limit, 100)),
+        frontier,
+        fn %{url: url, depth: depth}, acc ->
+          Frontier.push_at(acc, [url], max(depth, 0))
+        end
+      )
     else
       frontier
     end
@@ -267,7 +272,7 @@ defmodule AmicCrawl.Crawler do
 
   defp fetch_actor_with_webfinger(url, ctx) do
     case ctx.client.fetch_actor(url, ctx.client_opts) do
-      {:ok, %{id: id} = doc} when is_binary(id) and id != "" ->
+      {:ok, %{id: <<_::utf8, _::binary>>} = doc} ->
         {:ok, doc}
 
       {:ok, doc} ->
@@ -411,7 +416,7 @@ defmodule AmicCrawl.Crawler do
 
   defp maybe_enqueue_profile_actor(ap_id, outbox_url) do
     if Application.get_env(:amic_crawl, :start_oban, true) do
-      AmicCrawl.Worker.ProfileActor.new_job(ap_id, outbox_url: outbox_url) |> Oban.insert()
+      Oban.insert(AmicCrawl.Worker.ProfileActor.new_job(ap_id, outbox_url: outbox_url))
     end
   rescue
     _ -> :ok
@@ -419,7 +424,7 @@ defmodule AmicCrawl.Crawler do
 
   defp maybe_enqueue_profile(ap_id, extra_topics) do
     if Application.get_env(:amic_crawl, :start_oban, true) do
-      AmicCrawl.Worker.BuildProfile.new_job(ap_id, extra_topics: extra_topics) |> Oban.insert()
+      Oban.insert(AmicCrawl.Worker.BuildProfile.new_job(ap_id, extra_topics: extra_topics))
     end
   rescue
     _ -> :ok

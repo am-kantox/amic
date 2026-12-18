@@ -22,7 +22,7 @@ defmodule AmicCore.Rank.StoreTest do
 
   defp chain do
     Graph.new()
-    |> then(fn g -> Enum.reduce(~w(a b c d), g, &Graph.put_actor(&2, id: &1)) end)
+    |> then(fn g -> Enum.reduce(~W(a b c d), g, &Graph.put_actor(&2, id: &1)) end)
     |> Graph.add_edge("a", "b", :social)
     |> Graph.add_edge("b", "c", :social)
     |> Graph.add_edge("c", "d", :social)
@@ -56,7 +56,8 @@ defmodule AmicCore.Rank.StoreTest do
       {:ok, from_store} = Store.rank(store, "a", limit: 10)
       {:ok, from_elixir} = Walk.rank(graph, "a", limit: 10)
 
-      assert Enum.map(from_store, &elem(&1, 0)) == Enum.map(from_elixir, &elem(&1, 0))
+      assert Enum.map(from_store, fn {a, _} -> a end) ==
+               Enum.map(from_elixir, fn {a, _} -> a end)
     end
 
     test "scores agree to floating-point precision" do
@@ -66,8 +67,9 @@ defmodule AmicCore.Rank.StoreTest do
       {:ok, from_store} = Store.rank(store, "a", limit: 10)
       {:ok, from_elixir} = Walk.rank(graph, "a", limit: 10)
 
-      Enum.zip(from_store, from_elixir)
-      |> Enum.each(fn {{_a, s1}, {_b, s2}} -> assert_in_delta s1, s2, 1.0e-9 end)
+      Enum.each(Enum.zip(from_store, from_elixir), fn {{_a, s1}, {_b, s2}} ->
+        assert_in_delta s1, s2, 1.0e-9
+      end)
     end
 
     test "agrees on a larger community graph" do
@@ -77,7 +79,8 @@ defmodule AmicCore.Rank.StoreTest do
       {:ok, from_store} = Store.rank(store, "a1", limit: 20)
       {:ok, from_elixir} = Walk.rank(graph, "a1", limit: 20)
 
-      assert Enum.map(from_store, &elem(&1, 0)) == Enum.map(from_elixir, &elem(&1, 0))
+      assert Enum.map(from_store, fn {a, _} -> a end) ==
+               Enum.map(from_elixir, fn {a, _} -> a end)
     end
 
     test "never returns the seed" do

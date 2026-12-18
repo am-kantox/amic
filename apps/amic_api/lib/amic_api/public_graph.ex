@@ -88,7 +88,7 @@ defmodule AmicApi.PublicGraph do
         nil ->
           if AutoCrawl.enabled?() do
             fn ap_id ->
-              AmicCrawl.Worker.ProfileActor.new_job(ap_id) |> Oban.insert()
+              Oban.insert(AmicCrawl.Worker.ProfileActor.new_job(ap_id))
             end
           else
             nil
@@ -99,16 +99,16 @@ defmodule AmicApi.PublicGraph do
       nodes
       |> Enum.filter(&needs_profile?/1)
       |> Enum.take(@max_profile_backfill_per_graph)
-      |> Enum.each(fn n ->
-        try do
-          enqueuer.(n["id"])
-        rescue
-          _ -> :ok
-        end
-      end)
+      |> Enum.each(&safe_enqueue(enqueuer, &1["id"]))
     end
 
     :ok
+  end
+
+  defp safe_enqueue(enqueuer, id) do
+    enqueuer.(id)
+  rescue
+    _ -> :ok
   end
 
   # An account that appears on a graph is queued for profiling when it has no
@@ -301,8 +301,7 @@ defmodule AmicApi.PublicGraph do
       |> Enum.split_with(fn {id, _} -> id == ap_id end)
 
     sorted_others =
-      others
-      |> Enum.sort_by(fn {id, _} -> {-Map.get(quality_map, id, 0.0), id} end)
+      Enum.sort_by(others, fn {id, _} -> {-Map.get(quality_map, id, 0.0), id} end)
 
     total_others = length(sorted_others)
     top10_cut = if total_others > 0, do: max(1, ceil(total_others * 0.10)), else: 0
@@ -345,12 +344,12 @@ defmodule AmicApi.PublicGraph do
 
         {tier, -weight, topic}
       end)
-      |> Enum.map(&elem(&1, 0))
+      |> Enum.map(fn {topic, _weight} -> topic end)
       |> Enum.take(8)
 
     %{
       "id" => id,
-      "name" => actor.id |> Path.basename(),
+      "name" => Path.basename(actor.id),
       "host" => actor.host,
       "langs" => actor.langs,
       "topics" => top_topics,
@@ -363,8 +362,7 @@ defmodule AmicApi.PublicGraph do
     }
   end
 
-  defp describe_inclination(summary, _topics, _langs, _host)
-       when is_binary(summary) and summary != "" do
+  defp describe_inclination(<<_::utf8, _::binary>> = summary, _topics, _langs, _host) do
     summary
   end
 
@@ -384,7 +382,7 @@ defmodule AmicApi.PublicGraph do
     "Posts in #{Enum.join(Enum.take(langs, 3), ", ")} (topics not profiled yet)"
   end
 
-  defp describe_inclination(_summary, [], [], host) when is_binary(host) and host != "" do
+  defp describe_inclination(_summary, [], [], <<_::utf8, _::binary>> = host) do
     "Active on #{host} (content not profiled yet)"
   end
 

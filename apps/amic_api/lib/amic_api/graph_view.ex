@@ -80,7 +80,7 @@ defmodule AmicApi.GraphView do
         nil ->
           if AmicApi.AutoCrawl.enabled?() do
             fn ap_id ->
-              AmicCrawl.Worker.ProfileActor.new_job(ap_id) |> Oban.insert()
+              Oban.insert(AmicCrawl.Worker.ProfileActor.new_job(ap_id))
             end
           else
             nil
@@ -91,16 +91,16 @@ defmodule AmicApi.GraphView do
       nodes
       |> Enum.filter(&needs_profile?/1)
       |> Enum.take(@max_profile_backfill_per_graph)
-      |> Enum.each(fn n ->
-        try do
-          enqueuer.(n["id"])
-        rescue
-          _ -> :ok
-        end
-      end)
+      |> Enum.each(&safe_enqueue(enqueuer, &1["id"]))
     end
 
     :ok
+  end
+
+  defp safe_enqueue(enqueuer, id) do
+    enqueuer.(id)
+  rescue
+    _ -> :ok
   end
 
   defp needs_profile?(%{"seed" => true}), do: false
@@ -133,7 +133,7 @@ defmodule AmicApi.GraphView do
         "label" => label(actor, id),
         "host" => actor.host,
         "langs" => actor.langs,
-        "topics" => Map.keys(actor.topics) |> Enum.sort(),
+        "topics" => Enum.sort(Map.keys(actor.topics)),
         "seed" => id == ap_id,
         "suggestable" => Graph.suggestable?(graph, id)
       }
@@ -141,9 +141,10 @@ defmodule AmicApi.GraphView do
   end
 
   defp label(actor, id) do
-    cond do
-      is_binary(actor.id) and actor.id != "" -> Path.basename(id)
-      true -> id
+    if is_binary(actor.id) and actor.id != "" do
+      Path.basename(id)
+    else
+      id
     end
   end
 
@@ -166,14 +167,16 @@ defmodule AmicApi.GraphView do
   defp suggestions(graph, ap_id, langs, opts) do
     limit = Keyword.get(opts, :suggestion_limit, @default_suggestion_limit)
 
-    with {:ok, candidates} <- Walk.rank(graph, ap_id, limit: 200, langs: langs) do
-      graph
-      |> Score.rerank(ap_id, candidates, limit: limit, instance_health: %{})
-      |> Enum.map(fn {actor, score, reasons} ->
-        %{"actor" => actor, "score" => rounded(score), "reasons" => reasons}
-      end)
-    else
-      _ -> []
+    case Walk.rank(graph, ap_id, limit: 200, langs: langs) do
+      {:ok, candidates} ->
+        graph
+        |> Score.rerank(ap_id, candidates, limit: limit, instance_health: %{})
+        |> Enum.map(fn {actor, score, reasons} ->
+          %{"actor" => actor, "score" => rounded(score), "reasons" => reasons}
+        end)
+
+      _ ->
+        []
     end
   end
 
