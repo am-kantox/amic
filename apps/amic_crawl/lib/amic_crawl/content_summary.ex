@@ -59,7 +59,13 @@ defmodule AmicCrawl.ContentSummary do
   """
   @spec maybe_summarise(String.t(), [map() | String.t()], keyword()) ::
           {:ok,
-           %{summary: String.t(), topics: [String.t()], summaries: %{String.t() => String.t()}}}
+           %{
+             required(:summary) => String.t(),
+             required(:topics) => [String.t()],
+             required(:summaries) => %{String.t() => String.t()},
+             required(:hashtags) => [String.t()],
+             optional(:dominant_lang) => String.t()
+           }}
           | {:cached,
              %{summary: String.t(), topics: [String.t()], summaries: %{String.t() => String.t()}}}
           | {:skipped, []}
