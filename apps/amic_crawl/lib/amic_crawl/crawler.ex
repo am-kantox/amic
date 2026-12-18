@@ -374,7 +374,10 @@ defmodule AmicCrawl.Crawler do
                     _ -> []
                   end
 
-                topics = AmicNlp.Content.extract_terms(post.text)
+                topics =
+                  AmicNlp.Content.extract_terms(post.text,
+                    hashtags: Map.get(post, :hashtags, [])
+                  )
 
                 ctx.store.upsert_post(actor_id, %{
                   ap_id: post.ap_id,

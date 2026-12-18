@@ -36,6 +36,7 @@ defmodule AmicCrawl.ContentSummary do
 
   @min_excerpt_chars 40
   @default_ttl_days 7
+  @top_hashtags_limit 5
 
   @doc """
   Summarise `posts` for `ap_id` if an LLM is configured.
@@ -135,7 +136,7 @@ defmodule AmicCrawl.ContentSummary do
   defp summarise_and_persist(ap_id, posts, store, opts) do
     llm_opts = Keyword.get(opts, :llm_opts, [])
 
-    case Content.clean_excerpt_by_lang(posts) do
+    case Content.posts_by_lang(posts) do
       groups when map_size(groups) == 0 ->
         summarise_whole(ap_id, posts, store, llm_opts)
 
@@ -153,9 +154,12 @@ defmodule AmicCrawl.ContentSummary do
       {:skipped, []}
     else
       case Llm.summarise_profile(excerpt, llm_opts) do
-        {:ok, %{summary: summary} = result} ->
+        {:ok, %{summary: raw_summary} = result} ->
+          hashtags = Content.top_hashtags(posts, @top_hashtags_limit)
+          summary = append_hashtags(raw_summary, hashtags)
           persist_summary(store, ap_id, summary, %{})
-          {:ok, Map.put(result, :summaries, %{})}
+
+          {:ok, Map.merge(result, %{summary: summary, summaries: %{}, hashtags: hashtags})}
 
         {:error, reason} ->
           log_failure(ap_id, reason)
@@ -165,20 +169,28 @@ defmodule AmicCrawl.ContentSummary do
   end
 
   defp summarise_per_language(ap_id, groups, store, llm_opts) do
-    # `groups` comes from `clean_excerpt_by_lang/2`, which orders by descending
-    # post count. `Map.keys/1` does not preserve that order, so the dominant
-    # language is derived from the excerpt sizes instead — a longer excerpt
+    # Derive the dominant language from the excerpt sizes — a longer excerpt
     # means more posts in that language.
-    ordered = Enum.sort_by(groups, fn {lang, excerpt} -> {-String.length(excerpt), lang} end)
+    ordered =
+      groups
+      |> Enum.map(fn {lang, lang_posts} ->
+        {lang, Content.clean_excerpt(lang_posts), lang_posts}
+      end)
+      |> Enum.sort_by(fn {lang, excerpt, _lang_posts} -> {-String.length(excerpt), lang} end)
 
     results =
-      Enum.map(ordered, fn {lang, excerpt} ->
+      Enum.map(ordered, fn {lang, excerpt, lang_posts} ->
         if String.length(excerpt) < @min_excerpt_chars do
           {lang, :skipped}
         else
           case Llm.summarise_profile(excerpt, Keyword.put(llm_opts, :lang, lang)) do
-            {:ok, result} -> {lang, {:ok, result}}
-            {:error, reason} -> {lang, {:error, reason}}
+            {:ok, result} ->
+              hashtags = Content.top_hashtags(lang_posts, @top_hashtags_limit)
+              summary = append_hashtags(result.summary, hashtags)
+              {lang, {:ok, Map.merge(result, %{summary: summary, hashtags: hashtags})}}
+
+            {:error, reason} ->
+              {lang, {:error, reason}}
           end
         end
       end)
@@ -204,7 +216,7 @@ defmodule AmicCrawl.ContentSummary do
 
       _ ->
         {dominant_lang, dominant} =
-          Enum.find_value(ordered, fn {lang, _excerpt} ->
+          Enum.find_value(ordered, fn {lang, _excerpt, _lang_posts} ->
             case Map.fetch(successes, lang) do
               {:ok, result} -> {lang, result}
               :error -> nil
@@ -227,9 +239,16 @@ defmodule AmicCrawl.ContentSummary do
            summary: dominant.summary,
            topics: topics,
            summaries: summaries,
-           dominant_lang: dominant_lang
+           dominant_lang: dominant_lang,
+           hashtags: dominant.hashtags
          }}
     end
+  end
+
+  defp append_hashtags(summary, []), do: summary
+
+  defp append_hashtags(summary, hashtags) when is_binary(summary) and is_list(hashtags) do
+    String.trim_trailing(summary) <> "\n\n" <> Enum.join(hashtags, " ")
   end
 
   defp log_failure(ap_id, reason) do

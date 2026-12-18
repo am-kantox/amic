@@ -235,4 +235,89 @@ defmodule AmicCrawl.ContentSummaryTest do
   test "defaults the TTL to seven days" do
     assert ContentSummary.ttl_days() == 7
   end
+
+  test "appends top-5 hashtags as-is to the persisted summary" do
+    Application.put_env(:amic_nlp, :llm, FakeLlm)
+    ap_id = insert_actor("https://example.org/users/hashtagged")
+
+    posts = [
+      %{
+        text:
+          ~s(<p>Deploying <a class="mention hashtag" rel="tag">#<span>Elixir</span></a> on #Linux with #OTP and #BEAM.</p>),
+        hashtags: ["#Elixir", "#Linux"],
+        langs: ["en"]
+      },
+      %{
+        text: "<p>More #Elixir and #Linux work plus #Photography and #Film35mm.</p>",
+        langs: ["en"]
+      },
+      %{
+        text: "<p>Writing #Elixir and #Linux notes with #Photography and #Fediverse.</p>",
+        langs: ["en"]
+      },
+      %{
+        text: "<p>Weekend #Elixir #Photography #Fediverse #RustLang #ExtraTag.</p>",
+        langs: ["en"]
+      }
+    ]
+
+    assert {:ok, %{summary: summary, hashtags: top_tags}} =
+             ContentSummary.maybe_summarise(ap_id, posts)
+
+    assert top_tags == ["#Elixir", "#Linux", "#Photography", "#Fediverse", "#BEAM"]
+    assert String.ends_with?(summary, "\n\n#Elixir #Linux #Photography #Fediverse #BEAM")
+
+    actor = Repo.get_by!(Actor, ap_id: ap_id)
+    assert actor.content_summary == summary
+    assert actor.summary_langs["en"] == summary
+  end
+
+  test "appends per-language top-5 hashtags to each language summary" do
+    Application.put_env(:amic_nlp, :llm, FakeLlm)
+    ap_id = insert_actor("https://example.org/users/multilingual-tags")
+
+    en =
+      for i <- 1..4 do
+        %{
+          text: "<p>Deploying #Elixir services on #Linux this weekend, part #{i}.</p>",
+          langs: ["en"]
+        }
+      end
+
+    ru =
+      for i <- 1..3 do
+        %{
+          text: "<p>Разворачиваю сервисы на #Эликсир и #Линукс в выходные, часть #{i}.</p>",
+          langs: ["ru"]
+        }
+      end
+
+    assert {:ok, %{summaries: summaries, summary: dominant}} =
+             ContentSummary.maybe_summarise(ap_id, en ++ ru)
+
+    assert String.ends_with?(summaries["en"], "\n\n#Elixir #Linux")
+    assert String.ends_with?(summaries["ru"], "\n\n#Линукс #Эликсир")
+    assert dominant == summaries["en"]
+  end
+
+  test "appends top-5 hashtags on single-pass fallback summary" do
+    Application.put_env(:amic_nlp, :llm, FakeLlm)
+    ap_id = insert_actor("https://example.org/users/fallback-tags")
+
+    posts = [
+      %{
+        text: "<p>Deploying #Elixir services on #Linux and #OTP in production today.</p>",
+        langs: ["en"]
+      },
+      %{
+        text: "<p>Still tuning #Elixir and #Linux performance for the cluster.</p>",
+        langs: ["en"]
+      }
+    ]
+
+    assert {:ok, %{summary: summary, hashtags: ["#Elixir", "#Linux", "#OTP"]}} =
+             ContentSummary.maybe_summarise(ap_id, posts)
+
+    assert String.ends_with?(summary, "\n\n#Elixir #Linux #OTP")
+  end
 end

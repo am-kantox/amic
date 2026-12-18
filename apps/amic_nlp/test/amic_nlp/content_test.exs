@@ -45,6 +45,75 @@ defmodule AmicNlp.ContentTest do
       refute "случайно" in terms
       refute "example" in terms
     end
+
+    test "preserves Mastodon HTML hashtag anchors and merges metadata hashtags" do
+      html =
+        ~s(<p>Building with <a href="https://mastodon.social/tags/elixir" class="mention hashtag" rel="tag">#<span>ElixirLang</span></a> and <a href="https://mastodon.social/@bob" class="u-url mention">@<span>bob</span></a></p>)
+
+      assert Content.clean_text(html) == "Building with #ElixirLang and"
+      assert Content.extract_hashtags(html) == ["#elixirlang"]
+
+      terms = Content.extract_terms(html, hashtags: ["#BEAM", "#elixirlang"])
+      assert "#elixirlang" in terms
+      assert "#beam" in terms
+      refute "bob" in terms
+    end
+  end
+
+  describe "top_hashtags/2" do
+    test "returns top 5 hashtags as-is ranked by post frequency" do
+      posts = [
+        %{
+          text:
+            ~s(<p>Post 1 <a class="mention hashtag" rel="tag">#<span>Elixir</span></a> #Linux #BEAM</p>),
+          hashtags: ["#Elixir", "#Linux"]
+        },
+        %{
+          text: "<p>Post 2 #Elixir #Linux #Rust #OTP</p>"
+        },
+        %{
+          text: "<p>Post 3 #elixir #Linux #Photography #Fediverse</p>"
+        },
+        %{
+          text: "<p>Post 4 #Elixir #Photography #Fediverse #ExtraTag</p>",
+          hashtags: ["#MetaOnly"]
+        },
+        %{
+          text: "<p>Post 5 #Elixir #Photography</p>"
+        }
+      ]
+
+      # Counts:
+      # #Elixir: 5 (4x #Elixir, 1x #elixir -> #Elixir)
+      # #Linux: 3
+      # #Photography: 3
+      # #Fediverse: 2
+      # #BEAM: 1, #ExtraTag: 1, #MetaOnly: 1, #OTP: 1, #Rust: 1 (tie-break alphabetical -> #BEAM)
+      assert Content.top_hashtags(posts, 5) == [
+               "#Elixir",
+               "#Linux",
+               "#Photography",
+               "#Fediverse",
+               "#BEAM"
+             ]
+    end
+
+    test "deduplicates HTML and metadata hashtags within the same post" do
+      posts = [
+        %{
+          text: ~s(<p><a class="mention hashtag" rel="tag">#<span>Elixir</span></a> #Elixir</p>),
+          hashtags: ["#elixir"]
+        },
+        %{text: "<p>#Rust</p>"},
+        %{text: "<p>#Rust</p>"}
+      ]
+
+      assert Content.top_hashtags(posts, 5) == ["#Rust", "#Elixir"]
+    end
+
+    test "returns empty list when posts have no hashtags" do
+      assert Content.top_hashtags([%{text: "<p>Just plain text.</p>"}]) == []
+    end
   end
 
   describe "clean_excerpt/2" do

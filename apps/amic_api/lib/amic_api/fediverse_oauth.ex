@@ -433,7 +433,8 @@ defmodule AmicApi.FediverseOAuth do
             _ -> []
           end
 
-        topics = Content.extract_terms(text)
+        hashtags = extract_status_hashtags(st)
+        topics = Content.extract_terms(text, hashtags: hashtags)
         published_at = parse_datetime(st["created_at"])
         post_ap_id = st["uri"] || st["url"] || "#{ap_id}/statuses/#{st["id"]}"
 
@@ -446,7 +447,13 @@ defmodule AmicApi.FediverseOAuth do
             text: text
           })
 
-        %{topics: topics, langs: langs, published_at: published_at, text: text}
+        %{
+          topics: topics,
+          langs: langs,
+          published_at: published_at,
+          text: text,
+          hashtags: hashtags
+        }
       end)
 
     if parsed_posts != [] do
@@ -519,6 +526,21 @@ defmodule AmicApi.FediverseOAuth do
       end
     end
   end
+
+  defp extract_status_hashtags(%{"tags" => tags}) when is_list(tags) do
+    tags
+    |> Enum.flat_map(fn
+      %{"name" => name} when is_binary(name) ->
+        bare = name |> String.trim() |> String.trim_leading("#")
+        if bare != "", do: ["#" <> bare], else: []
+
+      _ ->
+        []
+    end)
+    |> Enum.uniq_by(&String.downcase/1)
+  end
+
+  defp extract_status_hashtags(_), do: []
 
   defp parse_datetime(str) when is_binary(str) do
     case DateTime.from_iso8601(str) do

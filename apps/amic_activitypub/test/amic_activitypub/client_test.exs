@@ -176,7 +176,38 @@ defmodule AmicActivitypub.ClientTest do
          }}
       end
 
-      assert {:ok, [%{ap_id: "https://a.example/posts/1", text: "<p>Hello Rust!</p>"}]} =
+      assert {:ok,
+              [%{ap_id: "https://a.example/posts/1", text: "<p>Hello Rust!</p>", hashtags: []}]} =
+               Client.fetch_outbox("https://a.example/alice/outbox", http_client: fake)
+    end
+
+    test "fetch_outbox/2 extracts ActivityPub Hashtag tags preserving casing" do
+      fake = fn _url, _h, _o ->
+        {:ok,
+         %{
+           "orderedItems" => [
+             %{
+               "type" => "Create",
+               "to" => ["https://www.w3.org/ns/activitystreams#Public"],
+               "object" => %{
+                 "id" => "https://a.example/posts/1",
+                 "type" => "Note",
+                 "content" => "<p>Hello #Elixir!</p>",
+                 "tag" => [
+                   %{"type" => "Hashtag", "name" => "#Elixir"},
+                   %{"type" => "Hashtag", "name" => "Fediverse"},
+                   %{"type" => "Hashtag", "name" => "#elixir"},
+                   %{"type" => "Hashtag", "name" => "#2026"},
+                   %{"type" => "Mention", "name" => "@bob"},
+                   %{"type" => "Emoji", "name" => ":blobcat:"}
+                 ]
+               }
+             }
+           ]
+         }}
+      end
+
+      assert {:ok, [%{hashtags: ["#Elixir", "#Fediverse"]}]} =
                Client.fetch_outbox("https://a.example/alice/outbox", http_client: fake)
     end
 

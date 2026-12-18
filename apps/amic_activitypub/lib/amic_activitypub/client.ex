@@ -306,10 +306,33 @@ defmodule AmicActivitypub.Client do
         _ -> nil
       end
 
-    {:ok, %{ap_id: id, text: content, published_at: published_at}}
+    hashtags = extract_note_hashtags(obj["tag"])
+
+    {:ok, %{ap_id: id, text: content, published_at: published_at, hashtags: hashtags}}
   end
 
   defp extract_note(_), do: :skip
+
+  defp extract_note_hashtags(nil), do: []
+
+  defp extract_note_hashtags(tags) do
+    tags
+    |> List.wrap()
+    |> Enum.flat_map(fn
+      %{"type" => "Hashtag", "name" => name} when is_binary(name) ->
+        bare = name |> String.trim() |> String.trim_leading("#")
+
+        if bare != "" and not Regex.match?(~r/^\d+$/u, bare) do
+          ["#" <> bare]
+        else
+          []
+        end
+
+      _ ->
+        []
+    end)
+    |> Enum.uniq_by(&String.downcase/1)
+  end
 
   defp page_url(%{"id" => id}) when is_binary(id), do: id
   defp page_url(url) when is_binary(url), do: url

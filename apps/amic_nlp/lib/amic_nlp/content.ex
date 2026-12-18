@@ -99,9 +99,14 @@ defmodule AmicNlp.Content do
 
   def clean_text(text) when is_binary(text) do
     text
-    # Remove Mastodon h-card / mention anchors wholesale so @username never leaks.
+    # Remove Mastodon h-card / mention anchors wholesale so @username never leaks,
+    # while preserving hashtag anchors (`class="mention hashtag"`).
     |> String.replace(~r/<span[^>]*class="[^"]*h-card[^"]*"[^>]*>.*?<\/span>/isu, " ")
-    |> String.replace(~r/<a[^>]*class="[^"]*mention[^"]*"[^>]*>.*?<\/a>/isu, " ")
+    |> String.replace(
+      ~r/<a(?![^>]*\bhashtag\b)[^>]*class="[^"]*\bmention\b[^"]*"[^>]*>.*?<\/a>/isu,
+      " "
+    )
+    |> String.replace(~r/<\/?span[^>]*>/iu, "")
     |> String.replace(~r/<[^>]+>/u, " ")
     |> decode_entities()
     # Remove bare URLs and @mentions (including @user@domain).
@@ -155,17 +160,30 @@ defmodule AmicNlp.Content do
   """
   @spec clean_excerpt_by_lang([map() | String.t()], keyword()) :: %{String.t() => String.t()}
   def clean_excerpt_by_lang(posts, opts \\ []) when is_list(posts) do
+    max_chars = Keyword.get(opts, :max_chars, 3_500)
+
+    posts
+    |> posts_by_lang(opts)
+    |> Map.new(fn {lang, group} ->
+      texts = Enum.map(group, &post_text/1)
+      {lang, reduce_excerpt(texts, max_chars)}
+    end)
+  end
+
+  @doc """
+  Group `posts` by language, keeping only groups with at least `:min_posts`
+  (default `3`) posts whose cleaned text is at least 12 characters.
+  """
+  @spec posts_by_lang([map() | String.t()], keyword()) :: %{String.t() => [map() | String.t()]}
+  def posts_by_lang(posts, opts \\ []) when is_list(posts) do
     min_posts = Keyword.get(opts, :min_posts, 3)
 
     posts
-    |> Enum.map(fn post -> {post_lang(post), post_text(post)} end)
-    |> Enum.reject(fn {_lang, text} -> String.length(text) < 12 end)
-    |> Enum.group_by(fn {lang, _text} -> lang end, fn {_lang, text} -> text end)
-    |> Enum.filter(fn {_lang, texts} -> length(texts) >= min_posts end)
-    |> Enum.sort_by(fn {lang, texts} -> {-length(texts), lang} end)
-    |> Map.new(fn {lang, texts} ->
-      {lang, reduce_excerpt(texts, Keyword.get(opts, :max_chars, 3_500))}
-    end)
+    |> Enum.map(fn post -> {post_lang(post), post, post_text(post)} end)
+    |> Enum.reject(fn {_lang, _post, text} -> String.length(text) < 12 end)
+    |> Enum.group_by(fn {lang, _post, _text} -> lang end, fn {_lang, post, _text} -> post end)
+    |> Enum.filter(fn {_lang, group} -> length(group) >= min_posts end)
+    |> Map.new()
   end
 
   defp post_text(%{text: t}) when is_binary(t), do: clean_text(t)
@@ -210,7 +228,14 @@ defmodule AmicNlp.Content do
     cleaned = clean_text(text)
 
     topics = cleaned |> Topic.extract() |> Map.keys()
-    hashtags = extract_hashtags(text)
+
+    extra_hashtags =
+      opts
+      |> Keyword.get(:hashtags, [])
+      |> Enum.flat_map(&normalise_hashtag/1)
+      |> Enum.map(&String.downcase/1)
+
+    hashtags = Enum.uniq(extract_hashtags(text) ++ extra_hashtags)
     keywords = extract_keywords(cleaned, max_per_post)
 
     (topics ++ hashtags ++ keywords)
@@ -225,16 +250,97 @@ defmodule AmicNlp.Content do
   """
   @spec extract_hashtags(String.t()) :: [String.t()]
   def extract_hashtags(text) when is_binary(text) do
-    plain =
-      text
-      |> String.replace(~r/<[^>]+>/, " ")
-      |> decode_entities()
-
-    Regex.scan(~r/(?:^|[\s(])#([\p{L}\p{N}_]{2,40})/u, plain)
-    |> Enum.map(fn [_, tag] -> "#" <> String.downcase(tag) end)
-    |> Enum.reject(&numeric?(String.trim_leading(&1, "#")))
+    text
+    |> extract_raw_hashtags()
+    |> Enum.map(&String.downcase/1)
     |> Enum.uniq()
   end
+
+  @doc """
+  Return up to `limit` (default `5`) most frequent hashtags across `posts`,
+  preserving each hashtag's original casing as written (e.g. `#Elixir`).
+
+  Each post may be a map with `:text` (HTML or plain text) and/or `:hashtags`
+  (list of strings, e.g. from ActivityPub `tag` or Mastodon API `tags`), or a
+  plain binary string.
+
+  Hashtags are deduplicated case-insensitively within each post so a tag
+  present in both ActivityPub metadata and post HTML is counted once per post.
+  Across posts, frequencies are aggregated case-insensitively and the most
+  frequent original spelling is kept.
+  """
+  @spec top_hashtags([map() | String.t()], pos_integer()) :: [String.t()]
+  def top_hashtags(posts, limit \\ 5) when is_list(posts) and is_integer(limit) and limit > 0 do
+    posts
+    |> Enum.reduce(%{}, fn post, acc ->
+      post
+      |> post_raw_hashtags()
+      |> Enum.uniq_by(&String.downcase/1)
+      |> Enum.reduce(acc, fn tag, inner ->
+        key = String.downcase(tag)
+
+        Map.update(inner, key, {1, %{tag => 1}}, fn {count, variants} ->
+          {count + 1, Map.update(variants, tag, 1, &(&1 + 1))}
+        end)
+      end)
+    end)
+    |> Enum.sort_by(fn {key, {count, _variants}} -> {-count, key} end)
+    |> Enum.take(limit)
+    |> Enum.map(fn {_key, {_count, variants}} ->
+      variants
+      |> Enum.max_by(fn {tag, count} -> {count, tag} end)
+      |> elem(0)
+    end)
+  end
+
+  defp post_raw_hashtags(%{text: text} = post) do
+    from_text = if is_binary(text), do: extract_raw_hashtags(text), else: []
+
+    from_meta =
+      post
+      |> Map.get(:hashtags, [])
+      |> List.wrap()
+      |> Enum.flat_map(&normalise_hashtag/1)
+
+    from_text ++ from_meta
+  end
+
+  defp post_raw_hashtags(%{hashtags: hashtags}) do
+    hashtags
+    |> List.wrap()
+    |> Enum.flat_map(&normalise_hashtag/1)
+  end
+
+  defp post_raw_hashtags(text) when is_binary(text), do: extract_raw_hashtags(text)
+  defp post_raw_hashtags(_), do: []
+
+  defp extract_raw_hashtags(text) when is_binary(text) do
+    plain =
+      text
+      # Mastodon wraps hashtag text as `<a class="mention hashtag">#<span>Tag</span></a>`.
+      # Strip inline `<span>` tags without inserting whitespace so `#<span>Tag</span>`
+      # stays `#Tag` instead of becoming `# Tag`.
+      |> String.replace(~r/<\/?span[^>]*>/iu, "")
+      |> String.replace(~r/<[^>]+>/u, " ")
+      |> decode_entities()
+
+    Regex.scan(~r/(?:^|[\s(\[.,;:!?])#([\p{L}\p{N}_]{2,40})/u, plain)
+    |> Enum.map(fn [_, tag] -> "#" <> tag end)
+    |> Enum.reject(&numeric?(String.trim_leading(&1, "#")))
+  end
+
+  defp normalise_hashtag(tag) when is_binary(tag) do
+    bare = tag |> String.trim() |> String.trim_leading("#")
+
+    if String.length(bare) >= 2 and String.length(bare) <= 40 and
+         not numeric?(bare) and Regex.match?(~r/^[\p{L}\p{N}_]+$/u, bare) do
+      ["#" <> bare]
+    else
+      []
+    end
+  end
+
+  defp normalise_hashtag(_), do: []
 
   @doc """
   Build a normalised content profile vector from up to `:max_posts` (default 100)

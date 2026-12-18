@@ -215,7 +215,7 @@ defmodule AmicCrawl.Worker.ProfileActor do
           _ -> []
         end
 
-      topics = Content.extract_terms(post.text)
+      topics = Content.extract_terms(post.text, hashtags: Map.get(post, :hashtags, []))
 
       _ =
         store.upsert_post(actor_id, %{
