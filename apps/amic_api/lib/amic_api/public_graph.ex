@@ -30,9 +30,12 @@ defmodule AmicApi.PublicGraph do
   a flat list is what graph libraries expect.
   """
 
+  import Ecto.Query
+
   alias AmicApi.AutoCrawl
   alias AmicCore.{Graph, Reciprocity, Score, Suggestion}
   alias AmicCore.Rank.Walk
+  alias AmicStore.{Actor, OptOutEntry, Repo}
 
   @default_depth 2
   @max_fallback_depth 3
@@ -75,6 +78,11 @@ defmodule AmicApi.PublicGraph do
 
         payload = render(graph, ap_id, sug, note, now)
         maybe_enqueue_unprofiled_nodes(payload["nodes"], opts)
+
+        if sug != [] do
+          maybe_enqueue_uncrawled_first_circle(graph, ap_id, opts)
+        end
+
         {:ok, payload}
     end
   end
@@ -200,18 +208,11 @@ defmodule AmicApi.PublicGraph do
   end
 
   defp enqueue_first_circle(graph, ap_id, opts) do
-    enqueuer =
-      Keyword.get(opts, :enqueue, fn url ->
-        AutoCrawl.maybe_enqueue(url, max_depth: 1, max_actors: 40)
-      end)
+    enqueuer = first_circle_enqueuer(opts)
 
     targets =
-      case Graph.out_neighbours(graph, ap_id, :social) do
-        [_ | _] = out -> out
-        [] -> Graph.in_neighbours(graph, ap_id, :social)
-      end
-      |> Enum.reject(&(&1 == ap_id))
-      |> Enum.uniq()
+      graph
+      |> first_circle_targets(ap_id)
       |> Enum.take(@max_first_circle_crawl)
 
     targets = if targets == [], do: [ap_id], else: targets
@@ -219,6 +220,55 @@ defmodule AmicApi.PublicGraph do
     Enum.count(targets, fn url ->
       match?({:queued, _}, enqueuer.(url))
     end)
+  end
+
+  defp maybe_enqueue_uncrawled_first_circle(graph, ap_id, opts) do
+    targets = first_circle_targets(graph, ap_id)
+
+    if targets != [] do
+      enqueuer = first_circle_enqueuer(opts)
+
+      targets
+      |> uncrawled_ap_ids()
+      |> Enum.take(@max_first_circle_crawl)
+      |> Enum.each(&safe_enqueue(enqueuer, &1))
+    end
+
+    :ok
+  end
+
+  defp first_circle_enqueuer(opts) do
+    Keyword.get(opts, :enqueue, fn url ->
+      AutoCrawl.maybe_enqueue(url, max_depth: 1, max_actors: 40)
+    end)
+  end
+
+  defp first_circle_targets(graph, ap_id) do
+    case Graph.out_neighbours(graph, ap_id, :social) do
+      [_ | _] = out -> out
+      [] -> Graph.in_neighbours(graph, ap_id, :social)
+    end
+    |> Enum.reject(&(&1 == ap_id))
+    |> Enum.uniq()
+  end
+
+  defp uncrawled_ap_ids(ap_ids) do
+    Repo.all(
+      from(a in Actor,
+        left_join: o in OptOutEntry,
+        on: o.ap_id == a.ap_id,
+        where:
+          a.ap_id in ^ap_ids and
+            is_nil(a.follows_crawled_at) and
+            a.discoverable == true and
+            a.opted_out == false and
+            a.active == true and
+            is_nil(o.ap_id),
+        select: a.ap_id
+      )
+    )
+  rescue
+    _ -> []
   end
 
   defp reciprocal_fallback(graph, ap_id, limit) do

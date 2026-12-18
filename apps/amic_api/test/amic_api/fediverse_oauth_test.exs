@@ -345,6 +345,21 @@ defmodule AmicApi.FediverseOAuthTest do
       Application.put_env(:amic_api, :fediverse_oauth_http_client, fake_http)
 
       # Worker per-user sync succeeds and stamps last_self_import_at.
+      parent = self()
+
+      assert {:ok, _} =
+               FediverseOAuth.sync_user(user,
+                 enqueue: fn url ->
+                   send(parent, {:first_circle_queued, url})
+                   {:queued, url}
+                 end
+               )
+
+      assert_received {:first_circle_queued, "https://fosstodon.org/users/friend"}
+
+      synced_actor = Repo.get_by!(Actor, ap_id: "https://mastodon.social/users/syncuser")
+      assert synced_actor.follows_crawled_at != nil
+
       assert :ok = SyncSelfImport.perform(%Oban.Job{args: %{"user_id" => user.id}})
       reloaded = Repo.get!(LocalUser, user.id)
       assert reloaded.last_self_import_at != nil

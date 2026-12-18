@@ -48,5 +48,10 @@ defmodule AmicCrawl.Store do
   """
   @callback resolve_url(String.t(), String.t()) :: :ok
 
-  @optional_callbacks defer_url: 3, due_urls: 2, resolve_url: 2
+  @doc """
+  Record that an actor's following collection has been crawled.
+  """
+  @callback mark_follows_crawled(String.t()) :: :ok | {:error, term()}
+
+  @optional_callbacks defer_url: 3, due_urls: 2, resolve_url: 2, mark_follows_crawled: 1
 end

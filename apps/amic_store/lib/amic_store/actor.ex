@@ -23,6 +23,7 @@ defmodule AmicStore.Actor do
     field(:opted_out, :boolean, default: false)
     field(:active, :boolean, default: true)
     field(:indexed_at, :utc_datetime)
+    field(:follows_crawled_at, :utc_datetime)
     field(:content_summary, :string)
     field(:summary_updated_at, :utc_datetime)
     field(:summary_langs, :map)
@@ -42,6 +43,7 @@ defmodule AmicStore.Actor do
     :opted_out,
     :active,
     :indexed_at,
+    :follows_crawled_at,
     :content_summary,
     :summary_updated_at,
     :summary_langs

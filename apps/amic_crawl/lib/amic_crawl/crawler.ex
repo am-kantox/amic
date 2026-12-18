@@ -450,6 +450,7 @@ defmodule AmicCrawl.Crawler do
     case fetch_follows(doc, ctx) do
       {:ok, targets} ->
         state = persist_follows(doc.id, targets, state, ctx)
+        mark_follows_crawled(doc.id, ctx)
         {:ok, Frontier.push(frontier, targets, depth), state}
 
       {:error, :rate_limited} ->
@@ -457,9 +458,29 @@ defmodule AmicCrawl.Crawler do
         {:rate_limited, doc.id}
 
       {:error, reason} ->
+        if terminal_follow_error?(reason) do
+          mark_follows_crawled(doc.id, ctx)
+        end
+
         Logger.warning("amic: could not fetch follows for #{url}: #{inspect(reason)}")
         {:ok, frontier, state}
     end
+  end
+
+  defp terminal_follow_error?(:robots_disallowed), do: true
+
+  defp terminal_follow_error?({:http_status, status}) when status in [401, 403, 404, 410],
+    do: true
+
+  defp terminal_follow_error?(_), do: false
+
+  defp mark_follows_crawled(ap_id, ctx) do
+    if is_binary(ap_id) and Code.ensure_loaded?(ctx.store) and
+         function_exported?(ctx.store, :mark_follows_crawled, 1) do
+      _ = ctx.store.mark_follows_crawled(ap_id)
+    end
+
+    :ok
   end
 
   defp fetch_follows(%{following: nil}, _ctx), do: {:ok, []}

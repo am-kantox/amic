@@ -20,11 +20,13 @@ defmodule AmicApi.FediverseOAuth do
      and transparently finds or provisions an active local user + session.
   """
 
+  import Ecto.Query
+
   alias AmicActivitypub.Client
-  alias AmicApi.{ActorId, GraphCache, UserFederation}
+  alias AmicApi.{ActorId, AutoCrawl, GraphCache, UserFederation}
   alias AmicCrawl.Store.Ecto, as: CrawlStore
   alias AmicNlp.{Content, Language}
-  alias AmicStore.{Accounts, Actor, Repo}
+  alias AmicStore.{Accounts, Actor, OptOutEntry, Repo}
 
   require Logger
 
@@ -32,6 +34,7 @@ defmodule AmicApi.FediverseOAuth do
   @max_import_posts 100
   @max_status_pages 3
   @max_following_pages 2
+  @max_first_circle_crawl 20
 
   @doc "The OAuth2 callback URL advertised to remote Fediverse instances."
   @spec callback_url() :: String.t()
@@ -320,16 +323,62 @@ defmodule AmicApi.FediverseOAuth do
   end
 
   defp import_self_following(host, remote_id, ap_id, headers, opts) do
-    Enum.each(
-      fetch_following_pages(host, remote_id, headers, opts, @max_following_pages, nil, []),
-      fn acct ->
-        target_url = canonical_account_ap_id(host, acct)
-
-        if Client.safe_url?(target_url) do
-          _ = CrawlStore.insert_follow(ap_id, target_url)
-        end
+    targets =
+      for acct <-
+            fetch_following_pages(host, remote_id, headers, opts, @max_following_pages, nil, []),
+          target_url = canonical_account_ap_id(host, acct),
+          Client.safe_url?(target_url),
+          uniq: true do
+        target_url
       end
+
+    Enum.each(targets, fn target_url ->
+      _ = CrawlStore.insert_follow(ap_id, target_url)
+    end)
+
+    _ = CrawlStore.mark_follows_crawled(ap_id)
+    enqueue_uncrawled_first_circle(targets, opts)
+  end
+
+  defp enqueue_uncrawled_first_circle([], _opts), do: :ok
+
+  defp enqueue_uncrawled_first_circle(targets, opts) do
+    enqueuer =
+      Keyword.get(opts, :enqueue, fn url ->
+        AutoCrawl.maybe_enqueue(url, max_depth: 1, max_actors: 40)
+      end)
+
+    targets
+    |> uncrawled_ap_ids()
+    |> Enum.take(@max_first_circle_crawl)
+    |> Enum.each(&safe_enqueue(enqueuer, &1))
+
+    :ok
+  end
+
+  defp safe_enqueue(enqueuer, url) do
+    enqueuer.(url)
+  rescue
+    _ -> :ok
+  end
+
+  defp uncrawled_ap_ids(ap_ids) do
+    Repo.all(
+      from(a in Actor,
+        left_join: o in OptOutEntry,
+        on: o.ap_id == a.ap_id,
+        where:
+          a.ap_id in ^ap_ids and
+            is_nil(a.follows_crawled_at) and
+            a.discoverable == true and
+            a.opted_out == false and
+            a.active == true and
+            is_nil(o.ap_id),
+        select: a.ap_id
+      )
     )
+  rescue
+    _ -> []
   end
 
   defp fetch_following_pages(host, remote_id, headers, opts, pages_left, max_id, acc) do

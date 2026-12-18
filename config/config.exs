@@ -44,7 +44,8 @@ config :amic_crawl, Oban,
      crontab: [
        {"0 3 * * *", AmicCrawl.Worker.PruneRequestWindows},
        {"30 3 * * *", AmicApi.Worker.SyncSelfImport},
-       {"*/15 * * * *", AmicCrawl.Worker.ProfileActor, args: %{"backfill" => true}}
+       {"*/15 * * * *", AmicCrawl.Worker.ProfileActor, args: %{"backfill" => true}},
+       {"*/15 * * * *", AmicCrawl.Worker.CrawlActor, args: %{"backfill_first_circle" => true}}
      ]}
   ]
 

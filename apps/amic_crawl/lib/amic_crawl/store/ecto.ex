@@ -85,6 +85,13 @@ defmodule AmicCrawl.Store.Ecto do
     end
   end
 
+  @impl true
+  def mark_follows_crawled(ap_id) when is_binary(ap_id) do
+    now = DateTime.truncate(DateTime.utc_now(), :second)
+    Repo.update_all(from(a in Actor, where: a.ap_id == ^ap_id), set: [follows_crawled_at: now])
+    :ok
+  end
+
   @doc """
   Replace an actor's topic vector.
 

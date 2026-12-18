@@ -270,4 +270,34 @@ defmodule AmicApi.PublicGraphTest do
     assert_received {:profile_queued, "https://b.example/users/stale"}
     refute_received {:profile_queued, "https://c.example/users/fresh"}
   end
+
+  test "queues uncrawled first-circle neighbours even when suggestions already exist" do
+    now = DateTime.truncate(DateTime.utc_now(), :second)
+    seed = insert_actor("https://a.example/users/seed")
+    crawled_friend = insert_actor("https://b.example/users/crawled_friend")
+    uncrawled_friend = insert_actor("https://c.example/users/uncrawled_friend")
+    fof = insert_actor("https://d.example/users/fof")
+
+    {:ok, _} =
+      crawled_friend
+      |> Actor.changeset(%{indexed_at: now, follows_crawled_at: now})
+      |> Repo.update()
+
+    follow(seed, crawled_friend)
+    follow(seed, uncrawled_friend)
+    follow(crawled_friend, fof)
+
+    parent = self()
+
+    enqueuer = fn url ->
+      send(parent, {:first_circle_queued, url})
+      {:queued, url}
+    end
+
+    {:ok, payload} = PublicGraph.build(seed.ap_id, limit: 10, enqueue: enqueuer)
+
+    assert Enum.any?(payload["suggestions"], &(&1["actor"] == fof.ap_id))
+    assert_received {:first_circle_queued, "https://c.example/users/uncrawled_friend"}
+    refute_received {:first_circle_queued, "https://b.example/users/crawled_friend"}
+  end
 end
