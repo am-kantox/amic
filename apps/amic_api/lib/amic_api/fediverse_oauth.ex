@@ -309,6 +309,8 @@ defmodule AmicApi.FediverseOAuth do
         langs: []
       })
 
+    _ = CrawlStore.set_crawl_circle(ap_id, 0)
+
     case remote_info.remote_id do
       <<_::utf8, _::binary>> = id ->
         headers = [{"authorization", "Bearer #{access_token}"}]
@@ -345,7 +347,7 @@ defmodule AmicApi.FediverseOAuth do
   defp enqueue_uncrawled_first_circle(targets, opts) do
     enqueuer =
       Keyword.get(opts, :enqueue, fn url ->
-        AutoCrawl.maybe_enqueue(url, max_depth: 1, max_actors: 40)
+        AutoCrawl.maybe_enqueue(url, max_depth: 1, max_actors: 40, priority: 1)
       end)
 
     targets

@@ -41,7 +41,8 @@ defmodule AmicApi.PublicGraph do
   @max_fallback_depth 3
   @default_limit 20
   @max_first_circle_crawl 20
-  @max_profile_backfill_per_graph 15
+  @max_profile_backfill_per_graph 30
+  @profile_attempt_cooldown_seconds 86_400
 
   @doc """
   Build the payload for `ap_id`.
@@ -73,6 +74,8 @@ defmodule AmicApi.PublicGraph do
         {:error, :not_found}
 
       {:ok, graph} ->
+        safe_mark_crawl_root(ap_id)
+
         {graph, sug, note} =
           resolve_suggestions_with_fallback(graph, ap_id, depth, limit, langs, opts)
 
@@ -87,16 +90,24 @@ defmodule AmicApi.PublicGraph do
     end
   end
 
+  defp safe_mark_crawl_root(ap_id) do
+    _ = AmicCrawl.Store.Ecto.set_crawl_circle(ap_id, 0)
+    :ok
+  rescue
+    _ -> :ok
+  end
+
   defp maybe_enqueue_unprofiled_nodes(nodes, opts) do
     enqueuer =
       case Keyword.get(opts, :profile_enqueue) do
         fun when is_function(fun, 1) ->
-          fun
+          fn node -> fun.(node["id"]) end
 
         nil ->
           if AutoCrawl.enabled?() do
-            fn ap_id ->
-              Oban.insert(AmicCrawl.Worker.ProfileActor.new_job(ap_id))
+            fn node ->
+              priority = if node["followed"], do: 1, else: 2
+              Oban.insert(AmicCrawl.Worker.ProfileActor.new_job(node["id"], priority: priority))
             end
           else
             nil
@@ -104,13 +115,36 @@ defmodule AmicApi.PublicGraph do
       end
 
     if enqueuer do
-      nodes
-      |> Enum.filter(&needs_profile?/1)
+      candidates = Enum.filter(nodes, &needs_profile?/1)
+      recently_attempted = recently_attempted_profile_ids(Enum.map(candidates, & &1["id"]))
+
+      candidates
+      |> Enum.reject(&MapSet.member?(recently_attempted, &1["id"]))
       |> Enum.take(@max_profile_backfill_per_graph)
-      |> Enum.each(&safe_enqueue(enqueuer, &1["id"]))
+      |> Enum.each(&safe_enqueue(enqueuer, &1))
     end
 
     :ok
+  end
+
+  defp recently_attempted_profile_ids([]), do: MapSet.new()
+
+  defp recently_attempted_profile_ids(ap_ids) do
+    cutoff =
+      DateTime.utc_now()
+      |> DateTime.add(-@profile_attempt_cooldown_seconds, :second)
+      |> DateTime.truncate(:second)
+
+    MapSet.new(
+      Repo.all(
+        from(a in Actor,
+          where: a.ap_id in ^ap_ids and a.profile_attempted_at >= ^cutoff,
+          select: a.ap_id
+        )
+      )
+    )
+  rescue
+    _ -> MapSet.new()
   end
 
   defp safe_enqueue(enqueuer, id) do
@@ -239,7 +273,7 @@ defmodule AmicApi.PublicGraph do
 
   defp first_circle_enqueuer(opts) do
     Keyword.get(opts, :enqueue, fn url ->
-      AutoCrawl.maybe_enqueue(url, max_depth: 1, max_actors: 40)
+      AutoCrawl.maybe_enqueue(url, max_depth: 1, max_actors: 40, priority: 1)
     end)
   end
 

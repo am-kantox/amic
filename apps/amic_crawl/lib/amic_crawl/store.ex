@@ -53,5 +53,27 @@ defmodule AmicCrawl.Store do
   """
   @callback mark_follows_crawled(String.t()) :: :ok | {:error, term()}
 
-  @optional_callbacks defer_url: 3, due_urls: 2, resolve_url: 2, mark_follows_crawled: 1
+  @doc """
+  Record an actor's minimum hop distance from a direct crawl request (0 = root,
+  1 = first circle, 2 = second circle, ...).
+  """
+  @callback set_crawl_circle(String.t(), non_neg_integer()) :: :ok | {:error, term()}
+
+  @doc """
+  Record that a background worker attempted to crawl an actor's follows.
+  """
+  @callback mark_follows_attempted(String.t()) :: :ok | {:error, term()}
+
+  @doc """
+  Record that a background worker attempted to profile/summarise an actor.
+  """
+  @callback mark_profile_attempted(String.t()) :: :ok | {:error, term()}
+
+  @optional_callbacks defer_url: 3,
+                      due_urls: 2,
+                      resolve_url: 2,
+                      mark_follows_crawled: 1,
+                      set_crawl_circle: 2,
+                      mark_follows_attempted: 1,
+                      mark_profile_attempted: 1
 end

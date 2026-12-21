@@ -24,6 +24,9 @@ defmodule AmicStore.Actor do
     field(:active, :boolean, default: true)
     field(:indexed_at, :utc_datetime)
     field(:follows_crawled_at, :utc_datetime)
+    field(:follows_attempted_at, :utc_datetime)
+    field(:profile_attempted_at, :utc_datetime)
+    field(:crawl_circle, :integer)
     field(:content_summary, :string)
     field(:summary_updated_at, :utc_datetime)
     field(:summary_langs, :map)
@@ -44,6 +47,9 @@ defmodule AmicStore.Actor do
     :active,
     :indexed_at,
     :follows_crawled_at,
+    :follows_attempted_at,
+    :profile_attempted_at,
+    :crawl_circle,
     :content_summary,
     :summary_updated_at,
     :summary_langs

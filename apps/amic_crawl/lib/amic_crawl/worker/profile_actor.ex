@@ -16,7 +16,7 @@ defmodule AmicCrawl.Worker.ProfileActor do
   """
 
   use Oban.Worker,
-    queue: :crawl_default,
+    queue: :profile_default,
     max_attempts: 4,
     unique: [period: 3_600, fields: [:args]]
 
@@ -25,14 +25,15 @@ defmodule AmicCrawl.Worker.ProfileActor do
   alias AmicActivitypub.Client
   alias AmicCrawl.{ContentSummary, Frontier, RateLimiter, Robots}
   alias AmicCrawl.Store.Ecto, as: EctoStore
-  alias AmicCrawl.Worker.BuildProfile
+  alias AmicCrawl.Worker.{BuildProfile, CrawlActor}
   alias AmicNlp.{Content, Language, Llm}
   alias AmicStore.{Actor, ActorTopic, CrawlBudget, OptOut, OptOutEntry, Repo}
 
   require Logger
 
-  @default_backfill_batch 25
+  @default_backfill_batch 50
   @default_snooze_seconds 15
+  @attempt_cooldown_seconds 86_400
 
   @doc "Build an Oban changeset for profiling `ap_id`."
   @spec new_job(String.t(), keyword()) :: Oban.Job.changeset()
@@ -43,26 +44,35 @@ defmodule AmicCrawl.Worker.ProfileActor do
         _ -> %{"ap_id" => ap_id}
       end
 
-    job_opts = Keyword.take(opts, [:queue, :scheduled_at, :max_attempts, :unique])
+    job_opts = Keyword.take(opts, [:queue, :priority, :scheduled_at, :max_attempts, :unique])
     new(args, job_opts)
   end
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"backfill" => true} = args}) do
-    ap_ids =
-      args
-      |> Map.get("limit", @default_backfill_batch)
-      |> unprofiled_actor_ids()
+    target = Map.get(args, "limit", @default_backfill_batch)
+    active = active_profile_jobs_count()
+    needed = max(target - active, 0)
 
-    Enum.each(ap_ids, fn ap_id ->
-      Oban.insert(new_job(ap_id))
-    end)
+    if needed == 0 do
+      :ok
+    else
+      fetch_limit = min((active + needed) * 4, 400)
 
-    if ap_ids != [] do
-      Logger.info("amic: queued content profile backfill for #{length(ap_ids)} actor(s)")
+      candidates =
+        fetch_limit
+        |> unprofiled_actor_targets()
+        |> Enum.filter(fn {ap_id, _circle} -> backfill_eligible?(ap_id) end)
+        |> interleave_hosts_by_circle()
+
+      queued = enqueue_up_to(candidates, needed)
+
+      if queued > 0 do
+        Logger.info("amic: queued content profile backfill for #{queued} actor(s)")
+      end
+
+      :ok
     end
-
-    :ok
   end
 
   def perform(%Oban.Job{args: %{"ap_id" => ap_id} = args}) when is_binary(ap_id) do
@@ -83,12 +93,25 @@ defmodule AmicCrawl.Worker.ProfileActor do
   @doc """
   Return up to `limit` discoverable, non-opted-out actor `ap_id`s that have no
   `actor_topics` rows yet, or (when an LLM is configured) no summary younger
-  than the cache TTL.
+  than the cache TTL, ordered breadth-first by `crawl_circle`.
   """
   @spec unprofiled_actor_ids(pos_integer()) :: [String.t()]
   def unprofiled_actor_ids(limit \\ @default_backfill_batch) do
+    limit
+    |> unprofiled_actor_targets()
+    |> Enum.map(fn {ap_id, _circle} -> ap_id end)
+  end
+
+  @doc """
+  Return up to `limit` `{ap_id, circle}` pairs needing profiling or summary
+  refresh, skipping actors attempted within the 24-hour cooldown and ordered
+  strictly breadth-first by `crawl_circle` (0 -> 1 -> 2 -> ...).
+  """
+  @spec unprofiled_actor_targets(pos_integer()) :: [{String.t(), non_neg_integer() | nil}]
+  def unprofiled_actor_targets(limit \\ @default_backfill_batch) do
     include_missing_summary = Llm.available?()
     stale_before = stale_cutoff()
+    retry_before = attempt_retry_cutoff()
 
     base =
       from(a in Actor,
@@ -100,7 +123,8 @@ defmodule AmicCrawl.Worker.ProfileActor do
           a.discoverable == true and
             a.opted_out == false and
             a.active == true and
-            is_nil(o.ap_id)
+            is_nil(o.ap_id) and
+            (is_nil(a.profile_attempted_at) or a.profile_attempted_at < ^retry_before)
       )
 
     filtered =
@@ -116,10 +140,15 @@ defmodule AmicCrawl.Worker.ProfileActor do
 
     Repo.all(
       from([a, _t, _o] in filtered,
-        distinct: [desc_nulls_last: a.indexed_at, desc: a.id],
-        order_by: [desc_nulls_last: a.indexed_at, desc: a.id],
+        group_by: a.id,
+        order_by: [
+          asc_nulls_last: a.crawl_circle,
+          asc_nulls_last: a.profile_attempted_at,
+          desc_nulls_last: a.indexed_at,
+          asc: a.id
+        ],
         limit: ^limit,
-        select: a.ap_id
+        select: {a.ap_id, a.crawl_circle}
       )
     )
   end
@@ -130,6 +159,90 @@ defmodule AmicCrawl.Worker.ProfileActor do
     DateTime.utc_now()
     |> DateTime.add(-ContentSummary.ttl_days() * 86_400, :second)
     |> DateTime.truncate(:second)
+  end
+
+  defp attempt_retry_cutoff do
+    DateTime.utc_now()
+    |> DateTime.add(-@attempt_cooldown_seconds, :second)
+    |> DateTime.truncate(:second)
+  end
+
+  defp enqueue_up_to(candidates, needed) do
+    Enum.reduce_while(candidates, 0, fn {ap_id, circle}, acc ->
+      if acc >= needed do
+        {:halt, acc}
+      else
+        job = new_job(ap_id, priority: CrawlActor.priority_for_circle(circle))
+
+        case Oban.insert(job) do
+          {:ok, %{conflict?: false}} -> {:cont, acc + 1}
+          _ -> {:cont, acc}
+        end
+      end
+    end)
+  end
+
+  defp interleave_hosts_by_circle(targets) do
+    targets
+    |> Enum.chunk_by(fn {_ap_id, circle} -> circle end)
+    |> Enum.flat_map(&round_robin_by_host/1)
+  end
+
+  defp round_robin_by_host(entries) do
+    grouped =
+      entries
+      |> Enum.group_by(fn {ap_id, _circle} -> Frontier.host_of(ap_id) end)
+      |> Map.values()
+
+    do_round_robin(grouped, [])
+  end
+
+  defp do_round_robin([], acc), do: Enum.reverse(acc)
+
+  defp do_round_robin(buckets, acc) do
+    {heads, rest} =
+      Enum.reduce(buckets, {[], []}, fn
+        [head | tail], {h_acc, r_acc} ->
+          r_acc = if tail == [], do: r_acc, else: [tail | r_acc]
+          {[head | h_acc], r_acc}
+
+        [], pair ->
+          pair
+      end)
+
+    do_round_robin(Enum.reverse(rest), Enum.reverse(heads) ++ acc)
+  end
+
+  defp active_profile_jobs_count do
+    worker_name = inspect(__MODULE__)
+
+    Repo.one(
+      from(j in Oban.Job,
+        where:
+          j.worker == ^worker_name and
+            j.state in ["available", "executing", "scheduled", "retryable"] and
+            fragment("? ->> 'ap_id' IS NOT NULL", j.args),
+        select: count(j.id)
+      )
+    ) || 0
+  rescue
+    _ -> 0
+  end
+
+  defp backfill_eligible?(ap_id) do
+    Client.safe_url?(ap_id) and not budget_exhausted?(ap_id)
+  end
+
+  defp budget_exhausted?(ap_id) do
+    case URI.parse(ap_id) do
+      %URI{host: <<_::utf8, _::binary>> = host} ->
+        CrawlBudget.status(host).exhausted
+
+      _ ->
+        true
+    end
+  rescue
+    _ -> false
   end
 
   defp profile_one(ap_id, known_outbox, opts) do
@@ -152,24 +265,39 @@ defmodule AmicCrawl.Worker.ProfileActor do
           })
       end
 
+      mark_profile_attempted(actor_id, opts.store)
       :ok
     else
       {:snooze, seconds} ->
         {:snooze, seconds}
 
       :skip ->
+        mark_profile_attempted(ap_id, opts.store)
         :ok
 
       {:error, :rate_limited} ->
         {:snooze, @default_snooze_seconds}
 
-      {:error, reason} when reason in [:robots_disallowed, :budget_exhausted] ->
+      {:error, :budget_exhausted} ->
+        :ok
+
+      {:error, :robots_disallowed} ->
+        mark_profile_attempted(ap_id, opts.store)
         :ok
 
       {:error, reason} ->
+        mark_profile_attempted(ap_id, opts.store)
         Logger.warning("amic: profile fetch failed for #{ap_id}: #{inspect(reason)}")
         :ok
     end
+  end
+
+  defp mark_profile_attempted(ap_id, store) do
+    if Code.ensure_loaded?(store) and function_exported?(store, :mark_profile_attempted, 1) do
+      _ = store.mark_profile_attempted(ap_id)
+    end
+
+    :ok
   end
 
   defp resolve_outbox(ap_id, <<_::utf8, _::binary>> = outbox_url, _opts) do

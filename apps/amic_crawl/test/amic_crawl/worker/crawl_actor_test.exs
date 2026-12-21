@@ -93,6 +93,21 @@ defmodule AmicCrawl.Worker.CrawlActorTest do
       changeset = CrawlActor.new_job("https://a.example/alice", queue: "custom")
       assert changeset.changes.queue == "custom"
     end
+
+    test "accepts a priority option" do
+      changeset = CrawlActor.new_job("https://a.example/alice", priority: 2)
+      assert changeset.changes.priority == 2
+    end
+  end
+
+  describe "priority_for_circle/1" do
+    test "maps crawl circles to Oban priorities 0..9" do
+      assert CrawlActor.priority_for_circle(0) == 0
+      assert CrawlActor.priority_for_circle(1) == 1
+      assert CrawlActor.priority_for_circle(2) == 2
+      assert CrawlActor.priority_for_circle(12) == 8
+      assert CrawlActor.priority_for_circle(nil) == 9
+    end
   end
 
   describe "perform/1" do
@@ -193,7 +208,9 @@ defmodule AmicCrawl.Worker.CrawlActorTest do
             opted_out: Keyword.get(opts, :opted_out, false),
             active: Keyword.get(opts, :active, true),
             indexed_at: Keyword.get(opts, :indexed_at),
-            follows_crawled_at: Keyword.get(opts, :follows_crawled_at)
+            follows_crawled_at: Keyword.get(opts, :follows_crawled_at),
+            follows_attempted_at: Keyword.get(opts, :follows_attempted_at),
+            crawl_circle: Keyword.get(opts, :crawl_circle)
           })
         )
 
@@ -222,10 +239,12 @@ defmodule AmicCrawl.Worker.CrawlActorTest do
 
       assert alice.indexed_at != nil
       assert alice.follows_crawled_at != nil
+      assert alice.crawl_circle == 0
       # Bob was visited at depth == max_depth (1), so his actor doc is indexed
-      # but his follows were not crawled yet.
+      # and tagged as circle 1, but his follows were not crawled yet.
       assert bob.indexed_at != nil
       assert bob.follows_crawled_at == nil
+      assert bob.crawl_circle == 1
     end
 
     test "uncrawled_first_circle_urls/1 returns uncrawled first-circle targets of crawled accounts" do
@@ -289,6 +308,76 @@ defmodule AmicCrawl.Worker.CrawlActorTest do
       )
 
       refute_enqueued(worker: CrawlActor, args: %{"url" => throttled.ap_id})
+    end
+
+    test "orders uncrawled actors strictly breadth-first by crawl_circle and skips recently attempted ones" do
+      now = DateTime.truncate(DateTime.utc_now(), :second)
+      stale_attempt = DateTime.add(now, -90_000, :second)
+
+      c3 = insert_actor("https://d.example/users/circle3", crawl_circle: 3, indexed_at: now)
+      c2 = insert_actor("https://c.example/users/circle2", crawl_circle: 2)
+      c1 = insert_actor("https://b.example/users/circle1", crawl_circle: 1)
+      c0 = insert_actor("https://a.example/users/circle0", crawl_circle: 0)
+
+      recently_failed =
+        insert_actor("https://b.example/users/recent_fail",
+          crawl_circle: 1,
+          follows_attempted_at: now
+        )
+
+      old_failed =
+        insert_actor("https://b.example/users/old_fail",
+          crawl_circle: 1,
+          follows_attempted_at: stale_attempt
+        )
+
+      targets = CrawlActor.uncrawled_first_circle_targets(20)
+      urls = Enum.map(targets, &elem(&1, 0))
+
+      assert Enum.at(urls, 0) == c0.ap_id
+      assert c1.ap_id in Enum.slice(urls, 1, 2)
+      assert old_failed.ap_id in Enum.slice(urls, 1, 2)
+      assert Enum.at(urls, 3) == c2.ap_id
+      assert Enum.at(urls, 4) == c3.ap_id
+      refute recently_failed.ap_id in urls
+    end
+
+    test "backfill sets Oban priority from crawl_circle and respects queue watermark" do
+      c1 = insert_actor("https://b.example/users/c1", crawl_circle: 1)
+      c2 = insert_actor("https://c.example/users/c2", crawl_circle: 2)
+
+      assert :ok =
+               CrawlActor.perform(%Oban.Job{
+                 args: %{"backfill_first_circle" => true, "limit" => 1}
+               })
+
+      assert_enqueued(
+        worker: CrawlActor,
+        args: %{"url" => c1.ap_id, "max_depth" => 1, "max_actors" => 40},
+        priority: 1
+      )
+
+      refute_enqueued(worker: CrawlActor, args: %{"url" => c2.ap_id})
+
+      # Running again with limit 1 sees 1 active job and does not over-enqueue.
+      assert :ok =
+               CrawlActor.perform(%Oban.Job{
+                 args: %{"backfill_first_circle" => true, "limit" => 1}
+               })
+
+      refute_enqueued(worker: CrawlActor, args: %{"url" => c2.ap_id})
+
+      # Raising limit to 2 tops up the queue with circle 2 at priority 2.
+      assert :ok =
+               CrawlActor.perform(%Oban.Job{
+                 args: %{"backfill_first_circle" => true, "limit" => 2}
+               })
+
+      assert_enqueued(
+        worker: CrawlActor,
+        args: %{"url" => c2.ap_id, "max_depth" => 1, "max_actors" => 40},
+        priority: 2
+      )
     end
   end
 end

@@ -73,14 +73,18 @@ defmodule AmicCrawl.Store.Ecto do
 
   @impl true
   def insert_follow(follower_ap_id, followee_ap_id) do
-    with {:ok, follower_id} <- ensure_actor(follower_ap_id),
-         {:ok, followee_id} <- ensure_actor(followee_ap_id) do
+    with {:ok, follower_id, follower_circle} <- ensure_actor_with_circle(follower_ap_id),
+         {:ok, followee_id, followee_circle} <- ensure_actor_with_circle(followee_ap_id) do
       %Follow{}
       |> Follow.changeset(%{follower_id: follower_id, followee_id: followee_id})
       |> Repo.insert(on_conflict: :nothing)
       |> case do
-        {:ok, _} -> :ok
-        {:error, reason} -> {:error, reason}
+        {:ok, _} ->
+          maybe_promote_followee_circle(followee_id, follower_circle, followee_circle)
+          :ok
+
+        {:error, reason} ->
+          {:error, reason}
       end
     end
   end
@@ -88,9 +92,113 @@ defmodule AmicCrawl.Store.Ecto do
   @impl true
   def mark_follows_crawled(ap_id) when is_binary(ap_id) do
     now = DateTime.truncate(DateTime.utc_now(), :second)
-    Repo.update_all(from(a in Actor, where: a.ap_id == ^ap_id), set: [follows_crawled_at: now])
+
+    Repo.update_all(from(a in Actor, where: a.ap_id == ^ap_id),
+      set: [follows_crawled_at: now, follows_attempted_at: now]
+    )
+
     :ok
   end
+
+  @impl true
+  def mark_follows_attempted(ap_id) when is_binary(ap_id) do
+    now = DateTime.truncate(DateTime.utc_now(), :second)
+
+    Repo.update_all(from(a in Actor, where: a.ap_id == ^ap_id),
+      set: [follows_attempted_at: now]
+    )
+
+    :ok
+  end
+
+  @impl true
+  def mark_profile_attempted(ap_id) when is_binary(ap_id) do
+    now = DateTime.truncate(DateTime.utc_now(), :second)
+
+    Repo.update_all(from(a in Actor, where: a.ap_id == ^ap_id),
+      set: [profile_attempted_at: now]
+    )
+
+    :ok
+  end
+
+  @impl true
+  def set_crawl_circle(ap_id, circle)
+      when is_binary(ap_id) and is_integer(circle) and circle >= 0 do
+    with {:ok, actor_id, current} <- ensure_actor_with_circle(ap_id) do
+      if is_nil(current) or current > circle do
+        _ =
+          Repo.query(
+            """
+            UPDATE actors
+            SET crawl_circle = LEAST(COALESCE(crawl_circle, $1), $1)
+            WHERE id = $2
+            """,
+            [circle, actor_id]
+          )
+
+        propagate_circles_from(actor_id, circle)
+      end
+
+      :ok
+    end
+  end
+
+  defp maybe_promote_followee_circle(_followee_id, nil, _followee_circle), do: :ok
+
+  defp maybe_promote_followee_circle(followee_id, follower_circle, followee_circle) do
+    next_circle = follower_circle + 1
+
+    if is_nil(followee_circle) or followee_circle > next_circle do
+      _ =
+        Repo.query(
+          """
+          UPDATE actors
+          SET crawl_circle = LEAST(COALESCE(crawl_circle, $1), $1)
+          WHERE id = $2
+          """,
+          [next_circle, followee_id]
+        )
+    end
+
+    :ok
+  end
+
+  # When an actor becomes a root (circle 0), promote its already-known 1st and
+  # 2nd circles so their follow crawls and content summaries jump ahead of
+  # deeper background circles.
+  defp propagate_circles_from(actor_id, 0) do
+    _ =
+      Repo.query(
+        """
+        UPDATE actors AS target
+        SET crawl_circle = LEAST(COALESCE(target.crawl_circle, 1), 1)
+        FROM follows f
+        WHERE f.follower_id = $1
+          AND f.followee_id = target.id
+          AND (target.crawl_circle IS NULL OR target.crawl_circle > 1)
+        """,
+        [actor_id]
+      )
+
+    _ =
+      Repo.query(
+        """
+        UPDATE actors AS target
+        SET crawl_circle = LEAST(COALESCE(target.crawl_circle, 2), 2)
+        FROM follows f1
+        JOIN follows f2 ON f2.follower_id = f1.followee_id
+        WHERE f1.follower_id = $1
+          AND f2.followee_id = target.id
+          AND (target.crawl_circle IS NULL OR target.crawl_circle > 2)
+        """,
+        [actor_id]
+      )
+
+    :ok
+  end
+
+  defp propagate_circles_from(_actor_id, _circle), do: :ok
 
   @doc """
   Replace an actor's topic vector.
@@ -136,9 +244,14 @@ defmodule AmicCrawl.Store.Ecto do
       actor ->
         attrs =
           if map_size(summaries) > 0 do
-            %{content_summary: summary, summary_updated_at: now, summary_langs: summaries}
+            %{
+              content_summary: summary,
+              summary_updated_at: now,
+              profile_attempted_at: now,
+              summary_langs: summaries
+            }
           else
-            %{content_summary: summary, summary_updated_at: now}
+            %{content_summary: summary, summary_updated_at: now, profile_attempted_at: now}
           end
 
         actor
@@ -202,22 +315,29 @@ defmodule AmicCrawl.Store.Ecto do
   end
 
   defp ensure_actor(ap_id) do
+    case ensure_actor_with_circle(ap_id) do
+      {:ok, id, _circle} -> {:ok, id}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp ensure_actor_with_circle(ap_id) do
     case Repo.get_by(Actor, ap_id: ap_id) do
-      %Actor{id: id} when not is_nil(id) ->
-        {:ok, id}
+      %Actor{id: id, crawl_circle: circle} when not is_nil(id) ->
+        {:ok, id, circle}
 
       nil ->
         %Actor{}
         |> Actor.changeset(%{ap_id: ap_id, host: Frontier.host_of(ap_id)})
         |> Repo.insert(on_conflict: :nothing)
         |> case do
-          {:ok, %Actor{id: id}} when not is_nil(id) ->
-            {:ok, id}
+          {:ok, %Actor{id: id, crawl_circle: circle}} when not is_nil(id) ->
+            {:ok, id, circle}
 
           {:ok, %Actor{id: nil}} ->
             # Concurrent insert won the race; re-fetch the persisted row.
             case Repo.get_by(Actor, ap_id: ap_id) do
-              %Actor{id: id} -> {:ok, id}
+              %Actor{id: id, crawl_circle: circle} -> {:ok, id, circle}
               nil -> {:error, :actor_not_found}
             end
 

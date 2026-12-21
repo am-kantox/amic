@@ -1,8 +1,14 @@
 defmodule AmicCrawl.Worker.ProfileActorTest do
   use AmicStore.DataCase, async: false
+  use Oban.Testing, repo: AmicStore.Repo
 
   alias AmicCrawl.Worker.ProfileActor
-  alias AmicStore.{Actor, ActorTopic, OptOut, Repo}
+  alias AmicStore.{Actor, ActorTopic, CrawlBudget, OptOut, Repo}
+
+  setup do
+    AmicCrawl.RateLimiter.reset()
+    :ok
+  end
 
   defmodule FakeClient do
     def fetch_actor("https://a.example/users/alice", _opts) do
@@ -32,6 +38,22 @@ defmodule AmicCrawl.Worker.ProfileActorTest do
          langs: []
        }}
     end
+
+    def fetch_actor("https://a.example/users/empty", _opts) do
+      {:ok,
+       %{
+         id: "https://a.example/users/empty",
+         preferred_username: "empty",
+         name: "Empty",
+         outbox: "https://a.example/users/empty/outbox",
+         discoverable: true,
+         indexable: true,
+         opted_out: false,
+         langs: []
+       }}
+    end
+
+    def fetch_outbox("https://a.example/users/empty/outbox", _opts), do: {:ok, []}
 
     def fetch_outbox("https://a.example/users/alice/outbox", _opts) do
       {:ok,
@@ -102,6 +124,53 @@ defmodule AmicCrawl.Worker.ProfileActorTest do
       ids = ProfileActor.unprofiled_actor_ids(20)
       assert ids == [unprofiled.ap_id]
     end
+
+    test "orders unprofiled actors strictly breadth-first by crawl_circle, including stubs, and skips recently attempted ones" do
+      now = DateTime.truncate(DateTime.utc_now(), :second)
+
+      {:ok, c3} =
+        Repo.insert(
+          Actor.changeset(%Actor{}, %{
+            ap_id: "https://d.example/users/c3",
+            host: "d.example",
+            crawl_circle: 3,
+            indexed_at: now
+          })
+        )
+
+      {:ok, c2_stub} =
+        Repo.insert(
+          Actor.changeset(%Actor{}, %{
+            ap_id: "https://c.example/users/c2_stub",
+            host: "c.example",
+            crawl_circle: 2
+          })
+        )
+
+      {:ok, c1} =
+        Repo.insert(
+          Actor.changeset(%Actor{}, %{
+            ap_id: "https://b.example/users/c1",
+            host: "b.example",
+            crawl_circle: 1
+          })
+        )
+
+      {:ok, recently_attempted} =
+        Repo.insert(
+          Actor.changeset(%Actor{}, %{
+            ap_id: "https://b.example/users/attempted",
+            host: "b.example",
+            crawl_circle: 1,
+            profile_attempted_at: now
+          })
+        )
+
+      ids = ProfileActor.unprofiled_actor_ids(20)
+
+      assert ids == [c1.ap_id, c2_stub.ap_id, c3.ap_id]
+      refute recently_attempted.ap_id in ids
+    end
   end
 
   describe "perform/1" do
@@ -145,6 +214,89 @@ defmodule AmicCrawl.Worker.ProfileActorTest do
 
       assert :ok = ProfileActor.perform(job)
       assert Repo.all(ActorTopic) == []
+    end
+
+    test "marks profile_attempted_at when outbox is empty so actor does not starve backfill" do
+      {:ok, empty} =
+        Repo.insert(
+          Actor.changeset(%Actor{}, %{
+            ap_id: "https://a.example/users/empty",
+            host: "a.example",
+            crawl_circle: 1,
+            discoverable: true
+          })
+        )
+
+      job = %Oban.Job{
+        args: %{
+          "ap_id" => empty.ap_id,
+          "client" => Atom.to_string(FakeClient),
+          "robots" => "ignore",
+          "budget" => "ignore"
+        }
+      }
+
+      assert :ok = ProfileActor.perform(job)
+
+      reloaded = Repo.get!(Actor, empty.id)
+      assert reloaded.profile_attempted_at != nil
+      refute empty.ap_id in ProfileActor.unprofiled_actor_ids(20)
+    end
+
+    test "backfill sets priority from crawl_circle, skips exhausted hosts, and respects watermark" do
+      {:ok, c1} =
+        Repo.insert(
+          Actor.changeset(%Actor{}, %{
+            ap_id: "https://ok1.example/users/c1",
+            host: "ok1.example",
+            crawl_circle: 1
+          })
+        )
+
+      {:ok, c2} =
+        Repo.insert(
+          Actor.changeset(%Actor{}, %{
+            ap_id: "https://ok2.example/users/c2",
+            host: "ok2.example",
+            crawl_circle: 2
+          })
+        )
+
+      exhausted_host = "exhausted-prof-#{System.unique_integer([:positive])}.example"
+
+      {:ok, throttled} =
+        Repo.insert(
+          Actor.changeset(%Actor{}, %{
+            ap_id: "https://#{exhausted_host}/users/skip",
+            host: exhausted_host,
+            crawl_circle: 0
+          })
+        )
+
+      Application.put_env(:amic_crawl, :host_daily_limits, %{exhausted_host => 1})
+      on_exit(fn -> Application.put_env(:amic_crawl, :host_daily_limits, %{}) end)
+      assert :ok = CrawlBudget.consume(exhausted_host)
+
+      assert :ok = ProfileActor.perform(%Oban.Job{args: %{"backfill" => true, "limit" => 1}})
+
+      assert_enqueued(
+        worker: ProfileActor,
+        queue: :profile_default,
+        args: %{"ap_id" => c1.ap_id},
+        priority: 1
+      )
+
+      refute_enqueued(worker: ProfileActor, args: %{"ap_id" => throttled.ap_id})
+      refute_enqueued(worker: ProfileActor, args: %{"ap_id" => c2.ap_id})
+
+      assert :ok = ProfileActor.perform(%Oban.Job{args: %{"backfill" => true, "limit" => 2}})
+
+      assert_enqueued(
+        worker: ProfileActor,
+        queue: :profile_default,
+        args: %{"ap_id" => c2.ap_id},
+        priority: 2
+      )
     end
   end
 end

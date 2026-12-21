@@ -36,7 +36,7 @@ config :amic_crawl,
 
 config :amic_crawl, Oban,
   repo: AmicStore.Repo,
-  queues: [default: 5, crawl_default: 5],
+  queues: [default: 5, crawl_default: 5, profile_default: 5],
   plugins: [
     {Oban.Plugins.Pruner, max_age: 60 * 60 * 24 * 7},
     {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)},
@@ -44,8 +44,8 @@ config :amic_crawl, Oban,
      crontab: [
        {"0 3 * * *", AmicCrawl.Worker.PruneRequestWindows},
        {"30 3 * * *", AmicApi.Worker.SyncSelfImport},
-       {"*/15 * * * *", AmicCrawl.Worker.ProfileActor, args: %{"backfill" => true}},
-       {"*/15 * * * *", AmicCrawl.Worker.CrawlActor, args: %{"backfill_first_circle" => true}}
+       {"* * * * *", AmicCrawl.Worker.ProfileActor, args: %{"backfill" => true}},
+       {"* * * * *", AmicCrawl.Worker.CrawlActor, args: %{"backfill_first_circle" => true}}
      ]}
   ]
 

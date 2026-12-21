@@ -64,6 +64,7 @@ defmodule AmicCrawl.Crawler do
       crawl_followers: Keyword.get(opts, :crawl_followers, false),
       crawl_outbox:
         Keyword.get(opts, :crawl_outbox, Application.get_env(:amic_crawl, :crawl_outbox, true)),
+      seed_circle: Keyword.get(opts, :seed_circle),
       seed: seed_url
     }
 
@@ -237,6 +238,7 @@ defmodule AmicCrawl.Crawler do
         # Fetched successfully: if this URL was previously deferred, it is done.
         resolve_deferred(url, ctx)
         state = persist_actor(doc, state, ctx)
+        maybe_set_seed_circle(doc.id, depth, ctx)
 
         cond do
           Map.get(doc, :opted_out, false) ->
@@ -251,7 +253,7 @@ defmodule AmicCrawl.Crawler do
             {:ok, frontier, state}
 
           true ->
-            state = maybe_collect_outbox(doc, state, ctx)
+            state = maybe_collect_outbox(doc, depth, state, ctx)
             state = maybe_collect_followers(doc, state, ctx)
 
             # Do not spend a request on the following collection when the frontier
@@ -351,10 +353,21 @@ defmodule AmicCrawl.Crawler do
     end
   end
 
-  defp maybe_collect_outbox(%{outbox: nil}, state, _ctx), do: state
-  defp maybe_collect_outbox(_doc, state, %{crawl_outbox: false}), do: state
+  defp maybe_set_seed_circle(ap_id, 0, %{seed_circle: circle, store: store})
+       when is_binary(ap_id) and is_integer(circle) and circle >= 0 do
+    if Code.ensure_loaded?(store) and function_exported?(store, :set_crawl_circle, 2) do
+      _ = store.set_crawl_circle(ap_id, circle)
+    end
 
-  defp maybe_collect_outbox(%{id: actor_id, outbox: outbox_url}, state, ctx) do
+    :ok
+  end
+
+  defp maybe_set_seed_circle(_ap_id, _depth, _ctx), do: :ok
+
+  defp maybe_collect_outbox(%{outbox: nil}, _depth, state, _ctx), do: state
+  defp maybe_collect_outbox(_doc, _depth, state, %{crawl_outbox: false}), do: state
+
+  defp maybe_collect_outbox(%{id: actor_id, outbox: outbox_url}, depth, state, ctx) do
     if Code.ensure_loaded?(ctx.client) and function_exported?(ctx.client, :fetch_outbox, 2) and
          Code.ensure_loaded?(ctx.store) and function_exported?(ctx.store, :upsert_post, 2) do
       case gate_collection_url(outbox_url, ctx) do
@@ -406,7 +419,10 @@ defmodule AmicCrawl.Crawler do
           # Outbox fetch was throttled right after fetching the actor doc on
           # the same host: hand off to ProfileActor so it retries politely
           # instead of silently leaving the actor unprofiled.
-          maybe_enqueue_profile_actor(actor_id, outbox_url)
+          priority =
+            if is_integer(ctx.seed_circle), do: min(ctx.seed_circle + depth, 8), else: 2
+
+          maybe_enqueue_profile_actor(actor_id, outbox_url, priority)
           state
 
         _ ->
@@ -417,9 +433,11 @@ defmodule AmicCrawl.Crawler do
     end
   end
 
-  defp maybe_enqueue_profile_actor(ap_id, outbox_url) do
+  defp maybe_enqueue_profile_actor(ap_id, outbox_url, priority) do
     if Application.get_env(:amic_crawl, :start_oban, true) do
-      Oban.insert(AmicCrawl.Worker.ProfileActor.new_job(ap_id, outbox_url: outbox_url))
+      Oban.insert(
+        AmicCrawl.Worker.ProfileActor.new_job(ap_id, outbox_url: outbox_url, priority: priority)
+      )
     end
   rescue
     _ -> :ok

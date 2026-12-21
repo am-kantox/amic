@@ -24,47 +24,48 @@ defmodule AmicCrawl.Worker.CrawlActor do
   import Ecto.Query
 
   alias AmicActivitypub.Client
-  alias AmicCrawl.Crawler
+  alias AmicCrawl.{Crawler, Frontier}
+  alias AmicCrawl.Store.Ecto, as: EctoStore
   alias AmicStore.{Actor, CrawlBudget, Follow, OptOutEntry, Repo}
 
   require Logger
 
-  @default_backfill_batch 25
+  @default_backfill_batch 40
   @default_backfill_max_depth 1
   @default_backfill_max_actors 40
   @default_backfill_unique_seconds 3_600
+  @attempt_cooldown_seconds 86_400
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"backfill_first_circle" => true} = args}) do
-    limit = Map.get(args, "limit", @default_backfill_batch)
+    target = Map.get(args, "limit", @default_backfill_batch)
+    active = active_crawl_jobs_count()
+    needed = max(target - active, 0)
 
-    urls =
-      (limit * 4)
-      |> uncrawled_first_circle_urls()
-      |> Enum.filter(&backfill_eligible?/1)
-      |> Enum.take(limit)
+    if needed == 0 do
+      :ok
+    else
+      fetch_limit = min((active + needed) * 4, 400)
 
-    queued =
-      Enum.count(urls, fn url ->
-        job =
-          new_job(url,
-            max_depth: @default_backfill_max_depth,
-            max_actors: @default_backfill_max_actors,
-            unique: [period: @default_backfill_unique_seconds, fields: [:args]]
-          )
+      candidates =
+        fetch_limit
+        |> uncrawled_first_circle_targets()
+        |> Enum.filter(fn {url, _circle} -> backfill_eligible?(url) end)
+        |> interleave_hosts_by_circle()
 
-        match?({:ok, %{conflict?: false}}, Oban.insert(job))
-      end)
+      queued = enqueue_up_to(candidates, needed)
 
-    if queued > 0 do
-      Logger.info("amic: queued first-circle crawl backfill for #{queued} actor(s)")
+      if queued > 0 do
+        Logger.info("amic: queued circle crawl backfill for #{queued} actor(s)")
+      end
+
+      :ok
     end
-
-    :ok
   end
 
-  def perform(%Oban.Job{args: %{"url" => url} = args}) do
-    opts = crawl_opts(args)
+  def perform(%Oban.Job{args: %{"url" => url} = args, priority: priority}) do
+    opts = crawl_opts(args, priority)
+    store = Keyword.get(opts, :store, EctoStore)
 
     case Crawler.crawl(url, opts) do
       {:ok, %{deferred: [_ | _] = deferred} = result} ->
@@ -82,6 +83,8 @@ defmodule AmicCrawl.Worker.CrawlActor do
         {:snooze, snooze_seconds(length(deferred))}
 
       {:ok, result} ->
+        mark_follows_attempted(url, store)
+
         Logger.info(
           "amic: crawl #{result.stopped} for #{url} " <>
             "(actors=#{result.actors}, follows=#{result.follows})"
@@ -92,33 +95,150 @@ defmodule AmicCrawl.Worker.CrawlActor do
   end
 
   @doc """
-  Return up to `limit` discoverable, non-opted-out actor URLs in the first
-  circle of already-crawled accounts whose own follows have not been crawled yet.
+  Map an actor's crawl circle (0 = direct request, 1 = first circle, 2 = second
+  circle, ...) to an Oban job priority (`0..9`, lower is higher priority).
+  """
+  @spec priority_for_circle(non_neg_integer() | nil) :: 0..9
+  def priority_for_circle(circle) when is_integer(circle) and circle >= 0, do: min(circle, 8)
+  def priority_for_circle(_), do: 9
+
+  @doc """
+  Return up to `limit` discoverable, non-opted-out actor URLs whose follows have
+  not been crawled yet, ordered strictly breadth-first by `crawl_circle`
+  (0 -> 1 -> 2 -> ...).
   """
   @spec uncrawled_first_circle_urls(pos_integer()) :: [String.t()]
   def uncrawled_first_circle_urls(limit \\ @default_backfill_batch) do
+    limit
+    |> uncrawled_first_circle_targets()
+    |> Enum.map(fn {url, _circle} -> url end)
+  end
+
+  @doc """
+  Return up to `limit` `{ap_id, circle}` pairs for actors whose follows have not
+  been crawled yet (and are not within the 24-hour retry cooldown), ordered
+  breadth-first by circle.
+  """
+  @spec uncrawled_first_circle_targets(pos_integer()) :: [{String.t(), non_neg_integer() | nil}]
+  def uncrawled_first_circle_targets(limit \\ @default_backfill_batch) do
+    retry_before = attempt_retry_cutoff()
+
     Repo.all(
       from(target in Actor,
-        join: f in Follow,
+        left_join: f in Follow,
         on: f.followee_id == target.id,
-        join: source in Actor,
-        on: source.id == f.follower_id,
+        left_join: source in Actor,
+        on:
+          source.id == f.follower_id and source.id != target.id and not is_nil(source.indexed_at),
         left_join: o in OptOutEntry,
         on: o.ap_id == target.ap_id,
         where:
-          not is_nil(source.indexed_at) and
-            source.id != target.id and
-            is_nil(target.follows_crawled_at) and
+          is_nil(target.follows_crawled_at) and
+            (is_nil(target.follows_attempted_at) or target.follows_attempted_at < ^retry_before) and
             target.discoverable == true and
             target.opted_out == false and
             target.active == true and
-            is_nil(o.ap_id),
+            is_nil(o.ap_id) and
+            (not is_nil(target.crawl_circle) or not is_nil(source.id)),
         group_by: target.id,
-        order_by: [desc_nulls_last: max(source.indexed_at), asc: target.id],
+        order_by: [
+          asc_nulls_last: target.crawl_circle,
+          asc_nulls_last: min(source.crawl_circle),
+          asc_nulls_last: target.follows_attempted_at,
+          desc_nulls_last: max(source.indexed_at),
+          asc: target.id
+        ],
         limit: ^limit,
-        select: target.ap_id
+        select: {
+          target.ap_id,
+          fragment("COALESCE(?, ? + 1)", target.crawl_circle, min(source.crawl_circle))
+        }
       )
     )
+  end
+
+  defp enqueue_up_to(candidates, needed) do
+    Enum.reduce_while(candidates, 0, fn {url, circle}, acc ->
+      if acc >= needed do
+        {:halt, acc}
+      else
+        job =
+          new_job(url,
+            max_depth: @default_backfill_max_depth,
+            max_actors: @default_backfill_max_actors,
+            priority: priority_for_circle(circle),
+            unique: [period: @default_backfill_unique_seconds, fields: [:args]]
+          )
+
+        case Oban.insert(job) do
+          {:ok, %{conflict?: false}} -> {:cont, acc + 1}
+          _ -> {:cont, acc}
+        end
+      end
+    end)
+  end
+
+  # Preserve strict circle order (0, 1, 2, ..., nil) while interleaving hosts
+  # within each circle so workers spread load across remote instances.
+  defp interleave_hosts_by_circle(targets) do
+    targets
+    |> Enum.chunk_by(fn {_url, circle} -> circle end)
+    |> Enum.flat_map(&round_robin_by_host/1)
+  end
+
+  defp round_robin_by_host(entries) do
+    grouped =
+      entries
+      |> Enum.group_by(fn {url, _circle} -> Frontier.host_of(url) end)
+      |> Map.values()
+
+    do_round_robin(grouped, [])
+  end
+
+  defp do_round_robin([], acc), do: Enum.reverse(acc)
+
+  defp do_round_robin(buckets, acc) do
+    {heads, rest} =
+      Enum.reduce(buckets, {[], []}, fn
+        [head | tail], {h_acc, r_acc} ->
+          r_acc = if tail == [], do: r_acc, else: [tail | r_acc]
+          {[head | h_acc], r_acc}
+
+        [], pair ->
+          pair
+      end)
+
+    do_round_robin(Enum.reverse(rest), Enum.reverse(heads) ++ acc)
+  end
+
+  defp active_crawl_jobs_count do
+    worker_name = inspect(__MODULE__)
+
+    Repo.one(
+      from(j in Oban.Job,
+        where:
+          j.worker == ^worker_name and
+            j.state in ["available", "executing", "scheduled", "retryable"] and
+            fragment("? ->> 'url' IS NOT NULL", j.args),
+        select: count(j.id)
+      )
+    ) || 0
+  rescue
+    _ -> 0
+  end
+
+  defp attempt_retry_cutoff do
+    DateTime.utc_now()
+    |> DateTime.add(-@attempt_cooldown_seconds, :second)
+    |> DateTime.truncate(:second)
+  end
+
+  defp mark_follows_attempted(url, store) do
+    if Code.ensure_loaded?(store) and function_exported?(store, :mark_follows_attempted, 1) do
+      _ = store.mark_follows_attempted(url)
+    end
+
+    :ok
   end
 
   defp backfill_eligible?(url) do
@@ -162,6 +282,7 @@ defmodule AmicCrawl.Worker.CrawlActor do
 
     * `:max_depth`, `:max_actors` — passed through to the crawler
     * `:queue` — override the host-derived queue
+    * `:priority` — Oban job priority (`0..9`, lower runs first; default `0`)
     * `:scheduled_at` — schedule for later
   """
   @spec new_job(String.t(), keyword()) :: Oban.Job.changeset()
@@ -174,7 +295,7 @@ defmodule AmicCrawl.Worker.CrawlActor do
     opts =
       opts
       |> Keyword.put_new(:queue, :crawl_default)
-      |> Keyword.take([:queue, :scheduled_at, :max_attempts, :unique])
+      |> Keyword.take([:queue, :priority, :scheduled_at, :max_attempts, :unique])
 
     new(args, opts)
   end
@@ -182,10 +303,13 @@ defmodule AmicCrawl.Worker.CrawlActor do
   defp put_unless_nil(map, _key, nil), do: map
   defp put_unless_nil(map, key, value), do: Map.put(map, key, value)
 
-  defp crawl_opts(args) do
+  defp crawl_opts(args, priority) do
+    seed_circle = if priority in [nil, 0], do: 0, else: nil
+
     [
       max_depth: Map.get(args, "max_depth"),
-      max_actors: Map.get(args, "max_actors")
+      max_actors: Map.get(args, "max_actors"),
+      seed_circle: seed_circle
     ]
     |> Enum.reject(fn {_k, v} -> is_nil(v) end)
     |> Keyword.merge(collaborator_opts(args))

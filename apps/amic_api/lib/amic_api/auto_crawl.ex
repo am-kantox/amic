@@ -86,6 +86,7 @@ defmodule AmicApi.AutoCrawl do
       CrawlActor.new_job(ap_id,
         max_depth: Keyword.get(opts, :max_depth, @default_max_depth),
         max_actors: Keyword.get(opts, :max_actors, @default_max_actors),
+        priority: Keyword.get(opts, :priority, 0),
         unique: [period: unique_seconds, fields: [:args]]
       )
 

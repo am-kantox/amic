@@ -52,6 +52,8 @@ defmodule AmicApi.GraphView do
         {:error, :not_found}
 
       {:ok, graph} ->
+        safe_mark_crawl_root(ap_id)
+
         payload = %{
           "personOfInterest" => ap_id,
           "generatedAt" => DateTime.to_iso8601(DateTime.utc_now()),
@@ -68,6 +70,13 @@ defmodule AmicApi.GraphView do
     end
   end
 
+  defp safe_mark_crawl_root(ap_id) do
+    _ = AmicCrawl.Store.Ecto.set_crawl_circle(ap_id, 0)
+    :ok
+  rescue
+    _ -> :ok
+  end
+
   # Any account that appears on a graph is queued for crawl + summary when it
   # has no topics yet or no summary younger than the cache TTL. Deduplication
   # is Oban's `unique: [period: 3_600, fields: [:args]]` on `ProfileActor`.
@@ -80,7 +89,7 @@ defmodule AmicApi.GraphView do
         nil ->
           if AmicApi.AutoCrawl.enabled?() do
             fn ap_id ->
-              Oban.insert(AmicCrawl.Worker.ProfileActor.new_job(ap_id))
+              Oban.insert(AmicCrawl.Worker.ProfileActor.new_job(ap_id, priority: 1))
             end
           else
             nil
