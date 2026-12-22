@@ -598,7 +598,7 @@ defmodule AmicApi.Web.Page do
                 '<button type="button" id="graph-zoom-reset" title="Reset zoom and pan">Reset</button>' +
                 '</div>' +
                 '</div>';
-        html += '<div id="graph-wrap" class="graph-wrap" title="Scroll to zoom, drag to pan, double-click to reset"><svg id="graph" role="img" aria-label="Neighbourhood graph"></svg></div>';
+        html += '<div id="graph-wrap" class="graph-wrap"><svg id="graph" role="img" aria-label="Neighbourhood graph"></svg></div>';
 
         html += '<h2 style="margin-top:26px">Actors in the neighbourhood</h2>';
 
