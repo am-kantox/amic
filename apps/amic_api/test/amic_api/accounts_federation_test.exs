@@ -310,4 +310,168 @@ defmodule AmicApi.AccountsFederationTest do
       assert res.resp_body =~ "<!DOCTYPE html>"
     end
   end
+
+  test "approved suggestions: add, list, remove, and export as a portable document", %{
+    keypair: kp
+  } do
+    {:ok, admin} = Accounts.create_admin("operator", "adminpassword123", keypair: kp)
+    {:ok, invite} = Accounts.create_invite(admin, %{max_uses: 1})
+
+    reg =
+      json_req("POST", "/v1/auth/register", %{
+        "username" => "carol",
+        "password" => "carolpassword123",
+        "invite_code" => invite.code
+      })
+
+    assert reg.status == 201
+    cookie = extract_cookie(reg)
+    csrf = Jason.decode!(reg.resp_body)["csrf_token"]
+
+    target = "https://mastodon.social/users/alice"
+
+    # Nothing approved yet.
+    empty = json_req("GET", "/v1/me/approved", nil, cookie: cookie)
+    assert empty.status == 200
+    assert Jason.decode!(empty.resp_body)["items"] == []
+
+    # Approving without a CSRF token is refused.
+    no_csrf =
+      json_req("POST", "/v1/me/approved", %{"actor" => target}, cookie: cookie)
+
+    assert no_csrf.status == 403
+
+    # Approve it.
+    approved =
+      json_req("POST", "/v1/me/approved", %{"actor" => target},
+        cookie: cookie,
+        csrf: csrf
+      )
+
+    assert approved.status == 201
+
+    # Approving twice is a no-op, not a duplicate row.
+    again =
+      json_req("POST", "/v1/me/approved", %{"actor" => target},
+        cookie: cookie,
+        csrf: csrf
+      )
+
+    assert again.status == 201
+
+    listed = json_req("GET", "/v1/me/approved", nil, cookie: cookie)
+    doc = Jason.decode!(listed.resp_body)
+
+    assert doc["format"] == "amic-approved-suggestions/1"
+    assert is_binary(doc["exportedAt"])
+    assert doc["handle"] == "@carol@amic.example"
+    assert Enum.map(doc["items"], & &1["actor"]) == [target]
+    assert is_binary(hd(doc["items"])["handle"])
+
+    # Removing takes it off the list again.
+    removed =
+      json_req("DELETE", "/v1/me/approved", %{"actor" => target},
+        cookie: cookie,
+        csrf: csrf
+      )
+
+    assert removed.status == 200
+
+    after_removal = json_req("GET", "/v1/me/approved", nil, cookie: cookie)
+    assert Jason.decode!(after_removal.resp_body)["items"] == []
+
+    # Signed-out callers get 401, not an empty list.
+    assert json_req("GET", "/v1/me/approved", nil).status == 401
+  end
+
+  test "approved suggestions carry notes, and a document can be imported", %{keypair: kp} do
+    {:ok, admin} = Accounts.create_admin("operator", "adminpassword123", keypair: kp)
+    {:ok, invite} = Accounts.create_invite(admin, %{max_uses: 1})
+
+    reg =
+      json_req("POST", "/v1/auth/register", %{
+        "username" => "dave",
+        "password" => "davepassword123",
+        "invite_code" => invite.code
+      })
+
+    cookie = extract_cookie(reg)
+    csrf = Jason.decode!(reg.resp_body)["csrf_token"]
+
+    target = "https://mastodon.social/users/alice"
+
+    _ =
+      json_req("POST", "/v1/me/approved", %{"actor" => target},
+        cookie: cookie,
+        csrf: csrf
+      )
+
+    # A note can be attached to an approval.
+    noted =
+      json_req(
+        "PATCH",
+        "/v1/me/approved/note",
+        %{"actor" => target, "note" => "writes about compilers"},
+        cookie: cookie,
+        csrf: csrf
+      )
+
+    assert noted.status == 200
+
+    doc = json_req("GET", "/v1/me/approved", nil, cookie: cookie).resp_body |> Jason.decode!()
+    assert hd(doc["items"])["note"] == "writes about compilers"
+
+    # A note on an actor that is not on the list is a 404, not a silent create.
+    stray =
+      json_req(
+        "PATCH",
+        "/v1/me/approved/note",
+        %{"actor" => "https://x.example/nobody", "note" => "hi"},
+        cookie: cookie,
+        csrf: csrf
+      )
+
+    assert stray.status == 404
+
+    # A blank note clears it rather than storing an empty string.
+    cleared =
+      json_req("PATCH", "/v1/me/approved/note", %{"actor" => target, "note" => "   "},
+        cookie: cookie,
+        csrf: csrf
+      )
+
+    assert cleared.status == 200
+
+    doc2 = json_req("GET", "/v1/me/approved", nil, cookie: cookie).resp_body |> Jason.decode!()
+    assert hd(doc2["items"])["note"] == nil
+
+    # Importing merges: the existing approval survives, a new one is added, and
+    # the note from the document is applied.
+    import_body = %{
+      "format" => "amic-approved-suggestions/1",
+      "items" => [
+        %{"actor" => target, "note" => "from the export"},
+        %{"actor" => "https://mastodon.social/users/bob", "note" => "also from the export"},
+        %{"actor" => ""}
+      ]
+    }
+
+    imported =
+      json_req("POST", "/v1/me/approved/import", import_body, cookie: cookie, csrf: csrf)
+
+    assert imported.status == 200
+    result = Jason.decode!(imported.resp_body)
+    assert result["added"] == 1
+    assert result["updated"] == 1
+    assert result["skipped"] == 1
+
+    doc3 = json_req("GET", "/v1/me/approved", nil, cookie: cookie).resp_body |> Jason.decode!()
+    by_actor = Map.new(doc3["items"], &{&1["actor"], &1})
+    assert by_actor[target]["note"] == "from the export"
+    assert by_actor["https://mastodon.social/users/bob"]["note"] == "also from the export"
+
+    # A document without an items list is rejected.
+    bad = json_req("POST", "/v1/me/approved/import", %{"nope" => []}, cookie: cookie, csrf: csrf)
+    assert bad.status == 400
+  end
 end

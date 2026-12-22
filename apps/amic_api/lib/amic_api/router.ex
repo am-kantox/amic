@@ -747,6 +747,33 @@ defmodule AmicApi.Router do
     AccountHandlers.unfollow_remote(conn)
   end
 
+  # Approved suggestions: the local list of suggestions a signed-in user has
+  # accepted, kept so it can be exported and loaded on another server. Nothing
+  # is federated — approving is a curation decision, not a follow.
+  get "/v1/me/approved" do
+    AccountHandlers.list_approved(conn)
+  end
+
+  post "/v1/me/approved" do
+    AccountHandlers.approve_suggestion(conn)
+  end
+
+  delete "/v1/me/approved" do
+    AccountHandlers.unapprove_suggestion(conn)
+  end
+
+  # A note is the user's own reminder about why they approved someone. Never
+  # published, never federated — it travels with the export and nothing else.
+  patch "/v1/me/approved/note" do
+    AccountHandlers.set_approved_note(conn)
+  end
+
+  # Merge an exported approved-suggestions document into the list. Merging, not
+  # replacing: an import never removes an approval made on this server.
+  post "/v1/me/approved/import" do
+    AccountHandlers.import_approved(conn)
+  end
+
   post "/v1/me/notes" do
     AccountHandlers.publish_note(conn)
   end

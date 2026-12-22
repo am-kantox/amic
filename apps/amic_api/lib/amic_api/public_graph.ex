@@ -23,8 +23,12 @@ defmodule AmicApi.PublicGraph do
         "generatedAt" => iso8601,
         "nodes" => [%{"id", "name", "host", "langs", "topics", "seed"}],
         "edges" => [%{"from", "to", "weight", "layers"}],
-        "suggestions" => [%{"actor", "confidence", "reasons"}]
+        "suggestions" => [%{"actor", "confidence", "reasons", "summary"}]
       }
+
+  `summary` is a one-line description of the suggested author's content — the
+  same text the graph's hover card shows. A handle alone does not tell you
+  whether you want to follow someone.
 
   Deliberately flat: a renderer should not have to walk a nested structure, and
   a flat list is what graph libraries expect.
@@ -312,7 +316,8 @@ defmodule AmicApi.PublicGraph do
       %{
         "actor" => actor,
         "confidence" => Float.round(conf * 1.0, 4),
-        "reasons" => reasons
+        "reasons" => reasons,
+        "summary" => summarise(graph, actor)
       }
     end)
   end
@@ -345,7 +350,8 @@ defmodule AmicApi.PublicGraph do
       %{
         "actor" => id,
         "confidence" => Float.round(deg / max_deg, 4),
-        "reasons" => ["active in your extended neighbourhood"]
+        "reasons" => ["active in your extended neighbourhood"],
+        "summary" => summarise(graph, id)
       }
     end)
   end
@@ -415,21 +421,7 @@ defmodule AmicApi.PublicGraph do
   end
 
   defp build_node(id, actor, ap_id, followed, quality, cluster) do
-    curated = MapSet.new(AmicNlp.Topic.topics())
-
-    top_topics =
-      actor.topics
-      |> Enum.filter(fn {topic, _weight} -> AmicNlp.Content.clean_term?(topic) end)
-      |> Enum.sort_by(fn {topic, weight} ->
-        tier =
-          if MapSet.member?(curated, topic) or String.starts_with?(topic, "#"),
-            do: 0,
-            else: 1
-
-        {tier, -weight, topic}
-      end)
-      |> Enum.map(fn {topic, _weight} -> topic end)
-      |> Enum.take(8)
+    top_topics = sorted_topics(actor)
 
     %{
       "id" => id,
@@ -444,6 +436,25 @@ defmodule AmicApi.PublicGraph do
       "quality" => Float.round(quality * 1.0, 4),
       "cluster" => cluster
     }
+  end
+
+  # Curated topics first, then hashtags, then everything else by weight — so a
+  # node's eight visible tags are the ones a human would have picked.
+  defp sorted_topics(actor) do
+    curated = MapSet.new(AmicNlp.Topic.topics())
+
+    actor.topics
+    |> Enum.filter(fn {topic, _weight} -> AmicNlp.Content.clean_term?(topic) end)
+    |> Enum.sort_by(fn {topic, weight} ->
+      tier =
+        if MapSet.member?(curated, topic) or String.starts_with?(topic, "#"),
+          do: 0,
+          else: 1
+
+      {tier, -weight, topic}
+    end)
+    |> Enum.map(fn {topic, _weight} -> topic end)
+    |> Enum.take(8)
   end
 
   defp describe_inclination(<<_::utf8, _::binary>> = summary, _topics, _langs, _host) do
@@ -530,9 +541,25 @@ defmodule AmicApi.PublicGraph do
           %{
             "actor" => item.actor,
             "confidence" => Float.round(item.confidence * 1.0, 4),
-            "reasons" => item.reasons
+            "reasons" => item.reasons,
+            "summary" => summarise(graph, item.actor)
           }
         end)
+    end
+  end
+
+  # A suggestion card is a person, and a handle alone does not tell you whether
+  # you want to follow them. The summary is the same text the graph's hover card
+  # shows: the actor's stored content summary when one exists, otherwise the
+  # best description derivable from their topics, languages, or host.
+  defp summarise(graph, actor_id) do
+    case Map.get(graph.actors, actor_id) do
+      nil ->
+        nil
+
+      actor ->
+        topics = sorted_topics(actor)
+        describe_inclination(actor.content_summary, topics, actor.langs, actor.host)
     end
   end
 

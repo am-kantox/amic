@@ -251,17 +251,12 @@ defmodule AmicApi.Web.Docs do
     </div>
 
     <h2 id="reading-results">2. Reading the results</h2>
-    <p>Once loaded, the right-hand panel shows four sections:</p>
+    <p>Once loaded, the right-hand panel shows four sections, in this order:</p>
     <ul>
       <li>
         <strong>Summary stats &amp; Queue fresh crawl:</strong> Displays the number of actors, edges, and
         suggestions in the neighbourhood. Click <strong>Queue fresh crawl</strong> to enqueue a polite
         re-crawl (deduplicated for 5 minutes and subject to host budgets).
-      </li>
-      <li>
-        <strong>Ranked suggestions:</strong> Each card links to the suggested actor, shows its relative
-        confidence score and visual bar, and lists human-readable reasons (such as shared subscriptions
-        or topic overlap).
       </li>
       <li>
         <strong>Interactive SVG graph:</strong> A force-directed layout of up to 120 actors in the
@@ -276,6 +271,12 @@ defmodule AmicApi.Web.Docs do
         and click any node to open their profile in a new tab.
       </li>
       <li>
+        <strong>Top suggestions:</strong> Each card links to the suggested actor, shows its relative
+        confidence score and visual bar, describes the author's content in a one-line summary (the
+        same text the hover card shows), and lists human-readable reasons (such as shared
+        subscriptions or topic overlap).
+      </li>
+      <li>
         <strong>Hover actor cards &amp; quality clusters:</strong> Hover or keyboard-focus any graph node
         or pill under <em>Actors in the neighbourhood</em> (grouped into <strong>Top 10%</strong>,
         <strong>Next 20%</strong>, and <strong>Others</strong>) to see a tooltip card with their handle,
@@ -283,6 +284,26 @@ defmodule AmicApi.Web.Docs do
       </li>
     </ul>
 
+    <h3 id="approved-suggestions">Approved suggestions</h3>
+    <p>
+      Signed-in users get a <strong>+</strong> button next to each actor under
+      <em>Actors in the neighbourhood</em>. Pressing it adds that actor to your
+      <strong>approved suggestions</strong> &mdash; a local list, kept on your account, of the
+      suggestions you have accepted. Press <strong>&minus;</strong> to take one off again.
+    </p>
+    <p>
+      Approving is a curation decision, not a federation act: nothing is sent to the approved
+      actor's server and no follow is created. The list exists so you can keep your picks and
+      carry them elsewhere &mdash; <strong>Export</strong> downloads it as JSON
+      (<code>amic-approved-suggestions/1</code>) to load on another Amic server.
+    </p>
+    <p>
+      On <a href="/account">/account</a> you can edit the list by hand: add an actor by id or
+      handle, remove one, and attach a <strong>note</strong> to any entry &mdash; your own
+      reminder of why you approved them. Notes are never published and never federated, and they
+      travel with the export. Importing a document merges it into your list rather than replacing
+      it, so an import never removes an approval you made on this server.
+    </p>
     <h2 id="sign-in-fediverse">3. Sign in with your Fediverse account</h2>
     <p>
       You do not need to create a separate password to use Amic. From the home page or

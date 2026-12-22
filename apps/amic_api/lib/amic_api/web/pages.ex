@@ -142,6 +142,13 @@ defmodule AmicApi.Web.Pages do
     .badge.rejected, .badge.suspended { border-color: rgba(248,81,73,.5); color: #ffb3ae; }
     .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+    /* A note sits under the handle it annotates, inside the same row. */
+    .note-input {
+      width: 100%; margin-top: 8px; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px;
+      font-size: 12px;
+    }
+    .note-input:focus { outline: none; border-color: var(--accent); }
     a { color: var(--accent); }
     """
   end
@@ -500,6 +507,28 @@ defmodule AmicApi.Web.Pages do
       </section>
 
       <section class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap">
+          <h2 style="margin:0">Approved Suggestions</h2>
+          <div class="actions">
+            <button type="button" id="approved-export" class="sec sm">Export JSON</button>
+          </div>
+        </div>
+        <p class="hint">
+          Suggestions you approved on the graph page. This list is local to your account and
+          nothing is sent to the approved actor's server. Notes are your own reminders — they
+          are never published, and they travel with the export so they survive a move to
+          another Amic server.
+        </p>
+        <form id="approved-add-form" style="display:flex;gap:10px;align-items:center;margin-top:12px">
+          <input id="approved-add-actor" type="text" class="mono" placeholder="https://mastodon.social/users/alice or @alice@mastodon.social">
+          <input id="approved-add-note" type="text" placeholder="Note (optional)">
+          <button type="submit" class="sm">Add</button>
+        </form>
+        <div id="approved-list" style="margin-top:12px"></div>
+        <div id="approved-status" class="status"></div>
+      </section>
+
+      <section class="panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
           <h2 style="margin:0">History &amp; Bookmarks</h2>
           <button type="button" id="clear-history" class="sec sm">Clear history</button>
@@ -570,7 +599,136 @@ defmodule AmicApi.Web.Pages do
               : '<div class="empty">Not following anyone from this node yet.</div>';
 
             loadHistory();
+            loadApproved();
           });
+      }
+      function loadApproved() {
+        fetch('/v1/me/approved', { headers: { accept: 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            var items = (d && d.items) || [];
+            document.getElementById('approved-list').innerHTML = items.length
+              ? items.map(function (it) {
+                  return '<div class="item" data-actor="' + esc(it.actor) + '">' +
+                    '<div style="min-width:0;flex:1">' +
+                    '<a class="code" href="/?actor=' + encodeURIComponent(it.actor) + '" title="' + esc(it.actor) + '">' +
+                    esc(it.handle || it.actor) + '</a>' +
+                    '<div class="meta">' + esc(it.approvedAt || '') + '</div>' +
+                    '<input type="text" class="note-input mono" data-note-for="' + esc(it.actor) + '"' +
+                    ' value="' + esc(it.note || '') + '" placeholder="Add a note — why did you approve them?"' +
+                    ' maxlength="2000" aria-label="Note for ' + esc(it.handle || it.actor) + '">' +
+                    '</div>' +
+                    '<div class="actions">' +
+                    '<button type="button" class="sec sm save-note-btn" data-actor="' + esc(it.actor) + '">Save note</button>' +
+                    '<button type="button" class="sec sm unapprove-btn" data-actor="' + esc(it.actor) + '">Remove</button>' +
+                    '</div></div>';
+                }).join('')
+              : '<div class="empty">No approved suggestions yet. Use + next to an actor on the graph page, or add one above.</div>';
+          });
+      }
+      document.getElementById('approved-list').addEventListener('click', function (e) {
+        var un = e.target.closest('.unapprove-btn');
+        if (un) {
+          fetch('/v1/me/approved', {
+            method: 'DELETE',
+            headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+            body: JSON.stringify({ actor: un.getAttribute('data-actor') })
+          }).then(function () { loadApproved(); });
+          return;
+        }
+        var save = e.target.closest('.save-note-btn');
+        if (!save) return;
+        var actor = save.getAttribute('data-actor');
+        var input = findNoteInput(actor);
+        if (!input) return;
+        fetch('/v1/me/approved/note', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+          body: JSON.stringify({ actor: actor, note: input.value })
+        })
+          .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s === 200) {
+              show('approved-status', 'ok', 'Note saved.');
+              loadApproved();
+            } else {
+              show('approved-status', 'err', (r.b && r.b.message) || 'Could not save the note.');
+            }
+          })
+          .catch(function () { show('approved-status', 'err', 'Could not reach the server.'); });
+      });
+      // Enter inside a note field saves it, so a list of notes can be filled in
+      // without reaching for the mouse.
+      document.getElementById('approved-list').addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        var input = e.target.closest('.note-input');
+        if (!input) return;
+        e.preventDefault();
+        var row = input.closest('.item');
+        var btn = row && row.querySelector('.save-note-btn');
+        if (btn) { btn.click(); }
+      });
+      document.getElementById('approved-add-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var actorInput = document.getElementById('approved-add-actor');
+        var noteInput = document.getElementById('approved-add-note');
+        var actor = actorInput.value.trim();
+        if (!actor) { show('approved-status', 'err', 'Enter an actor id or handle.'); return; }
+        fetch('/v1/me/approved', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+          body: JSON.stringify({ actor: actor })
+        })
+          .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+          .then(function (r) {
+            if (r.s !== 201) {
+              show('approved-status', 'err', (r.b && r.b.message) || 'Could not add that actor.');
+              return;
+            }
+            var note = noteInput.value.trim();
+            if (!note) {
+              actorInput.value = '';
+              show('approved-status', 'ok', 'Added to your approved suggestions.');
+              loadApproved();
+              return;
+            }
+            return fetch('/v1/me/approved/note', {
+              method: 'PATCH',
+              headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+              body: JSON.stringify({ actor: actor, note: note })
+            }).then(function () {
+              actorInput.value = '';
+              noteInput.value = '';
+              show('approved-status', 'ok', 'Added with note.');
+              loadApproved();
+            });
+          })
+          .catch(function () { show('approved-status', 'err', 'Could not reach the server.'); });
+      });
+      document.getElementById('approved-export').addEventListener('click', function () {
+        fetch('/v1/me/approved', { headers: { accept: 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            var blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = 'amic-approved-suggestions.json';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+          })
+          .catch(function () { show('approved-status', 'err', 'Could not export the approved list.'); });
+      });
+      // The note field is looked up by an actor id that contains `/` and `:`,
+      // so the selector has to be quoted rather than escaped by hand.
+      function findNoteInput(actor) {
+        var inputs = document.querySelectorAll('.note-input');
+        for (var i = 0; i < inputs.length; i++) {
+          if (inputs[i].getAttribute('data-note-for') === actor) { return inputs[i]; }
+        }
+        return null;
       }
       function loadHistory() {
         fetch('/v1/me/history?limit=50', { headers: { accept: 'application/json' } })

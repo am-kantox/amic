@@ -466,6 +466,209 @@ defmodule AmicApi.AccountHandlers do
     end
   end
 
+  @doc """
+  The suggestions `user` has approved, as a portable document.
+
+  "Approved" is a local curation decision, not a federation act: nothing is sent
+  to the approved actor's server. The list exists so a person can keep their
+  picks and carry them to another Amic node — hence the `format` key, which lets
+  an importer tell this apart from any other JSON it is handed.
+  """
+  def list_approved(conn) do
+    case Session.require_user(conn) do
+      {:ok, user, _session} ->
+        items = Accounts.list_history(user, kind: "approve", limit: 500)
+        send_json(conn, 200, approved_document(user, items))
+
+      {:error, :unauthorized} ->
+        send_error(conn, 401, "unauthorized", "Sign in required.")
+    end
+  end
+
+  @doc "Approve a suggestion: add it to the signed-in user's local approved list."
+  def approve_suggestion(conn) do
+    with {:ok, user, session} <- Session.require_user(conn),
+         :ok <- Session.verify_csrf(conn, session),
+         {:ok, body, conn} <- read_body(conn),
+         {:ok, params} <- decode_json(body),
+         {:ok, target} <- resolve_approved_target(params) do
+      case Accounts.record_history(user, "approve", target, %{}) do
+        {:ok, entry} ->
+          send_json(conn, 201, %{"status" => "approved", "item" => serialize_history(entry)})
+
+        {:error, %Ecto.Changeset{} = cs} ->
+          send_error(conn, 422, "validation_failed", format_changeset_errors(cs))
+      end
+    else
+      {:error, :unauthorized} -> send_error(conn, 401, "unauthorized", "Sign in required.")
+      {:error, :invalid_csrf} -> send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
+      {:error, :invalid_json} -> send_error(conn, 400, "invalid_json", "Invalid JSON.")
+      {:error, :invalid_actor} -> send_error(conn, 400, "invalid_actor", "Missing actor id.")
+    end
+  end
+
+  @doc "Un-approve a suggestion: remove it from the signed-in user's approved list."
+  def unapprove_suggestion(conn) do
+    with {:ok, user, session} <- Session.require_user(conn),
+         :ok <- Session.verify_csrf(conn, session),
+         {:ok, body, conn} <- read_body(conn),
+         {:ok, params} <- decode_json(body),
+         {:ok, target} <- resolve_approved_target(params) do
+      Accounts.delete_history_entry(user, "approve", target)
+      send_json(conn, 200, %{"status" => "ok", "actor" => target})
+    else
+      {:error, :unauthorized} -> send_error(conn, 401, "unauthorized", "Sign in required.")
+      {:error, :invalid_csrf} -> send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
+      {:error, :invalid_json} -> send_error(conn, 400, "invalid_json", "Invalid JSON.")
+      {:error, :invalid_actor} -> send_error(conn, 400, "invalid_actor", "Missing actor id.")
+    end
+  end
+
+  # Accept whatever form the caller has to hand — an `actor` id, a `query`, or a
+  # bare handle — and normalise it to the actor id the graph speaks in.
+  defp resolve_approved_target(params) do
+    raw = params["actor"] || params["query"] || ""
+
+    case ActorId.resolve_id(raw) do
+      <<_::utf8, _::binary>> = id -> {:ok, id}
+      _ -> {:error, :invalid_actor}
+    end
+  end
+
+  defp approved_document(%LocalUser{} = user, items) do
+    labels = history_labels(items)
+
+    %{
+      "format" => "amic-approved-suggestions/1",
+      "exportedAt" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
+      "actor" => UserFederation.actor_id(user),
+      "handle" => UserFederation.handle(user),
+      "items" =>
+        Enum.map(items, fn item ->
+          %{
+            "actor" => item.query,
+            "handle" => Map.get(labels, item.query) || fallback_history_label(item.query),
+            "note" => note_of(item),
+            "approvedAt" => item.inserted_at && DateTime.to_iso8601(item.inserted_at)
+          }
+        end)
+    }
+  end
+
+  defp note_of(%UserHistory{metadata: %{"note" => note}}) when is_binary(note), do: note
+  defp note_of(_), do: nil
+
+  @doc """
+  Set or clear the note on one approved suggestion.
+
+  A note is the person's own reminder about why they approved someone — it is
+  never published and never federated, and it travels with the export so it
+  survives a move to another server.
+  """
+  def set_approved_note(conn) do
+    with {:ok, user, session} <- Session.require_user(conn),
+         :ok <- Session.verify_csrf(conn, session),
+         {:ok, body, conn} <- read_body(conn),
+         {:ok, params} <- decode_json(body),
+         {:ok, target} <- resolve_approved_target(params) do
+      note = params["note"]
+
+      case Accounts.set_history_note(user, "approve", target, note) do
+        {:ok, entry} ->
+          send_json(conn, 200, %{"status" => "ok", "item" => serialize_history(entry)})
+
+        {:error, :not_found} ->
+          send_error(conn, 404, "not_found", "That actor is not on your approved list.")
+
+        {:error, %Ecto.Changeset{} = cs} ->
+          send_error(conn, 422, "validation_failed", format_changeset_errors(cs))
+      end
+    else
+      {:error, :unauthorized} -> send_error(conn, 401, "unauthorized", "Sign in required.")
+      {:error, :invalid_csrf} -> send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
+      {:error, :invalid_json} -> send_error(conn, 400, "invalid_json", "Invalid JSON.")
+      {:error, :invalid_actor} -> send_error(conn, 400, "invalid_actor", "Missing actor id.")
+    end
+  end
+
+  @doc """
+  Merge an exported approved-suggestions document into the signed-in user's list.
+
+  Merging rather than replacing: an import adds what is missing and updates the
+  notes of what is already there, but never removes an approval the user made on
+  this server. Replacing would make a stale export silently destructive.
+
+  Entries whose actor id cannot be resolved are skipped and counted rather than
+  failing the whole import — one bad line in a hand-edited file should not cost
+  the other fifty.
+  """
+  def import_approved(conn) do
+    with {:ok, user, session} <- Session.require_user(conn),
+         :ok <- Session.verify_csrf(conn, session),
+         {:ok, body, conn} <- read_body(conn),
+         {:ok, params} <- decode_json(body),
+         {:ok, entries} <- approved_entries(params) do
+      result =
+        Enum.reduce(entries, %{added: 0, updated: 0, skipped: 0}, &import_entry(&1, &2, user))
+
+      send_json(conn, 200, %{
+        "status" => "ok",
+        "added" => result.added,
+        "updated" => result.updated,
+        "skipped" => result.skipped
+      })
+    else
+      {:error, :unauthorized} ->
+        send_error(conn, 401, "unauthorized", "Sign in required.")
+
+      {:error, :invalid_csrf} ->
+        send_error(conn, 403, "invalid_csrf", "Invalid CSRF token.")
+
+      {:error, :invalid_json} ->
+        send_error(conn, 400, "invalid_json", "Invalid JSON.")
+
+      {:error, :invalid_document} ->
+        send_error(conn, 400, "invalid_document", "Expected an items list.")
+    end
+  end
+
+  defp import_entry(entry, acc, user) do
+    case resolve_approved_target(entry) do
+      {:ok, target} ->
+        existed? = MapSet.member?(approved_ids(user), target)
+        metadata = entry_metadata(entry)
+
+        case Accounts.record_history(user, "approve", target, metadata) do
+          {:ok, _} -> bump(acc, if(existed?, do: :updated, else: :added))
+          {:error, _} -> bump(acc, :skipped)
+        end
+
+      _ ->
+        bump(acc, :skipped)
+    end
+  end
+
+  defp bump(acc, key), do: Map.update!(acc, key, &(&1 + 1))
+
+  defp approved_ids(user) do
+    user |> Accounts.approved_actor_ids() |> MapSet.new()
+  end
+
+  # Only the note is imported — anything else in the entry is the exporter's
+  # business and is not something this server should store.
+  defp entry_metadata(entry) do
+    case entry["note"] do
+      note when is_binary(note) -> %{"note" => note}
+      _ -> %{}
+    end
+  end
+
+  defp approved_entries(%{"items" => items}) when is_list(items) do
+    {:ok, Enum.filter(items, &is_map/1)}
+  end
+
+  defp approved_entries(_), do: {:error, :invalid_document}
+
   def follow_remote(conn) do
     with {:ok, user, session} <- Session.require_user(conn),
          :ok <- Session.verify_csrf(conn, session),

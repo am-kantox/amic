@@ -246,11 +246,12 @@ defmodule AmicApi.Web.Page do
     .sugg .who a { color: var(--accent); text-decoration: none; font-size: 14px; font-weight: 500; word-break: break-all; }
     .sugg .who a:hover { text-decoration: underline; }
     .sugg .score { font-size: 12px; color: var(--muted); font-family: ui-monospace, monospace; white-space: nowrap; }
+    .sugg .summary { margin: 6px 0 0; font-size: 13px; color: #c9d1d9; line-height: 1.5; }
     .sugg ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
     .sugg li { margin: 2px 0; }
     .bar { height: 3px; background: var(--border); border-radius: 2px; margin-top: 10px; overflow: hidden; }
     .bar span { display: block; height: 100%; background: var(--accent); }
-    .node { display: inline-block; font-size: 12px; padding: 3px 9px; border-radius: 999px;
+    .node { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 9px; border-radius: 999px;
             background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
             margin: 0 6px 6px 0; font-family: ui-monospace, monospace; text-decoration: none;
             transition: border-color .15s, color .15s; }
@@ -259,9 +260,39 @@ defmodule AmicApi.Web.Page do
     .node.top10 { border-color: rgba(63,185,80,.55); color: #7ee787; }
     .node.next20 { border-color: rgba(79,156,249,.5); color: #a8d1ff; }
     .node.followed { border-color: rgba(240,136,62,.55); color: #f6b078; }
+    .node.approved { border-color: rgba(63,185,80,.75); color: #7ee787; background: rgba(63,185,80,.08); }
+    /* The approve toggle sits inside the pill's rounded border, after the handle. */
+    .node .approve-btn {
+      width: auto; display: inline-flex; align-items: center; justify-content: center;
+      background: transparent; color: inherit; border: 1px solid currentColor;
+      border-radius: 999px; padding: 0 5px; margin: 0; font: inherit; font-size: 12px;
+      line-height: 1.5; opacity: .55; cursor: pointer; flex-shrink: 0;
+    }
+    .node .approve-btn:hover:not(:disabled) { opacity: 1; filter: none; }
+    .node.approved .approve-btn { opacity: .9; }
     .cluster-group { margin-bottom: 14px; }
     .cluster-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
                      color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+    .approved-box { margin-top: 26px; }
+    .approved-hdr { display: flex; align-items: center; justify-content: space-between;
+                    gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+    .approved-hdr h2 { margin: 0; }
+    .approved-actions { display: inline-flex; gap: 6px; align-items: center; }
+    .approved-actions button {
+      width: auto; background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 4px 10px; font-size: 12px; font-weight: 500;
+    }
+    .approved-actions button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); filter: none; }
+    .approved-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .approved-list .node { font-family: ui-monospace, monospace; }
+    .approved-list .empty-inline { color: var(--muted); font-size: 13px; }
+    /* The note rides inside the pill, after the handle and before the toggle. */
+    .node .node-note {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 11px; color: var(--muted); max-width: 22ch;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
     .graph-node { cursor: pointer; }
     .graph-node:hover circle { filter: brightness(1.2); }
     .actor-card {
@@ -409,6 +440,168 @@ defmodule AmicApi.Web.Page do
       var nodeLookup = {};
       var suggLookup = {};
 
+      // Populated once /v1/me answers. The approved-suggestions buttons and the
+      // history box both need it, and both are wired up before that answer
+      // arrives, so it is declared here rather than next to the sign-in code.
+      var authCsrf = '';
+
+      // Approved suggestions: the local list of actors this signed-in user has
+      // said yes to. Kept server-side (so it follows the account across
+      // browsers) and mirrored here so the +/- buttons can render instantly.
+      var approvedSet = {};
+      var approvedList = [];
+
+      // Approving is a curation decision, not a federation act: nothing is sent
+      // to the approved actor's server. Signed-out visitors get no buttons at
+      // all rather than a button that always fails.
+      function approveButton(actorId) {
+        if (!authCsrf) { return ''; }
+        var on = !!approvedSet[actorId];
+        return '<button type="button" class="approve-btn" data-approve="' + esc(actorId) + '"' +
+          ' aria-pressed="' + (on ? 'true' : 'false') + '"' +
+          ' title="' + (on ? 'Remove from approved suggestions' : 'Add to approved suggestions') + '"' +
+          ' aria-label="' + (on ? 'Remove from approved suggestions' : 'Add to approved suggestions') + '">' +
+          (on ? '&minus;' : '+') + '</button>';
+      }
+
+      function loadApproved() {
+        if (!authCsrf) { approvedSet = {}; approvedList = []; renderApprovedBox(); return; }
+        fetch('/v1/me/approved', { headers: { accept: 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            approvedList = (d && d.items) || [];
+            approvedSet = {};
+            approvedList.forEach(function (it) { approvedSet[it.actor] = true; });
+            refreshApproveButtons();
+            renderApprovedBox();
+          })
+          .catch(function () {});
+      }
+
+      function refreshApproveButtons() {
+        var btns = result.querySelectorAll('[data-approve]');
+        for (var i = 0; i < btns.length; i++) {
+          var id = btns[i].getAttribute('data-approve');
+          var on = !!approvedSet[id];
+          btns[i].innerHTML = on ? '&minus;' : '+';
+          btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+          btns[i].title = on ? 'Remove from approved suggestions' : 'Add to approved suggestions';
+          btns[i].setAttribute('aria-label', btns[i].title);
+          var pill = btns[i].closest('.node');
+          if (pill) { pill.classList.toggle('approved', on); }
+        }
+      }
+
+      function renderApprovedBox() {
+        var box = document.getElementById('approved-box');
+        if (!box) { return; }
+        if (!authCsrf) { box.innerHTML = ''; return; }
+
+        var html = '<div class="approved-hdr">' +
+          '<h2>Approved suggestions (' + approvedList.length + ')</h2>' +
+          '<div class="approved-actions">' +
+          '<button type="button" id="approved-export"' + (approvedList.length ? '' : ' disabled') +
+          ' title="Download this list as JSON, to load on another server">Export</button>' +
+          '<button type="button" id="approved-clear"' + (approvedList.length ? '' : ' disabled') +
+          ' title="Remove every actor from the approved list">Clear</button>' +
+          '</div></div>';
+
+        if (approvedList.length === 0) {
+          html += '<div class="approved-list"><span class="empty-inline">' +
+            'No approved suggestions yet. Use + next to an actor below to add one.</span></div>';
+        } else {
+          html += '<div class="approved-list">' +
+            approvedList.map(function (it) {
+              // The note is the user's own reminder, so it is shown where the
+              // pill is — a title attribute would hide it behind a hover.
+              var title = it.note ? (' title="' + esc(it.note) + '"') : '';
+              return '<span class="node approved" data-node-id="' + esc(it.actor) + '"' + title + '>' +
+                '<a href="' + esc(safeHref(it.actor)) + '" target="_blank" rel="noopener" ' +
+                'style="color:inherit;text-decoration:none">' + esc(it.handle || shortName(it.actor)) + '</a>' +
+                (it.note ? '<span class="node-note">' + esc(it.note) + '</span>' : '') +
+                '<button type="button" class="approve-btn" data-approve="' + esc(it.actor) + '"' +
+                ' aria-pressed="true" title="Remove from approved suggestions"' +
+                ' aria-label="Remove from approved suggestions">&minus;</button></span>';
+            }).join('') +
+            '</div>';
+        }
+
+        box.innerHTML = html;
+
+        // The pills were rendered before the approved list arrived, so bring
+        // their buttons in line with it now.
+        refreshApproveButtons();
+
+        var exportBtn = document.getElementById('approved-export');
+        if (exportBtn) { exportBtn.addEventListener('click', exportApproved); }
+        var clearBtn = document.getElementById('approved-clear');
+        if (clearBtn) { clearBtn.addEventListener('click', clearApproved); }
+      }
+
+      function exportApproved() {
+        // A plain JSON document with a `format` key, so an importer can tell it
+        // apart from any other JSON it is handed.
+        var doc = {
+          format: 'amic-approved-suggestions/1',
+          exportedAt: new Date().toISOString(),
+          actor: (window.AmicAuth && window.AmicAuth.state && window.AmicAuth.state.user)
+            ? window.AmicAuth.state.user.actor_id : null,
+          items: approvedList.map(function (it) {
+            return { actor: it.actor, handle: it.handle || null, approvedAt: it.approvedAt || null };
+          })
+        };
+
+        var blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'amic-approved-suggestions.json';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+      }
+
+      function clearApproved() {
+        if (!authCsrf) { return; }
+        var ids = approvedList.map(function (it) { return it.actor; });
+        if (ids.length === 0) { return; }
+        Promise.all(ids.map(function (id) {
+          return fetch('/v1/me/approved', {
+            method: 'DELETE',
+            headers: { 'content-type': 'application/json', 'x-csrf-token': authCsrf },
+            body: JSON.stringify({ actor: id })
+          }).catch(function () {});
+        })).then(function () { loadApproved(); });
+      }
+
+      function toggleApproved(actorId) {
+        if (!authCsrf) { return; }
+        var on = !!approvedSet[actorId];
+        var method = on ? 'DELETE' : 'POST';
+        fetch('/v1/me/approved', {
+          method: method,
+          headers: { 'content-type': 'application/json', 'x-csrf-token': authCsrf },
+          body: JSON.stringify({ actor: actorId })
+        })
+          .then(function (r) {
+            if (r.status === 200 || r.status === 201) {
+              loadApproved();
+            } else {
+              showStatus('err', 'Could not update the approved list.');
+            }
+          })
+          .catch(function () { showStatus('err', 'Could not reach the server.'); });
+      }
+
+      result.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-approve]');
+        if (!btn) { return; }
+        e.preventDefault();
+        e.stopPropagation();
+        toggleApproved(btn.getAttribute('data-approve'));
+      });
+
       function buildInclination(n) {
         if (n.inclination) { return n.inclination; }
         var topics = n.topics || [];
@@ -428,6 +621,7 @@ defmodule AmicApi.Web.Page do
         var badgeText = 'Neighbour';
         var badgeCls = '';
         if (n.seed) { badgeText = 'Seed'; badgeCls = ' seed'; }
+        else if (approvedSet[n.id]) { badgeText = 'Approved'; badgeCls = ' sugg'; }
         else if (n.followed) { badgeText = 'Followed'; badgeCls = ' followed'; }
         else if (suggLookup[n.id]) { badgeText = 'Suggested'; badgeCls = ' sugg'; }
         else if (n.cluster === 'top_10') { badgeText = 'Top 10%'; badgeCls = ' sugg'; }
@@ -556,34 +750,13 @@ defmodule AmicApi.Web.Page do
         html += '<div class="stat"><div class="n">' + suggestions.length + '</div><div class="l">suggestions</div></div>';
         html += '</div>';
 
-        if (suggestions.length === 0) {
-          var emptyMsg = data.note || 'This neighbourhood is too small to rank, or everyone is already followed.';
-          html += '<div class="empty"><strong>No suggestions</strong>' + esc(emptyMsg) + '</div>';
-        } else {
-          if (data.note) {
-            html += '<div class="note-banner">' + esc(data.note) + '</div>';
-          }
-          var max = Math.max.apply(null, suggestions.map(function (s) { return Math.abs(s.confidence) || 0; })) || 1;
-
-          suggestions.forEach(function (s, i) {
-            var pct = Math.max(2, Math.round((Math.abs(s.confidence) / max) * 100));
-            html += '<div class="sugg">';
-            html += '<div class="who">';
-            html += '<a href="' + esc(safeHref(s.actor)) + '" target="_blank" rel="noopener">' +
-                    (i + 1) + '. ' + esc(s.actor) + '</a>';
-            html += '<span class="score">' + Number(s.confidence).toFixed(3) + '</span>';
-            html += '</div>';
-            html += '<div class="bar"><span style="width:' + pct + '%"></span></div>';
-            if (s.reasons && s.reasons.length) {
-              html += '<ul>';
-              s.reasons.forEach(function (r) { html += '<li>' + esc(r) + '</li>'; });
-              html += '</ul>';
-            }
-            html += '</div>';
-          });
+        if (data.note) {
+          html += '<div class="note-banner">' + esc(data.note) + '</div>';
         }
 
-        html += '<h2 style="margin-top:26px">Graph</h2>';
+        // The graph comes first: it is the thing being asked for. The ranked
+        // list and the actor pills are readings of it, not the other way round.
+        html += '<h2>Graph</h2>';
         html += '<div class="graph-bar">' +
                 '<div class="graph-legend">' +
                 '<span><i style="background:var(--accent)"></i>Seed</span>' +
@@ -599,6 +772,38 @@ defmodule AmicApi.Web.Page do
                 '</div>' +
                 '</div>';
         html += '<div id="graph-wrap" class="graph-wrap"><svg id="graph" role="img" aria-label="Neighbourhood graph"></svg></div>';
+
+        html += '<h2 style="margin-top:26px">Top ' + suggestions.length + ' suggestions</h2>';
+
+        if (suggestions.length === 0) {
+          var emptyMsg = data.note || 'This neighbourhood is too small to rank, or everyone is already followed.';
+          html += '<div class="empty"><strong>No suggestions</strong>' + esc(emptyMsg) + '</div>';
+        } else {
+          var max = Math.max.apply(null, suggestions.map(function (s) { return Math.abs(s.confidence) || 0; })) || 1;
+
+          suggestions.forEach(function (s, i) {
+            var pct = Math.max(2, Math.round((Math.abs(s.confidence) / max) * 100));
+            html += '<div class="sugg">';
+            html += '<div class="who">';
+            html += '<a href="' + esc(safeHref(s.actor)) + '" target="_blank" rel="noopener">' +
+                    (i + 1) + '. ' + esc(s.actor) + '</a>';
+            html += '<span class="score">' + Number(s.confidence).toFixed(3) + '</span>';
+            html += '</div>';
+            html += '<div class="bar"><span style="width:' + pct + '%"></span></div>';
+            // A handle alone does not tell you whether to follow someone, so the
+            // card carries the same content summary the graph's hover card shows.
+            var summary = s.summary || (nodeLookup[s.actor] && nodeLookup[s.actor].inclination) || '';
+            if (summary) {
+              html += '<p class="summary">' + esc(summary) + '</p>';
+            }
+            if (s.reasons && s.reasons.length) {
+              html += '<ul>';
+              s.reasons.forEach(function (r) { html += '<li>' + esc(r) + '</li>'; });
+              html += '</ul>';
+            }
+            html += '</div>';
+          });
+        }
 
         html += '<h2 style="margin-top:26px">Actors in the neighbourhood</h2>';
 
@@ -642,14 +847,21 @@ defmodule AmicApi.Web.Page do
           html += '<div class="cluster-label">' + esc(cl.label) + ' (' + cl.items.length + ')</div>';
           cl.items.slice(0, 60).forEach(function (n) {
             var extraCls = n.followed ? ' followed' : (cl.cls ? ' ' + cl.cls : '');
-            html += '<a class="node' + extraCls + '" data-node-id="' + esc(n.id) + '" href="' + esc(safeHref(n.id)) +
-              '" target="_blank" rel="noopener">' + esc(shortName(n.id)) + '</a>';
+            if (approvedSet[n.id]) { extraCls += ' approved'; }
+            html += '<span class="node' + extraCls + '" data-node-id="' + esc(n.id) + '">' +
+              '<a href="' + esc(safeHref(n.id)) + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">' +
+              esc(shortName(n.id)) + '</a>' +
+              approveButton(n.id) +
+              '</span>';
           });
           html += '</div>';
         });
 
+        html += '<div class="approved-box" id="approved-box"></div>';
+
         result.innerHTML = html;
         drawGraph(data);
+        renderApprovedBox();
 
         var refreshBtn = document.getElementById('refresh-crawl');
         if (refreshBtn) {
@@ -1090,7 +1302,6 @@ defmodule AmicApi.Web.Page do
       });
 
       // Session navigation & signed-in history.
-      var authCsrf = '';
       var histBox = document.getElementById('hist-box');
       var histList = document.getElementById('hist-list');
 
@@ -1213,6 +1424,7 @@ defmodule AmicApi.Web.Page do
                 .then(function () { window.location.reload(); });
             });
             loadHistory();
+            loadApproved();
           }
         })
         .catch(function () {});

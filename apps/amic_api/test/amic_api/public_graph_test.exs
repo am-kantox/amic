@@ -300,4 +300,31 @@ defmodule AmicApi.PublicGraphTest do
     assert_received {:first_circle_queued, "https://c.example/users/uncrawled_friend"}
     refute_received {:first_circle_queued, "https://b.example/users/crawled_friend"}
   end
+
+  test "each suggestion carries a summary of the suggested author's content" do
+    seed = insert_actor("https://a.example/users/seed")
+    friend = insert_actor("https://b.example/users/friend")
+    fof = insert_actor("https://b.example/users/fof", content_summary: "Writes about compilers")
+    follow(seed, friend)
+    follow(friend, fof)
+
+    {:ok, payload} = PublicGraph.build(seed.ap_id, limit: 10)
+
+    suggestion = Enum.find(payload["suggestions"], &(&1["actor"] == fof.ap_id))
+    assert suggestion["summary"] == "Writes about compilers"
+  end
+
+  test "a suggestion without a stored summary falls back to its inclination" do
+    seed = insert_actor("https://a.example/users/seed")
+    friend = insert_actor("https://b.example/users/friend")
+    fof = insert_actor("https://b.example/users/fof", langs: ["ca"])
+    follow(seed, friend)
+    follow(friend, fof)
+
+    {:ok, payload} = PublicGraph.build(seed.ap_id, limit: 10)
+
+    suggestion = Enum.find(payload["suggestions"], &(&1["actor"] == fof.ap_id))
+    assert is_binary(suggestion["summary"])
+    assert suggestion["summary"] != ""
+  end
 end

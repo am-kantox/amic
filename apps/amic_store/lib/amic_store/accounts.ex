@@ -664,17 +664,109 @@ defmodule AmicStore.Accounts do
   # Per-user history (searches, graphs, bookmarks, dismissals)
   # ---------------------------------------------------------------------------
 
+  @doc """
+  Add `query` to `user`'s list of `kind` entries.
+
+  Idempotent for the curated kinds (`approve`): approving an actor twice is a
+  no-op rather than a duplicate row, because the approved list is a set the
+  user maintains rather than an append-only log.
+  """
   @spec record_history(LocalUser.t(), String.t(), String.t(), map()) ::
           {:ok, UserHistory.t()} | {:error, Ecto.Changeset.t()}
   def record_history(%LocalUser{id: user_id}, kind, query, metadata \\ %{}) do
+    trimmed = String.trim(query)
+
+    if idempotent_kind?(kind) do
+      upsert_history(user_id, kind, trimmed, metadata || %{})
+    else
+      insert_history(user_id, kind, trimmed, metadata || %{})
+    end
+  end
+
+  defp idempotent_kind?(kind), do: kind == "approve"
+
+  # Merging rather than replacing is what makes re-approving an actor with a
+  # note non-destructive: the note the user already wrote survives unless the
+  # new metadata carries one of its own.
+  defp upsert_history(user_id, kind, query, metadata) do
+    case Repo.get_by(UserHistory, user_id: user_id, kind: kind, query: query) do
+      %UserHistory{} = existing ->
+        merged = Map.merge(existing.metadata || %{}, metadata || %{})
+
+        if merged == (existing.metadata || %{}) do
+          {:ok, existing}
+        else
+          existing
+          |> UserHistory.changeset(%{metadata: merged})
+          |> Repo.update()
+        end
+
+      nil ->
+        insert_history(user_id, kind, query, metadata)
+    end
+  end
+
+  defp insert_history(user_id, kind, query, metadata) do
     %UserHistory{}
-    |> UserHistory.changeset(%{
-      user_id: user_id,
-      kind: kind,
-      query: String.trim(query),
-      metadata: metadata || %{}
-    })
+    |> UserHistory.changeset(%{user_id: user_id, kind: kind, query: query, metadata: metadata})
     |> Repo.insert()
+  end
+
+  @doc """
+  Set (or clear) the note on one of `user`'s approved suggestions.
+
+  Returns `{:error, :not_found}` when the actor is not on the list — a note is
+  an annotation on an approval, not a way to create one.
+  """
+  @spec set_history_note(LocalUser.t(), String.t(), String.t(), String.t() | nil) ::
+          {:ok, UserHistory.t()} | {:error, :not_found | Ecto.Changeset.t()}
+  def set_history_note(%LocalUser{id: user_id}, kind, query, note) do
+    case Repo.get_by(UserHistory, user_id: user_id, kind: kind, query: String.trim(query)) do
+      nil ->
+        {:error, :not_found}
+
+      %UserHistory{} = entry ->
+        metadata = put_note(entry.metadata || %{}, note)
+
+        entry
+        |> UserHistory.changeset(%{metadata: metadata})
+        |> Repo.update()
+    end
+  end
+
+  # A blank note is stored as an absent one, so `metadata` does not accumulate
+  # empty strings that would then be exported as if they meant something.
+  defp put_note(metadata, note) do
+    case normalize_blank(note) do
+      nil -> Map.delete(metadata, "note")
+      trimmed -> Map.put(metadata, "note", trimmed)
+    end
+  end
+
+  @doc """
+  The actor ids `user` has approved, newest first.
+
+  A convenience wrapper over `list_history/2` for the callers that need only the
+  ids — the graph page, which renders a +/- button per actor and must know which
+  side of the toggle each one is on.
+  """
+  @spec approved_actor_ids(LocalUser.t()) :: [String.t()]
+  def approved_actor_ids(%LocalUser{} = user) do
+    user
+    |> list_history(kind: "approve", limit: 500)
+    |> Enum.map(& &1.query)
+  end
+
+  @doc "Remove `query` from `user`'s list of `kind` entries."
+  @spec delete_history_entry(LocalUser.t(), String.t(), String.t()) :: :ok
+  def delete_history_entry(%LocalUser{id: user_id}, kind, query) do
+    Repo.delete_all(
+      from(h in UserHistory,
+        where: h.user_id == ^user_id and h.kind == ^kind and h.query == ^String.trim(query)
+      )
+    )
+
+    :ok
   end
 
   @spec list_history(LocalUser.t(), keyword()) :: [UserHistory.t()]

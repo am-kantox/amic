@@ -9,7 +9,7 @@ defmodule AmicApi.Web.PageTest do
   """
   use ExUnit.Case, async: true
 
-  alias AmicApi.Web.Page
+  alias AmicApi.Web.{Page, Pages}
 
   describe "html/0" do
     test "is a complete document" do
@@ -98,7 +98,7 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ "var scale = Math.min"
       assert html =~ "--followed:"
       assert html =~ "Followed"
-      assert html =~ ~S(<a class="node)
+      assert html =~ ~S(<span class="node)
       assert html =~ ~S(<a class="graph-node")
       assert html =~ "Top 10%"
       assert html =~ "Next 20%"
@@ -135,6 +135,86 @@ defmodule AmicApi.Web.PageTest do
       assert html =~ "data-node-id="
       assert html =~ "showActorCard"
       assert html =~ "/v1/me/history?limit=8&unique=true"
+    end
+
+    test "shows the graph before the ranked suggestions and the actor pills" do
+      html = Page.html()
+
+      # The graph is the thing being asked for; the ranked list and the actor
+      # pills are readings of it, so they come after it.
+      graph_pos = index_of(html, "<h2>Graph</h2>")
+      sugg_pos = index_of(html, "Top ' + suggestions.length + ' suggestions")
+      actors_pos = index_of(html, "Actors in the neighbourhood")
+
+      assert graph_pos > 0
+      assert sugg_pos > graph_pos
+      assert actors_pos > sugg_pos
+    end
+
+    test "suggestion cards carry the author's content summary" do
+      html = Page.html()
+
+      # The same text the graph's hover card shows: a handle alone does not
+      # tell you whether you want to follow someone.
+      assert html =~ ~S(class="summary")
+      assert html =~ "s.summary"
+      assert html =~ "inclination"
+    end
+
+    test "offers a per-actor approve toggle for signed-in users" do
+      html = Page.html()
+
+      assert html =~ "data-approve="
+      assert html =~ "approveButton"
+      assert html =~ "aria-pressed"
+      assert html =~ "/v1/me/approved"
+      assert html =~ "toggleApproved"
+      # A signed-out visitor gets no button rather than one that always fails.
+      assert html =~ "if (!authCsrf) { return ''; }"
+    end
+
+    test "keeps a local approved-suggestions list with JSON export" do
+      html = Page.html()
+
+      assert html =~ "approved-box"
+      assert html =~ "renderApprovedBox"
+      assert html =~ "amic-approved-suggestions/1"
+      assert html =~ "amic-approved-suggestions.json"
+      assert html =~ "approved-export"
+      assert html =~ "approved-clear"
+      assert html =~ "function exportApproved"
+    end
+
+    test "shows approved-suggestion notes on the graph page" do
+      html = Page.html()
+
+      # The note is the user's own reminder, so it is shown inline rather than
+      # hidden behind a hover.
+      assert html =~ "node-note"
+      assert html =~ "it.note"
+    end
+
+    test "the account page can edit the approved list by hand" do
+      html = Pages.account_html()
+
+      # Add an actor manually, with an optional note.
+      assert html =~ ~S(id="approved-add-form")
+      assert html =~ ~S(id="approved-add-actor")
+      assert html =~ ~S(id="approved-add-note")
+
+      # Per-item note editing, saved to the note endpoint.
+      assert html =~ "note-input"
+      assert html =~ "save-note-btn"
+      assert html =~ "/v1/me/approved/note"
+      assert html =~ "data-note-for="
+      assert html =~ "maxlength=\"2000\""
+    end
+
+    defp index_of(html, needle) do
+      case :binary.match(html, needle) do
+        {pos, _} -> pos
+        :nomatch -> -1
+      end
     end
   end
 
