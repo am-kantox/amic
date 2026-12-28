@@ -666,6 +666,26 @@ defmodule AmicApi.Router do
     |> send_resp(200, AmicApi.Web.Docs.fediverse_guide_html())
   end
 
+  get "/swagger" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Swagger.html())
+  end
+
+  get "/docs/swagger" do
+    conn
+    |> put_resp_content_type("text/html")
+    |> send_resp(200, AmicApi.Web.Swagger.html())
+  end
+
+  get "/openapi.json" do
+    conn
+    |> put_resp_content_type("application/json")
+    |> put_resp_header("access-control-allow-origin", "*")
+    |> put_resp_header("cache-control", "public, max-age=300")
+    |> send_resp(200, AmicApi.OpenApi.json())
+  end
+
   get "/login" do
     conn
     |> put_resp_content_type("text/html")

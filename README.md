@@ -399,7 +399,9 @@ default, `AMIC_PORT` to override).
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /health` | Liveness |
+| `GET /health`, `GET /ready` | Liveness and PostgreSQL readiness probes |
+| `GET /swagger`, `GET /docs/swagger` | Self-contained interactive OpenAPI 3.0.3 Swagger explorer ("Try it out", schema browser, `curl` generator) |
+| `GET /openapi.json` | Machine-readable OpenAPI 3.0.3 specification (`Access-Control-Allow-Origin: *`; static copy in `docs/openapi.json`) |
 | `GET /actor` | The `amic:Aggregator` document |
 | `GET /.well-known/webfinger` | WebFinger discovery (`acct:amic@<host>` and active local users `acct:<username>@<host>`) |
 | `GET /actor/outbox`, `GET /actor/followers` | Aggregator ActivityPub collections |
@@ -407,6 +409,23 @@ default, `AMIC_PORT` to override).
 | `POST /v1/suggestions` | Body: `amic:SuggestionRequest` → `amic:SuggestionCollection` (unsigned allowed for `discoverable: true`; HTTP Signature required for `discoverable: false`) |
 | `POST /v1/optout` | **Signed** body: `{"actor": "<ap_id>"}` → `202 Accepted` |
 | `GET /v1/optout/:ap_id` | Whether an actor has opted out |
+
+### OpenAPI 3.0.3 & Swagger UI for third-party clients
+
+Amic exposes its complete HTTP and ActivityPub surface as a dynamic OpenAPI 3.0.3
+document (`GET /openapi.json`, with `servers[0].url` set to the running node's
+public origin and CORS enabled) and a zero-CDN interactive Swagger explorer at
+`GET /swagger` (and `GET /docs/swagger`). A static snapshot is also committed at
+`docs/openapi.json` for offline SDK generation (`openapi-generator`, Postman,
+Insomnia, Bruno, or Swagger Editor).
+
+The specification documents all 10 endpoint groups (Health & Discovery,
+Suggestions & Search, Neighbourhood Graph, Opt-Out & Privacy, Crawl &
+Politeness, Federation & Peer Summary, Authentication & Accounts, Personal
+History & Curation, Per-User ActivityPub, and Admin), including all three
+authentication schemes (`HttpSignature`, `SessionCookie`, and `CsrfToken`),
+rate-limiting headers, caching semantics, auto-crawl `202` responses, and error
+codes.
 
 ```bash
 curl -X POST http://localhost:4000/v1/suggestions \

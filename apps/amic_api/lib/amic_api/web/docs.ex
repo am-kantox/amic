@@ -94,6 +94,11 @@ defmodule AmicApi.Web.Docs do
         <h3>HTTP API Reference</h3>
         <p>Query suggestions, graphs, echo-chamber bridges, reciprocity, why-not explanations, and crawl budgets with plain HTTP.</p>
       </a>
+      <a class="doc-card" href="/swagger">
+        <div class="card-kicker">OpenAPI 3.0.3</div>
+        <h3>Interactive Swagger UI</h3>
+        <p>Browse every HTTP endpoint, inspect JSON schemas, copy curl commands, try requests live, or download <code>/openapi.json</code>.</p>
+      </a>
       <a class="doc-card" href="/docs/activitypub">
         <div class="card-kicker">Protocol</div>
         <h3>FEP-7e9f &amp; ActivityPub</h3>
@@ -387,6 +392,11 @@ defmodule AmicApi.Web.Docs do
         <code>amic:queryEndpoint</code> over plain HTTP. Amic exposes that HTTP surface &mdash;
         plus graph, bridge, reciprocity, explanation, crawl, and budget endpoints &mdash; so web apps,
         bots, and scripts can integrate easily.
+      </p>
+      <p>
+        For third-party clients and SDK generators, explore the interactive
+        <a href="/swagger"><strong>Swagger UI (/swagger)</strong></a> or fetch the machine-readable
+        <a href="/openapi.json"><strong>OpenAPI 3.0.3 spec (/openapi.json)</strong></a>.
       </p>
     </div>
 
