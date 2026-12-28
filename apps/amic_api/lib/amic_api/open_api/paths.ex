@@ -106,6 +106,40 @@ defmodule AmicApi.OpenApi.Paths do
           }
         }
       },
+      "/.well-known/nodeinfo" => %{
+        "get" => %{
+          "tags" => ["Health & Discovery"],
+          "operationId" => "getNodeInfoDiscovery",
+          "summary" => "NodeInfo discovery links (FEP-f1d5)",
+          "description" =>
+            "Returns the NodeInfo JRD link pointing to this node's NodeInfo 2.1 document (`/nodeinfo/2.1`).",
+          "responses" => %{
+            "200" => %{
+              "description" => "NodeInfo discovery links.",
+              "content" => %{
+                "application/json" => %{"schema" => ref("NodeInfoLinks")}
+              }
+            }
+          }
+        }
+      },
+      "/nodeinfo/2.1" => %{
+        "get" => %{
+          "tags" => ["Health & Discovery"],
+          "operationId" => "getNodeInfo21",
+          "summary" => "NodeInfo 2.1 server metadata",
+          "description" =>
+            "Returns NodeInfo 2.1 server metadata (`software`, `protocols`, `services`, `openRegistrations`, `usage`, and `metadata` with links to `/actor`, `/v1/suggestions`, `/openapi.json`, `/swagger`, and supported FEPs).",
+          "responses" => %{
+            "200" => %{
+              "description" => "NodeInfo 2.1 document.",
+              "content" => %{
+                "application/json" => %{"schema" => ref("NodeInfo21")}
+              }
+            }
+          }
+        }
+      },
       "/actor/outbox" =>
         ordered_collection_path("getAggregatorOutbox", "Aggregator outbox collection"),
       "/actor/followers" =>

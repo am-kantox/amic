@@ -31,7 +31,17 @@ defmodule AmicApi.Router do
 
   require Logger
 
-  alias AmicApi.{AccountHandlers, ActorId, AutoCrawl, Delivery, GraphCache, Inbox, Suggestions}
+  alias AmicApi.{
+    AccountHandlers,
+    ActorId,
+    AutoCrawl,
+    Delivery,
+    Discovery,
+    GraphCache,
+    Inbox,
+    Suggestions
+  }
+
   alias AmicApi.Plugs.{Authorize, Session, VerifySignature}
   alias AmicCore.{Request, Suggestion}
 
@@ -179,6 +189,23 @@ defmodule AmicApi.Router do
       true ->
         send_error(conn, 404, "not_found", "Resource not found.")
     end
+  end
+
+  get "/.well-known/nodeinfo" do
+    conn
+    |> Plug.Conn.put_resp_content_type("application/json")
+    |> put_resp_header("cache-control", "public, max-age=300")
+    |> send_json(200, Discovery.nodeinfo_links())
+  end
+
+  get "/nodeinfo/2.1" do
+    conn
+    |> Plug.Conn.put_resp_header(
+      "content-type",
+      ~s(application/json; profile="#{Discovery.nodeinfo_schema_2_1()}#"; charset=utf-8)
+    )
+    |> put_resp_header("cache-control", "public, max-age=300")
+    |> send_json(200, Discovery.nodeinfo_2_1())
   end
 
   get "/actor/outbox" do
@@ -1081,7 +1108,8 @@ defmodule AmicApi.Router do
   end
 
   @doc """
-  The `amic:Aggregator` actor document defined by FEP-7e9f.
+  The `amic:Aggregator` actor document defined by FEP-7e9f, with FEP-844e
+  capability discovery (`generator.implements`).
   """
   @spec actor_document() :: map()
   def actor_document do
@@ -1092,7 +1120,8 @@ defmodule AmicApi.Router do
         "@context" => [
           "https://www.w3.org/ns/activitystreams",
           "https://w3id.org/security/v1",
-          "https://w3id.org/fep/7e9f"
+          "https://w3id.org/fep/7e9f",
+          Discovery.fep_844e_context()
         ],
         "id" => id,
         "type" => ["Service", "amic:Aggregator"],
@@ -1102,6 +1131,7 @@ defmodule AmicApi.Router do
         "inbox" => id <> "/inbox",
         "outbox" => id <> "/outbox",
         "followers" => id <> "/followers",
+        "generator" => Discovery.fep_844e_generator(),
         "amic:queryEndpoint" => base_origin(id) <> "/v1/suggestions",
         "amic:supportedLanguages" => AmicNlp.Language.languages(),
         "amic:supportedSubjects" => AmicNlp.Topic.topics(),

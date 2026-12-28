@@ -434,7 +434,11 @@ defmodule AmicApi.Web.Docs do
     </div>
     <div class="endpoint">
       <div class="ep-head"><span class="method get">GET</span><code>/actor</code></div>
-      <p>Returns the <code>amic:Aggregator</code> ActivityPub actor document, including <code>amic:queryEndpoint</code>, <code>amic:supportedLanguages</code>, <code>amic:supportedSubjects</code>, <code>amic:vocabularyRevision</code>, and <code>publicKey</code>.</p>
+      <p>Returns the <code>amic:Aggregator</code> ActivityPub actor document, including <code>amic:queryEndpoint</code>, <code>amic:supportedLanguages</code>, <code>amic:supportedSubjects</code>, <code>amic:vocabularyRevision</code>, FEP-844e <code>generator.implements</code>, and <code>publicKey</code>.</p>
+    </div>
+    <div class="endpoint">
+      <div class="ep-head"><span class="method get">GET</span><code>/.well-known/nodeinfo</code> &amp; <code>/nodeinfo/2.1</code></div>
+      <p>NodeInfo 2.1 (FEP-f1d5) server discovery: advertises software metadata, <code>activitypub</code> protocol support, usage counts, supported FEPs, and links to <code>/actor</code>, <code>/v1/suggestions</code>, <code>/openapi.json</code>, and <code>/swagger</code>.</p>
     </div>
     <div class="endpoint">
       <div class="ep-head"><span class="method get">GET</span><code>/.well-known/webfinger?resource=acct:amic@#{escape_html(host)}</code></div>
@@ -627,12 +631,15 @@ defmodule AmicApi.Web.Docs do
       needing FEP-7e9f support.
     </p>
 
-    <h2 id="discovering-aggregator">2. Discovering the aggregator</h2>
+    <h2 id="discovering-aggregator">2. Discovering the aggregator (WebFinger, NodeInfo 2.1 &amp; FEP-844e)</h2>
     <p>
-      Resolve <code>acct:amic@#{escape_html(host)}</code> via WebFinger or fetch
-      <code>#{escape_html(actor_id)}</code> directly with
-      <code>Accept: application/activity+json</code>:
+      Peers and clients can discover this node in three standard ways:
     </p>
+    <ul>
+      <li><strong>NodeInfo 2.1 (FEP-f1d5):</strong> <code>GET #{escape_html(origin)}/.well-known/nodeinfo</code> &rarr; <code>GET #{escape_html(origin)}/nodeinfo/2.1</code> for server-level metadata, supported FEPs, and API links.</li>
+      <li><strong>WebFinger:</strong> <code>GET #{escape_html(origin)}/.well-known/webfinger?resource=acct:amic@#{escape_html(host)}</code>.</li>
+      <li><strong>Actor &amp; FEP-844e Capability Discovery:</strong> <code>GET #{escape_html(actor_id)}</code> with <code>Accept: application/activity+json</code> returns the <code>amic:Aggregator</code> document including FEP-844e <code>generator.implements</code>:</li>
+    </ul>
     #{code_block("bash", """
     curl -sS -H 'Accept: application/activity+json' #{actor_id}
     """)}
@@ -641,7 +648,14 @@ defmodule AmicApi.Web.Docs do
       "@context": [
         "https://www.w3.org/ns/activitystreams",
         "https://w3id.org/security/v1",
-        "https://w3id.org/fep/7e9f"
+        "https://w3id.org/fep/7e9f",
+        {
+          "implements": {
+            "@id": "https://w3id.org/fep/844e/implements",
+            "@type": "@id",
+            "@container": "@set"
+          }
+        }
       ],
       "id": "#{actor_id}",
       "type": ["Service", "amic:Aggregator"],
@@ -651,6 +665,17 @@ defmodule AmicApi.Web.Docs do
       "inbox": "#{actor_id}/inbox",
       "outbox": "#{actor_id}/outbox",
       "followers": "#{actor_id}/followers",
+      "generator": {
+        "type": "Application",
+        "name": "Amic",
+        "url": "https://codeberg.org/amic/amic",
+        "implements": [
+          {"href": "https://w3id.org/fep/7e9f", "name": "FEP-7e9f: Federated subscription suggestions"},
+          {"href": "https://w3id.org/fep/844e", "name": "FEP-844e: Capability discovery"},
+          {"href": "https://w3id.org/fep/f1d5", "name": "FEP-f1d5: NodeInfo in Fediverse Software"},
+          {"href": "https://datatracker.ietf.org/doc/html/draft-cavage-http-signatures-12", "name": "HTTP Signatures (draft-cavage-http-signatures-12)"}
+        ]
+      },
       "publicKey": {
         "id": "#{actor_id}#main-key",
         "owner": "#{actor_id}",

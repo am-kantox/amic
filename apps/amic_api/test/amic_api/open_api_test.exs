@@ -102,6 +102,8 @@ defmodule AmicApi.OpenApiTest do
             "/openapi.json",
             "/actor",
             "/.well-known/webfinger",
+            "/.well-known/nodeinfo",
+            "/nodeinfo/2.1",
             "/actor/inbox",
             "/inbox",
             "/v1/suggestions",

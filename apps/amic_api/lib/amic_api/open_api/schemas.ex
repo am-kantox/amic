@@ -521,9 +521,124 @@ defmodule AmicApi.OpenApi.Schemas do
           "publicKeyPem" => %{"type" => "string"}
         }
       },
+      "Fep844eGenerator" => %{
+        "type" => "object",
+        "description" =>
+          "FEP-844e `Application` generator object advertising supported FEPs and protocol specifications.",
+        "required" => ["type", "name", "implements"],
+        "properties" => %{
+          "type" => %{"type" => "string", "enum" => ["Application"]},
+          "name" => %{"type" => "string", "example" => "Amic"},
+          "url" => %{"type" => "string", "format" => "uri"},
+          "implements" => %{
+            "type" => "array",
+            "items" => %{
+              "type" => "object",
+              "required" => ["href", "name"],
+              "properties" => %{
+                "href" => %{"type" => "string", "format" => "uri"},
+                "name" => %{"type" => "string"}
+              }
+            }
+          }
+        }
+      },
+      "NodeInfoLinks" => %{
+        "type" => "object",
+        "description" => "NodeInfo JRD discovery document served at `/.well-known/nodeinfo`.",
+        "required" => ["links"],
+        "properties" => %{
+          "links" => %{
+            "type" => "array",
+            "items" => %{
+              "type" => "object",
+              "required" => ["rel", "href"],
+              "properties" => %{
+                "rel" => %{
+                  "type" => "string",
+                  "example" => "http://nodeinfo.diaspora.software/ns/schema/2.1"
+                },
+                "href" => %{
+                  "type" => "string",
+                  "format" => "uri",
+                  "example" => "https://amic.example/nodeinfo/2.1"
+                }
+              }
+            }
+          }
+        }
+      },
+      "NodeInfo21" => %{
+        "type" => "object",
+        "description" => "NodeInfo 2.1 server metadata document (FEP-f1d5).",
+        "required" => [
+          "version",
+          "software",
+          "protocols",
+          "services",
+          "openRegistrations",
+          "usage",
+          "metadata"
+        ],
+        "properties" => %{
+          "version" => %{"type" => "string", "enum" => ["2.1"]},
+          "software" => %{
+            "type" => "object",
+            "required" => ["name", "version"],
+            "properties" => %{
+              "name" => %{"type" => "string", "example" => "amic"},
+              "version" => %{"type" => "string", "example" => "0.1.0"},
+              "repository" => %{"type" => "string", "format" => "uri"},
+              "homepage" => %{"type" => "string", "format" => "uri"}
+            }
+          },
+          "protocols" => %{
+            "type" => "array",
+            "items" => %{"type" => "string"},
+            "example" => ["activitypub"]
+          },
+          "services" => %{
+            "type" => "object",
+            "required" => ["inbound", "outbound"],
+            "properties" => %{
+              "inbound" => %{"type" => "array", "items" => %{"type" => "string"}},
+              "outbound" => %{"type" => "array", "items" => %{"type" => "string"}}
+            }
+          },
+          "openRegistrations" => %{"type" => "boolean", "example" => false},
+          "usage" => %{
+            "type" => "object",
+            "properties" => %{
+              "users" => %{
+                "type" => "object",
+                "properties" => %{
+                  "total" => %{"type" => "integer", "minimum" => 0},
+                  "activeHalfyear" => %{"type" => "integer", "minimum" => 0},
+                  "activeMonth" => %{"type" => "integer", "minimum" => 0}
+                }
+              },
+              "localPosts" => %{"type" => "integer", "minimum" => 0}
+            }
+          },
+          "metadata" => %{
+            "type" => "object",
+            "properties" => %{
+              "nodeName" => %{"type" => "string"},
+              "nodeDescription" => %{"type" => "string"},
+              "aggregator" => %{"type" => "string", "format" => "uri"},
+              "queryEndpoint" => %{"type" => "string", "format" => "uri"},
+              "openapi" => %{"type" => "string", "format" => "uri"},
+              "swagger" => %{"type" => "string", "format" => "uri"},
+              "fep" => %{"type" => "array", "items" => %{"type" => "string", "format" => "uri"}},
+              "vocabularyRevision" => %{"type" => "integer"}
+            }
+          }
+        }
+      },
       "AggregatorActor" => %{
         "type" => "object",
-        "description" => "FEP-7e9f `amic:Aggregator` ActivityPub `Service` actor document.",
+        "description" =>
+          "FEP-7e9f `amic:Aggregator` ActivityPub `Service` actor document with FEP-844e `generator.implements`.",
         "required" => [
           "@context",
           "id",
@@ -535,7 +650,7 @@ defmodule AmicApi.OpenApi.Schemas do
           "followers"
         ],
         "properties" => %{
-          "@context" => %{"type" => "array", "items" => %{"type" => "string"}},
+          "@context" => %{"type" => "array", "items" => %{}},
           "id" => %{"type" => "string", "format" => "uri"},
           "type" => %{
             "type" => "array",
@@ -548,6 +663,7 @@ defmodule AmicApi.OpenApi.Schemas do
           "inbox" => %{"type" => "string", "format" => "uri"},
           "outbox" => %{"type" => "string", "format" => "uri"},
           "followers" => %{"type" => "string", "format" => "uri"},
+          "generator" => %{"$ref" => "#/components/schemas/Fep844eGenerator"},
           "amic:queryEndpoint" => %{"type" => "string", "format" => "uri"},
           "amic:supportedLanguages" => %{"type" => "array", "items" => %{"type" => "string"}},
           "amic:supportedSubjects" => %{"type" => "array", "items" => %{"type" => "string"}},
@@ -590,7 +706,7 @@ defmodule AmicApi.OpenApi.Schemas do
         "description" =>
           "ActivityPub `Person` actor document for a locally registered Amic user.",
         "properties" => %{
-          "@context" => %{"type" => "array", "items" => %{"type" => "string"}},
+          "@context" => %{"type" => "array", "items" => %{}},
           "id" => %{"type" => "string", "format" => "uri"},
           "type" => %{"type" => "string", "enum" => ["Person"]},
           "preferredUsername" => %{"type" => "string"},
@@ -605,6 +721,7 @@ defmodule AmicApi.OpenApi.Schemas do
             "type" => "object",
             "properties" => %{"sharedInbox" => %{"type" => "string", "format" => "uri"}}
           },
+          "generator" => %{"$ref" => "#/components/schemas/Fep844eGenerator"},
           "discoverable" => %{"type" => "boolean"},
           "manuallyApprovesFollowers" => %{"type" => "boolean"},
           "publicKey" => %{"$ref" => "#/components/schemas/PublicKey"}

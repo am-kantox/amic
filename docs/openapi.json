@@ -132,160 +132,52 @@
       }
     },
     "schemas": {
-      "ActivityPubNote": {
+      "NodeInfoLinks": {
+        "description": "NodeInfo JRD discovery document served at `/.well-known/nodeinfo`.",
         "properties": {
-          "@context": {
-            "type": "string"
-          },
-          "attributedTo": {
-            "format": "uri",
-            "type": "string"
-          },
-          "cc": {
+          "links": {
             "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "content": {
-            "type": "string"
-          },
-          "id": {
-            "format": "uri",
-            "type": "string"
-          },
-          "inReplyTo": {
-            "format": "uri",
-            "type": "string"
-          },
-          "published": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "to": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "type": {
-            "enum": [
-              "Note"
-            ],
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "AdminUser": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/LocalUser"
-          },
-          {
-            "properties": {
-              "approved_at": {
-                "format": "date-time",
-                "nullable": true,
-                "type": "string"
+              "properties": {
+                "href": {
+                  "example": "https://amic.example/nodeinfo/2.1",
+                  "format": "uri",
+                  "type": "string"
+                },
+                "rel": {
+                  "example": "http://nodeinfo.diaspora.software/ns/schema/2.1",
+                  "type": "string"
+                }
               },
-              "inserted_at": {
-                "format": "date-time",
-                "nullable": true,
-                "type": "string"
-              },
-              "invite_code_id": {
-                "nullable": true,
-                "type": "integer"
-              },
-              "registration_note": {
-                "nullable": true,
-                "type": "string"
-              }
-            },
-            "type": "object"
-          }
-        ]
-      },
-      "AggregatorActor": {
-        "description": "FEP-7e9f `amic:Aggregator` ActivityPub `Service` actor document.",
-        "properties": {
-          "@context": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "amic:queryEndpoint": {
-            "format": "uri",
-            "type": "string"
-          },
-          "amic:supportedLanguages": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "amic:supportedSubjects": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "amic:vocabularyRevision": {
-            "example": 1,
-            "type": "integer"
-          },
-          "followers": {
-            "format": "uri",
-            "type": "string"
-          },
-          "id": {
-            "format": "uri",
-            "type": "string"
-          },
-          "inbox": {
-            "format": "uri",
-            "type": "string"
-          },
-          "name": {
-            "example": "Amic",
-            "type": "string"
-          },
-          "outbox": {
-            "format": "uri",
-            "type": "string"
-          },
-          "preferredUsername": {
-            "example": "amic",
-            "type": "string"
-          },
-          "publicKey": {
-            "$ref": "#/components/schemas/PublicKey"
-          },
-          "summary": {
-            "type": "string"
-          },
-          "type": {
-            "example": [
-              "Service",
-              "amic:Aggregator"
-            ],
-            "items": {
-              "type": "string"
+              "required": [
+                "rel",
+                "href"
+              ],
+              "type": "object"
             },
             "type": "array"
           }
         },
         "required": [
-          "@context",
-          "id",
-          "type",
-          "preferredUsername",
-          "name",
-          "inbox",
-          "outbox",
-          "followers"
+          "links"
+        ],
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "description": "Stable machine-readable error code.",
+            "example": "not_found",
+            "type": "string"
+          },
+          "message": {
+            "description": "Human-readable explanation of the failure.",
+            "example": "That actor is not in the index.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
         ],
         "type": "object"
       },
@@ -347,6 +239,158 @@
         ],
         "type": "object"
       },
+      "AdminUser": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LocalUser"
+          },
+          {
+            "properties": {
+              "approved_at": {
+                "format": "date-time",
+                "nullable": true,
+                "type": "string"
+              },
+              "inserted_at": {
+                "format": "date-time",
+                "nullable": true,
+                "type": "string"
+              },
+              "invite_code_id": {
+                "nullable": true,
+                "type": "integer"
+              },
+              "registration_note": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "PublicGraphResponse": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            },
+            "type": "array"
+          },
+          "generatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            },
+            "type": "array"
+          },
+          "note": {
+            "description": "Optional notice when fallback depth/language relaxation was used.",
+            "type": "string"
+          },
+          "personOfInterest": {
+            "format": "uri",
+            "type": "string"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/GraphSuggestion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "personOfInterest",
+          "generatedAt",
+          "nodes",
+          "edges",
+          "suggestions"
+        ],
+        "type": "object"
+      },
+      "HealthStatus": {
+        "properties": {
+          "service": {
+            "example": "amic",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "unavailable"
+            ],
+            "example": "ok",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "service"
+        ],
+        "type": "object"
+      },
+      "SearchActor": {
+        "properties": {
+          "host": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uri",
+            "type": "string"
+          },
+          "label": {
+            "example": "@alice@mastodon.example",
+            "type": "string"
+          },
+          "username": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "host",
+          "label"
+        ],
+        "type": "object"
+      },
+      "HistoryItem": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "inserted_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "search",
+              "graph",
+              "bookmark",
+              "dismiss",
+              "approve"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "BudgetRow": {
         "properties": {
           "exhausted": {
@@ -382,179 +426,228 @@
         ],
         "type": "object"
       },
-      "BudgetsReport": {
+      "Fep844eGenerator": {
+        "description": "FEP-844e `Application` generator object advertising supported FEPs and protocol specifications.",
         "properties": {
-          "day": {
-            "example": "2026-12-28",
-            "format": "date",
-            "type": "string"
-          },
-          "hosts": {
+          "implements": {
             "items": {
-              "$ref": "#/components/schemas/BudgetRow"
+              "properties": {
+                "href": {
+                  "format": "uri",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "href",
+                "name"
+              ],
+              "type": "object"
             },
             "type": "array"
-          }
-        },
-        "required": [
-          "day",
-          "hosts"
-        ],
-        "type": "object"
-      },
-      "CrawlQueuedResponse": {
-        "properties": {
-          "actor": {
-            "format": "uri",
+          },
+          "name": {
+            "example": "Amic",
             "type": "string"
           },
-          "message": {
-            "type": "string"
-          },
-          "status": {
+          "type": {
             "enum": [
-              "crawl_queued"
+              "Application"
             ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "actor",
-          "message"
-        ],
-        "type": "object"
-      },
-      "CrawlRequest": {
-        "description": "Provide either `actor` or `url`.",
-        "properties": {
-          "actor": {
-            "description": "Actor URI or Fediverse handle.",
-            "example": "@alice@mastodon.example",
             "type": "string"
           },
           "url": {
-            "description": "Alternative field for the actor URI.",
             "format": "uri",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "ErrorResponse": {
-        "properties": {
-          "error": {
-            "description": "Stable machine-readable error code.",
-            "example": "not_found",
-            "type": "string"
-          },
-          "message": {
-            "description": "Human-readable explanation of the failure.",
-            "example": "That actor is not in the index.",
             "type": "string"
           }
         },
         "required": [
-          "error",
-          "message"
+          "type",
+          "name",
+          "implements"
         ],
         "type": "object"
       },
-      "GraphEdge": {
+      "LocalNoteSummary": {
         "properties": {
-          "from": {
+          "ap_id": {
             "format": "uri",
             "type": "string"
           },
-          "layers": {
-            "example": [
-              "social"
-            ],
-            "items": {
-              "type": "string"
-            },
+          "content": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PersonActor": {
+        "description": "ActivityPub `Person` actor document for a locally registered Amic user.",
+        "properties": {
+          "@context": {
+            "items": {},
             "type": "array"
           },
-          "to": {
+          "discoverable": {
+            "type": "boolean"
+          },
+          "endpoints": {
+            "properties": {
+              "sharedInbox": {
+                "format": "uri",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "followers": {
             "format": "uri",
             "type": "string"
           },
-          "weight": {
-            "format": "float",
-            "type": "number"
-          }
-        },
-        "required": [
-          "from",
-          "to",
-          "weight",
-          "layers"
-        ],
-        "type": "object"
-      },
-      "GraphNode": {
-        "properties": {
-          "cluster": {
+          "following": {
+            "format": "uri",
+            "type": "string"
+          },
+          "generator": {
+            "$ref": "#/components/schemas/Fep844eGenerator"
+          },
+          "id": {
+            "format": "uri",
+            "type": "string"
+          },
+          "inbox": {
+            "format": "uri",
+            "type": "string"
+          },
+          "manuallyApprovesFollowers": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "outbox": {
+            "format": "uri",
+            "type": "string"
+          },
+          "preferredUsername": {
+            "type": "string"
+          },
+          "publicKey": {
+            "$ref": "#/components/schemas/PublicKey"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "type": {
             "enum": [
-              "seed",
-              "top_10",
-              "next_20",
-              "others"
+              "Person"
             ],
             "type": "string"
           },
-          "followed": {
-            "type": "boolean"
-          },
-          "host": {
-            "nullable": true,
+          "url": {
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OrderedCollection": {
+        "properties": {
+          "@context": {
             "type": "string"
           },
           "id": {
             "format": "uri",
             "type": "string"
           },
-          "inclination": {
-            "description": "One-line human-readable content summary or topic inclination.",
-            "type": "string"
-          },
-          "langs": {
-            "items": {
-              "type": "string"
-            },
+          "orderedItems": {
+            "items": {},
             "type": "array"
           },
-          "name": {
+          "totalItems": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "OrderedCollection"
+            ],
             "type": "string"
-          },
-          "quality": {
-            "format": "float",
-            "maximum": 1.0,
-            "minimum": 0.0,
-            "type": "number"
-          },
-          "seed": {
-            "type": "boolean"
-          },
-          "topics": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 8,
-            "type": "array"
           }
         },
         "required": [
+          "@context",
           "id",
-          "name",
-          "host",
-          "langs",
-          "topics",
-          "inclination",
-          "seed",
-          "followed",
-          "quality",
-          "cluster"
+          "type",
+          "totalItems",
+          "orderedItems"
+        ],
+        "type": "object"
+      },
+      "WhyNotResponse": {
+        "properties": {
+          "actor": {
+            "format": "uri",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "personOfInterest": {
+            "format": "uri",
+            "type": "string"
+          },
+          "reason": {
+            "description": "First blocking reason, or `null` when the actor would be suggested.",
+            "enum": [
+              null,
+              "self",
+              "opted_out",
+              "not_discoverable",
+              "inactive",
+              "unknown_actor",
+              "already_followed",
+              "language_mismatch",
+              "subject_mismatch",
+              "excluded",
+              "not_reachable",
+              "below_cutoff"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "suggested": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "personOfInterest",
+          "actor",
+          "suggested",
+          "reason",
+          "message"
+        ],
+        "type": "object"
+      },
+      "OptOutRequest": {
+        "properties": {
+          "actor": {
+            "description": "Must match the actor that signed the HTTP Signature.",
+            "example": "https://mastodon.example/users/dave",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "actor"
         ],
         "type": "object"
       },
@@ -584,6 +677,64 @@
           "confidence",
           "reasons",
           "summary"
+        ],
+        "type": "object"
+      },
+      "CrawlQueuedResponse": {
+        "properties": {
+          "actor": {
+            "format": "uri",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "crawl_queued"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "actor",
+          "message"
+        ],
+        "type": "object"
+      },
+      "SearchResponse": {
+        "properties": {
+          "actors": {
+            "items": {
+              "$ref": "#/components/schemas/SearchActor"
+            },
+            "type": "array"
+          },
+          "query": {
+            "example": "alice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "actors"
+        ],
+        "type": "object"
+      },
+      "OptOutStatusResponse": {
+        "properties": {
+          "actor": {
+            "format": "uri",
+            "type": "string"
+          },
+          "optedOut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "actor",
+          "optedOut"
         ],
         "type": "object"
       },
@@ -641,165 +792,6 @@
           "languages",
           "hosts"
         ],
-        "type": "object"
-      },
-      "HealthStatus": {
-        "properties": {
-          "service": {
-            "example": "amic",
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "ok",
-              "unavailable"
-            ],
-            "example": "ok",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "service"
-        ],
-        "type": "object"
-      },
-      "HistoryItem": {
-        "properties": {
-          "id": {
-            "type": "integer"
-          },
-          "inserted_at": {
-            "format": "date-time",
-            "nullable": true,
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "search",
-              "graph",
-              "bookmark",
-              "dismiss",
-              "approve"
-            ],
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "metadata": {
-            "type": "object"
-          },
-          "query": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "InboxActivity": {
-        "description": "Signed ActivityPub activity: `Create` (wrapping `amic:SuggestionRequest` or `amic:OptOut`), `Follow`, or `Undo` (wrapping `Follow`).",
-        "properties": {
-          "@context": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              }
-            ]
-          },
-          "actor": {
-            "format": "uri",
-            "type": "string"
-          },
-          "id": {
-            "format": "uri",
-            "type": "string"
-          },
-          "object": {
-            "type": "object"
-          },
-          "to": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              }
-            ]
-          },
-          "type": {
-            "example": "Create",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type"
-        ],
-        "type": "object"
-      },
-      "InviteCode": {
-        "properties": {
-          "active": {
-            "type": "boolean"
-          },
-          "code": {
-            "type": "string"
-          },
-          "id": {
-            "type": "integer"
-          },
-          "inserted_at": {
-            "format": "date-time",
-            "nullable": true,
-            "type": "string"
-          },
-          "max_uses": {
-            "maximum": 1000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "note": {
-            "nullable": true,
-            "type": "string"
-          },
-          "revoked_at": {
-            "format": "date-time",
-            "nullable": true,
-            "type": "string"
-          },
-          "uses_count": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "LocalNoteSummary": {
-        "properties": {
-          "ap_id": {
-            "format": "uri",
-            "type": "string"
-          },
-          "content": {
-            "type": "string"
-          },
-          "id": {
-            "type": "integer"
-          },
-          "published_at": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
         "type": "object"
       },
       "LocalUser": {
@@ -883,97 +875,137 @@
         },
         "type": "object"
       },
-      "OptOutRequest": {
+      "GraphEdge": {
         "properties": {
-          "actor": {
-            "description": "Must match the actor that signed the HTTP Signature.",
-            "example": "https://mastodon.example/users/dave",
-            "format": "uri",
-            "type": "string"
-          }
-        },
-        "required": [
-          "actor"
-        ],
-        "type": "object"
-      },
-      "OptOutStatusResponse": {
-        "properties": {
-          "actor": {
+          "from": {
             "format": "uri",
             "type": "string"
           },
-          "optedOut": {
-            "type": "boolean"
+          "layers": {
+            "example": [
+              "social"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "to": {
+            "format": "uri",
+            "type": "string"
+          },
+          "weight": {
+            "format": "float",
+            "type": "number"
           }
         },
         "required": [
-          "actor",
-          "optedOut"
+          "from",
+          "to",
+          "weight",
+          "layers"
         ],
         "type": "object"
       },
-      "OrderedCollection": {
+      "InboxActivity": {
+        "description": "Signed ActivityPub activity: `Create` (wrapping `amic:SuggestionRequest` or `amic:OptOut`), `Follow`, or `Undo` (wrapping `Follow`).",
         "properties": {
           "@context": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "actor": {
+            "format": "uri",
             "type": "string"
           },
           "id": {
             "format": "uri",
             "type": "string"
           },
-          "orderedItems": {
-            "items": {},
-            "type": "array"
+          "object": {
+            "type": "object"
           },
-          "totalItems": {
-            "minimum": 0,
-            "type": "integer"
+          "to": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ]
           },
           "type": {
-            "enum": [
-              "OrderedCollection"
-            ],
+            "example": "Create",
             "type": "string"
           }
         },
         "required": [
-          "@context",
-          "id",
-          "type",
-          "totalItems",
-          "orderedItems"
+          "type"
         ],
         "type": "object"
       },
-      "PersonActor": {
-        "description": "ActivityPub `Person` actor document for a locally registered Amic user.",
+      "CrawlRequest": {
+        "description": "Provide either `actor` or `url`.",
+        "properties": {
+          "actor": {
+            "description": "Actor URI or Fediverse handle.",
+            "example": "@alice@mastodon.example",
+            "type": "string"
+          },
+          "url": {
+            "description": "Alternative field for the actor URI.",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AggregatorActor": {
+        "description": "FEP-7e9f `amic:Aggregator` ActivityPub `Service` actor document with FEP-844e `generator.implements`.",
         "properties": {
           "@context": {
+            "items": {},
+            "type": "array"
+          },
+          "amic:queryEndpoint": {
+            "format": "uri",
+            "type": "string"
+          },
+          "amic:supportedLanguages": {
             "items": {
               "type": "string"
             },
             "type": "array"
           },
-          "discoverable": {
-            "type": "boolean"
-          },
-          "endpoints": {
-            "properties": {
-              "sharedInbox": {
-                "format": "uri",
-                "type": "string"
-              }
+          "amic:supportedSubjects": {
+            "items": {
+              "type": "string"
             },
-            "type": "object"
+            "type": "array"
+          },
+          "amic:vocabularyRevision": {
+            "example": 1,
+            "type": "integer"
           },
           "followers": {
             "format": "uri",
             "type": "string"
           },
-          "following": {
-            "format": "uri",
-            "type": "string"
+          "generator": {
+            "$ref": "#/components/schemas/Fep844eGenerator"
           },
           "id": {
             "format": "uri",
@@ -983,10 +1015,8 @@
             "format": "uri",
             "type": "string"
           },
-          "manuallyApprovesFollowers": {
-            "type": "boolean"
-          },
           "name": {
+            "example": "Amic",
             "type": "string"
           },
           "outbox": {
@@ -994,6 +1024,7 @@
             "type": "string"
           },
           "preferredUsername": {
+            "example": "amic",
             "type": "string"
           },
           "publicKey": {
@@ -1003,57 +1034,25 @@
             "type": "string"
           },
           "type": {
-            "enum": [
-              "Person"
+            "example": [
+              "Service",
+              "amic:Aggregator"
             ],
-            "type": "string"
-          },
-          "url": {
-            "format": "uri",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "PublicGraphResponse": {
-        "properties": {
-          "edges": {
             "items": {
-              "$ref": "#/components/schemas/GraphEdge"
-            },
-            "type": "array"
-          },
-          "generatedAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "nodes": {
-            "items": {
-              "$ref": "#/components/schemas/GraphNode"
-            },
-            "type": "array"
-          },
-          "note": {
-            "description": "Optional notice when fallback depth/language relaxation was used.",
-            "type": "string"
-          },
-          "personOfInterest": {
-            "format": "uri",
-            "type": "string"
-          },
-          "suggestions": {
-            "items": {
-              "$ref": "#/components/schemas/GraphSuggestion"
+              "type": "string"
             },
             "type": "array"
           }
         },
         "required": [
-          "personOfInterest",
-          "generatedAt",
-          "nodes",
-          "edges",
-          "suggestions"
+          "@context",
+          "id",
+          "type",
+          "preferredUsername",
+          "name",
+          "inbox",
+          "outbox",
+          "followers"
         ],
         "type": "object"
       },
@@ -1078,8 +1077,102 @@
         ],
         "type": "object"
       },
-      "SearchActor": {
+      "InviteCode": {
         "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "inserted_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "max_uses": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "note": {
+            "nullable": true,
+            "type": "string"
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "uses_count": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ActivityPubNote": {
+        "properties": {
+          "@context": {
+            "type": "string"
+          },
+          "attributedTo": {
+            "format": "uri",
+            "type": "string"
+          },
+          "cc": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "content": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uri",
+            "type": "string"
+          },
+          "inReplyTo": {
+            "format": "uri",
+            "type": "string"
+          },
+          "published": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "to": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "enum": [
+              "Note"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "GraphNode": {
+        "properties": {
+          "cluster": {
+            "enum": [
+              "seed",
+              "top_10",
+              "next_20",
+              "others"
+            ],
+            "type": "string"
+          },
+          "followed": {
+            "type": "boolean"
+          },
           "host": {
             "nullable": true,
             "type": "string"
@@ -1088,125 +1181,67 @@
             "format": "uri",
             "type": "string"
           },
-          "label": {
-            "example": "@alice@mastodon.example",
+          "inclination": {
+            "description": "One-line human-readable content summary or topic inclination.",
             "type": "string"
           },
-          "username": {
-            "nullable": true,
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "username",
-          "host",
-          "label"
-        ],
-        "type": "object"
-      },
-      "SearchResponse": {
-        "properties": {
-          "actors": {
+          "langs": {
             "items": {
-              "$ref": "#/components/schemas/SearchActor"
+              "type": "string"
             },
             "type": "array"
           },
-          "query": {
-            "example": "alice",
-            "type": "string"
-          }
-        },
-        "required": [
-          "query",
-          "actors"
-        ],
-        "type": "object"
-      },
-      "SuggestionCollection": {
-        "description": "FEP-7e9f `amic:SuggestionCollection`, sorted by descending `confidence` and capped at 3 suggestions per instance.",
-        "properties": {
-          "attributedTo": {
-            "example": "https://amic.example/actor",
-            "format": "uri",
+          "name": {
             "type": "string"
           },
-          "id": {
-            "format": "uri",
-            "type": "string"
-          },
-          "orderedItems": {
-            "items": {
-              "$ref": "#/components/schemas/SuggestionItem"
-            },
-            "type": "array"
-          },
-          "personOfInterest": {
-            "example": "https://mastodon.example/users/alice",
-            "format": "uri",
-            "type": "string"
-          },
-          "totalItems": {
-            "example": 2,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": {
-            "enum": [
-              "amic:SuggestionCollection"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "personOfInterest",
-          "totalItems",
-          "orderedItems"
-        ],
-        "type": "object"
-      },
-      "SuggestionItem": {
-        "properties": {
-          "confidence": {
-            "description": "Relative confidence score (not a probability).",
-            "example": 0.82,
+          "quality": {
             "format": "float",
             "maximum": 1.0,
             "minimum": 0.0,
             "type": "number"
           },
-          "reason": {
-            "description": "Human-readable explanation strings derived from public data.",
-            "example": [
-              "shares 14 subscriptions with you",
-              "posts about rust, elixir"
-            ],
+          "seed": {
+            "type": "boolean"
+          },
+          "topics": {
             "items": {
               "type": "string"
             },
-            "minItems": 1,
+            "maxItems": 8,
             "type": "array"
-          },
-          "suggestion": {
-            "description": "ActivityPub `@id` of the suggested actor.",
-            "example": "https://fosstodon.example/users/bob",
-            "format": "uri",
-            "type": "string"
-          },
-          "type": {
-            "enum": [
-              "amic:Suggestion"
-            ],
-            "type": "string"
           }
         },
         "required": [
-          "type",
-          "suggestion",
-          "confidence",
-          "reason"
+          "id",
+          "name",
+          "host",
+          "langs",
+          "topics",
+          "inclination",
+          "seed",
+          "followed",
+          "quality",
+          "cluster"
+        ],
+        "type": "object"
+      },
+      "BudgetsReport": {
+        "properties": {
+          "day": {
+            "example": "2026-12-28",
+            "format": "date",
+            "type": "string"
+          },
+          "hosts": {
+            "items": {
+              "$ref": "#/components/schemas/BudgetRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "day",
+          "hosts"
         ],
         "type": "object"
       },
@@ -1319,48 +1354,232 @@
         ],
         "type": "object"
       },
-      "WhyNotResponse": {
+      "NodeInfo21": {
+        "description": "NodeInfo 2.1 server metadata document (FEP-f1d5).",
         "properties": {
-          "actor": {
-            "format": "uri",
-            "type": "string"
+          "metadata": {
+            "properties": {
+              "aggregator": {
+                "format": "uri",
+                "type": "string"
+              },
+              "fep": {
+                "items": {
+                  "format": "uri",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "nodeDescription": {
+                "type": "string"
+              },
+              "nodeName": {
+                "type": "string"
+              },
+              "openapi": {
+                "format": "uri",
+                "type": "string"
+              },
+              "queryEndpoint": {
+                "format": "uri",
+                "type": "string"
+              },
+              "swagger": {
+                "format": "uri",
+                "type": "string"
+              },
+              "vocabularyRevision": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
           },
-          "message": {
-            "type": "string"
-          },
-          "personOfInterest": {
-            "format": "uri",
-            "type": "string"
-          },
-          "reason": {
-            "description": "First blocking reason, or `null` when the actor would be suggested.",
-            "enum": [
-              null,
-              "self",
-              "opted_out",
-              "not_discoverable",
-              "inactive",
-              "unknown_actor",
-              "already_followed",
-              "language_mismatch",
-              "subject_mismatch",
-              "excluded",
-              "not_reachable",
-              "below_cutoff"
-            ],
-            "nullable": true,
-            "type": "string"
-          },
-          "suggested": {
+          "openRegistrations": {
+            "example": false,
             "type": "boolean"
+          },
+          "protocols": {
+            "example": [
+              "activitypub"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "services": {
+            "properties": {
+              "inbound": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "outbound": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "inbound",
+              "outbound"
+            ],
+            "type": "object"
+          },
+          "software": {
+            "properties": {
+              "homepage": {
+                "format": "uri",
+                "type": "string"
+              },
+              "name": {
+                "example": "amic",
+                "type": "string"
+              },
+              "repository": {
+                "format": "uri",
+                "type": "string"
+              },
+              "version": {
+                "example": "0.1.0",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "version"
+            ],
+            "type": "object"
+          },
+          "usage": {
+            "properties": {
+              "localPosts": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "users": {
+                "properties": {
+                  "activeHalfyear": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "activeMonth": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "total": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "version": {
+            "enum": [
+              "2.1"
+            ],
+            "type": "string"
           }
         },
         "required": [
+          "version",
+          "software",
+          "protocols",
+          "services",
+          "openRegistrations",
+          "usage",
+          "metadata"
+        ],
+        "type": "object"
+      },
+      "SuggestionCollection": {
+        "description": "FEP-7e9f `amic:SuggestionCollection`, sorted by descending `confidence` and capped at 3 suggestions per instance.",
+        "properties": {
+          "attributedTo": {
+            "example": "https://amic.example/actor",
+            "format": "uri",
+            "type": "string"
+          },
+          "id": {
+            "format": "uri",
+            "type": "string"
+          },
+          "orderedItems": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestionItem"
+            },
+            "type": "array"
+          },
+          "personOfInterest": {
+            "example": "https://mastodon.example/users/alice",
+            "format": "uri",
+            "type": "string"
+          },
+          "totalItems": {
+            "example": 2,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "amic:SuggestionCollection"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
           "personOfInterest",
-          "actor",
-          "suggested",
-          "reason",
-          "message"
+          "totalItems",
+          "orderedItems"
+        ],
+        "type": "object"
+      },
+      "SuggestionItem": {
+        "properties": {
+          "confidence": {
+            "description": "Relative confidence score (not a probability).",
+            "example": 0.82,
+            "format": "float",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "reason": {
+            "description": "Human-readable explanation strings derived from public data.",
+            "example": [
+              "shares 14 subscriptions with you",
+              "posts about rust, elixir"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "suggestion": {
+            "description": "ActivityPub `@id` of the suggested actor.",
+            "example": "https://fosstodon.example/users/bob",
+            "format": "uri",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "amic:Suggestion"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "suggestion",
+          "confidence",
+          "reason"
         ],
         "type": "object"
       }
@@ -2327,6 +2546,28 @@
         ]
       }
     },
+    "/.well-known/nodeinfo": {
+      "get": {
+        "description": "Returns the NodeInfo JRD link pointing to this node's NodeInfo 2.1 document (`/nodeinfo/2.1`).",
+        "operationId": "getNodeInfoDiscovery",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeInfoLinks"
+                }
+              }
+            },
+            "description": "NodeInfo discovery links."
+          }
+        },
+        "summary": "NodeInfo discovery links (FEP-f1d5)",
+        "tags": [
+          "Health & Discovery"
+        ]
+      }
+    },
     "/.well-known/webfinger": {
       "get": {
         "description": "Resolves `acct:amic@<host>`, the aggregator actor URI, or any active local user (`acct:<username>@<host>`, `https://<host>/users/<username>`, `https://<host>/@<username>`).",
@@ -2870,6 +3111,28 @@
         "summary": "Create an invite code",
         "tags": [
           "Admin"
+        ]
+      }
+    },
+    "/nodeinfo/2.1": {
+      "get": {
+        "description": "Returns NodeInfo 2.1 server metadata (`software`, `protocols`, `services`, `openRegistrations`, `usage`, and `metadata` with links to `/actor`, `/v1/suggestions`, `/openapi.json`, `/swagger`, and supported FEPs).",
+        "operationId": "getNodeInfo21",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeInfo21"
+                }
+              }
+            },
+            "description": "NodeInfo 2.1 document."
+          }
+        },
+        "summary": "NodeInfo 2.1 server metadata",
+        "tags": [
+          "Health & Discovery"
         ]
       }
     },

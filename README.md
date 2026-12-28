@@ -402,8 +402,9 @@ default, `AMIC_PORT` to override).
 | `GET /health`, `GET /ready` | Liveness and PostgreSQL readiness probes |
 | `GET /swagger`, `GET /docs/swagger` | Self-contained interactive OpenAPI 3.0.3 Swagger explorer ("Try it out", schema browser, `curl` generator) |
 | `GET /openapi.json` | Machine-readable OpenAPI 3.0.3 specification (`Access-Control-Allow-Origin: *`; static copy in `docs/openapi.json`) |
-| `GET /actor` | The `amic:Aggregator` document |
+| `GET /actor` | The `amic:Aggregator` document (with FEP-844e `generator.implements` capabilities) |
 | `GET /.well-known/webfinger` | WebFinger discovery (`acct:amic@<host>` and active local users `acct:<username>@<host>`) |
+| `GET /.well-known/nodeinfo`, `GET /nodeinfo/2.1` | NodeInfo 2.1 (FEP-f1d5) server metadata, usage counts, supported FEPs, and OpenAPI/Swagger links |
 | `GET /actor/outbox`, `GET /actor/followers` | Aggregator ActivityPub collections |
 | `POST /inbox`, `POST /actor/inbox` | Signed ActivityPub inbox (`Create(SuggestionRequest)`, `Create(OptOut)`, `Follow`, `Undo`) |
 | `POST /v1/suggestions` | Body: `amic:SuggestionRequest` → `amic:SuggestionCollection` (unsigned allowed for `discoverable: true`; HTTP Signature required for `discoverable: false`) |

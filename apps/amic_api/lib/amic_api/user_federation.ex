@@ -9,7 +9,7 @@ defmodule AmicApi.UserFederation do
   """
 
   alias AmicActivitypub.Client
-  alias AmicApi.Delivery
+  alias AmicApi.{Delivery, Discovery}
   alias AmicStore.{Accounts, LocalUser, LocalUserNote}
 
   @as_public "https://www.w3.org/ns/activitystreams#Public"
@@ -58,7 +58,8 @@ defmodule AmicApi.UserFederation do
     %{
       "@context" => [
         "https://www.w3.org/ns/activitystreams",
-        "https://w3id.org/security/v1"
+        "https://w3id.org/security/v1",
+        Discovery.fep_844e_context()
       ],
       "id" => id,
       "type" => "Person",
@@ -73,6 +74,7 @@ defmodule AmicApi.UserFederation do
       "endpoints" => %{
         "sharedInbox" => "#{base_url()}/inbox"
       },
+      "generator" => Discovery.fep_844e_generator(),
       "discoverable" => user.discoverable != false,
       "manuallyApprovesFollowers" => false,
       "publicKey" => %{
