@@ -50,17 +50,34 @@ defmodule AmicApi.UserFederation do
   @spec handle(LocalUser.t()) :: String.t()
   def handle(%LocalUser{username: username}), do: "@#{username}@#{host()}"
 
-  @doc "Build the ActivityPub `Person` document for a local user."
-  @spec actor_document(LocalUser.t()) :: map()
-  def actor_document(%LocalUser{} = user) do
-    id = actor_id(user)
+  @doc """
+  Build the ActivityPub `Person` document for a local user.
 
-    %{
-      "@context" => [
-        "https://www.w3.org/ns/activitystreams",
-        "https://w3id.org/security/v1",
-        Discovery.fep_844e_context()
-      ],
+  Pass `include_fep_844e: true` to attach FEP-844e capability discovery
+  (`@context` `implements` term and `generator.implements`). Defaults to
+  `false` so capability metadata is only served to authenticated callers.
+  """
+  @spec actor_document(LocalUser.t(), keyword()) :: map()
+  def actor_document(%LocalUser{} = user, opts \\ []) do
+    id = actor_id(user)
+    include_fep_844e? = Keyword.get(opts, :include_fep_844e, false)
+
+    context =
+      if include_fep_844e? do
+        [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          Discovery.fep_844e_context()
+        ]
+      else
+        [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1"
+        ]
+      end
+
+    doc = %{
+      "@context" => context,
       "id" => id,
       "type" => "Person",
       "preferredUsername" => user.username,
@@ -74,7 +91,6 @@ defmodule AmicApi.UserFederation do
       "endpoints" => %{
         "sharedInbox" => "#{base_url()}/inbox"
       },
-      "generator" => Discovery.fep_844e_generator(),
       "discoverable" => user.discoverable != false,
       "manuallyApprovesFollowers" => false,
       "publicKey" => %{
@@ -83,6 +99,8 @@ defmodule AmicApi.UserFederation do
         "publicKeyPem" => user.public_key_pem
       }
     }
+
+    if include_fep_844e?, do: Map.put(doc, "generator", Discovery.fep_844e_generator()), else: doc
   end
 
   @doc "Build the WebFinger JRD payload for a local user."

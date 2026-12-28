@@ -13,7 +13,9 @@ defmodule AmicApi.Application do
 
   @impl true
   def start(_type, _args) do
-    children = [AmicApi.KeyCache, AmicApi.GraphCache, AmicApi.HourlyLimit] ++ server_children()
+    children =
+      [AmicApi.KeyCache, AmicApi.GraphCache, AmicApi.HourlyLimit, AmicApi.Throttle] ++
+        server_children()
 
     opts = [strategy: :one_for_one, name: AmicApi.Supervisor]
     Supervisor.start_link(children, opts)

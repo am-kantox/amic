@@ -1,41 +1,82 @@
 defmodule AmicApi.OpenApiTest do
   @moduledoc """
   Tests for the OpenAPI 3.0.3 specification, `/openapi.json`, `/swagger`,
-  and static `docs/openapi.json` parity.
+  static `docs/openapi.json` parity, login gating, and DoS throttling.
   """
   use ExUnit.Case, async: false
 
   import Plug.Conn
   import Plug.Test
 
-  alias AmicApi.{OpenApi, Router}
+  alias AmicApi.{OpenApi, Router, Throttle}
+  alias AmicApi.Plugs.Session
+  alias AmicStore.{Accounts, Repo}
+  alias Ecto.Adapters.SQL.Sandbox
 
   @router_opts Router.init([])
 
   setup do
+    :ok = Sandbox.checkout(Repo)
+    Sandbox.mode(Repo, {:shared, self()})
+
     original = Application.get_env(:amic_api, :aggregator_id)
+    original_limits = Application.get_env(:amic_api, :throttle_limits)
     Application.put_env(:amic_api, :aggregator_id, "https://amic.oeditus.com/actor")
+    Throttle.clear()
 
     on_exit(fn ->
+      Throttle.clear()
+
       case original do
         nil -> Application.delete_env(:amic_api, :aggregator_id)
         val -> Application.put_env(:amic_api, :aggregator_id, val)
+      end
+
+      case original_limits do
+        nil -> Application.delete_env(:amic_api, :throttle_limits)
+        val -> Application.put_env(:amic_api, :throttle_limits, val)
       end
     end)
 
     :ok
   end
 
+  defp sign_in_cookie do
+    {:ok, user} = Accounts.create_admin("specviewer", "a-very-strong-password-123")
+    {:ok, raw_token, _session} = Accounts.create_session(user)
+    raw_token
+  end
+
+  defp with_session(conn, raw_token) do
+    put_req_cookie(conn, Session.cookie_name(), raw_token)
+  end
+
   describe "GET /openapi.json" do
-    test "returns a valid OpenAPI 3.0.3 JSON document with configured origin and CORS" do
+    test "requires login and returns 401 when unauthenticated" do
       conn =
         :get
         |> conn("/openapi.json")
         |> Router.call(@router_opts)
 
+      assert conn.status == 401
+      assert Jason.decode!(conn.resp_body)["error"] == "unauthorized"
+    end
+
+    test "returns a valid OpenAPI 3.0.3 JSON document when signed in" do
+      token = sign_in_cookie()
+
+      conn =
+        :get
+        |> conn("/openapi.json")
+        |> with_session(token)
+        |> Router.call(@router_opts)
+
       assert conn.status == 200
       assert get_resp_header(conn, "content-type") |> List.first() =~ "application/json"
-      assert get_resp_header(conn, "access-control-allow-origin") == ["*"]
+      assert get_resp_header(conn, "access-control-allow-origin") == []
+      assert get_resp_header(conn, "cache-control") == ["private, max-age=300"]
+      assert get_resp_header(conn, "vary") == ["cookie"]
+      assert get_resp_header(conn, "x-ratelimit-limit") != []
 
       spec = Jason.decode!(conn.resp_body)
       assert spec["openapi"] == "3.0.3"
@@ -49,6 +90,39 @@ defmodule AmicApi.OpenApiTest do
       assert "HttpSignature" in schemes
       assert "SessionCookie" in schemes
       assert "CsrfToken" in schemes
+    end
+
+    test "throttles authenticated and unauthenticated floods with 429 and Retry-After" do
+      Application.put_env(:amic_api, :throttle_limits, %{openapi: {2, 60}})
+      token = sign_in_cookie()
+
+      assert conn(:get, "/openapi.json")
+             |> with_session(token)
+             |> Router.call(@router_opts)
+             |> Map.get(:status) == 200
+
+      assert conn(:get, "/openapi.json")
+             |> with_session(token)
+             |> Router.call(@router_opts)
+             |> Map.get(:status) == 200
+
+      limited =
+        :get
+        |> conn("/openapi.json")
+        |> with_session(token)
+        |> Router.call(@router_opts)
+
+      assert limited.status == 429
+      assert get_resp_header(limited, "retry-after") != []
+      assert Jason.decode!(limited.resp_body)["error"] == "rate_limited"
+
+      # Unauthenticated flood from IP is also throttled
+      assert conn(:get, "/openapi.json") |> Router.call(@router_opts) |> Map.get(:status) == 401
+      assert conn(:get, "/openapi.json") |> Router.call(@router_opts) |> Map.get(:status) == 401
+
+      anon_limited = conn(:get, "/openapi.json") |> Router.call(@router_opts)
+      assert anon_limited.status == 429
+      assert get_resp_header(anon_limited, "retry-after") != []
     end
 
     test "every operation has unique operationId, tags, summary, and responses" do
@@ -144,20 +218,55 @@ defmodule AmicApi.OpenApiTest do
 
   describe "GET /swagger and /docs/swagger" do
     for path <- ["/swagger", "/docs/swagger"] do
-      test "GET #{path} returns self-contained HTML explorer with no external CDNs" do
+      test "GET #{path} redirects unauthenticated visitors to /login" do
         conn =
           :get
           |> conn(unquote(path))
           |> Router.call(@router_opts)
 
+        assert conn.status == 302
+        expected = "/login?return_to=" <> URI.encode_www_form(unquote(path))
+        assert get_resp_header(conn, "location") == [expected]
+      end
+
+      test "GET #{path} returns self-contained HTML explorer with no external CDNs when signed in" do
+        token = sign_in_cookie()
+
+        conn =
+          :get
+          |> conn(unquote(path))
+          |> with_session(token)
+          |> Router.call(@router_opts)
+
         assert conn.status == 200
         assert get_resp_header(conn, "content-type") |> List.first() =~ "text/html"
+        assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+        assert get_resp_header(conn, "vary") == ["cookie"]
         assert String.starts_with?(conn.resp_body, "<!DOCTYPE html>")
         assert conn.resp_body =~ "/openapi.json"
         assert conn.resp_body =~ "Try it out"
         refute conn.resp_body =~ ~S(<script src=)
         refute conn.resp_body =~ "cdn."
       end
+    end
+
+    test "GET /swagger is throttled with 429 when limit is exceeded" do
+      Application.put_env(:amic_api, :throttle_limits, %{openapi: {1, 60}})
+      token = sign_in_cookie()
+
+      assert conn(:get, "/swagger")
+             |> with_session(token)
+             |> Router.call(@router_opts)
+             |> Map.get(:status) == 200
+
+      limited =
+        :get
+        |> conn("/swagger")
+        |> with_session(token)
+        |> Router.call(@router_opts)
+
+      assert limited.status == 429
+      assert get_resp_header(limited, "retry-after") != []
     end
   end
 

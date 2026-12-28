@@ -248,7 +248,14 @@ defmodule AmicApi.Web.Swagger do
   defp js do
     """
     (async function () {
-      const res = await fetch('/openapi.json');
+      const res = await fetch('/openapi.json', { credentials: 'same-origin' });
+      if (!res.ok) {
+        document.getElementById('apiDesc').innerHTML =
+          res.status === 401
+            ? 'Sign in required. <a href="/login?return_to=/swagger">Sign in</a> to view the OpenAPI specification.'
+            : 'Could not load OpenAPI specification (HTTP ' + res.status + ').';
+        return;
+      }
       const spec = await res.json();
       const baseUrl = (spec.servers && spec.servers[0] && spec.servers[0].url) || window.location.origin;
 

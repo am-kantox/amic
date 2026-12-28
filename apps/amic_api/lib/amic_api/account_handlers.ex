@@ -9,7 +9,7 @@ defmodule AmicApi.AccountHandlers do
   import Plug.Conn
 
   alias AmicApi.{ActorId, FediverseOAuth, Inbox, SeedCrawl, UserFederation}
-  alias AmicApi.Plugs.{Session, VerifySignature}
+  alias AmicApi.Plugs.{Session, Throttle, VerifySignature}
   alias AmicApi.Web.Pages
   alias AmicStore.{Accounts, Actor, InviteCode, LocalUser, Repo, UserHistory}
 
@@ -65,9 +65,26 @@ defmodule AmicApi.AccountHandlers do
 
       %LocalUser{} = user ->
         if wants_activity_json?(conn) do
-          conn
-          |> put_resp_content_type("application/activity+json")
-          |> send_json(200, UserFederation.actor_document(user))
+          conn = Throttle.call(conn, Throttle.init(scope: :fep_844e))
+
+          if conn.halted do
+            conn
+          else
+            case Session.require_user(conn) do
+              {:ok, _current_user, _session} ->
+                conn
+                |> put_resp_content_type("application/activity+json")
+                |> put_resp_header("cache-control", "private, no-store")
+                |> put_resp_header("vary", "cookie")
+                |> send_json(200, UserFederation.actor_document(user, include_fep_844e: true))
+
+              {:error, :unauthorized} ->
+                conn
+                |> put_resp_content_type("application/activity+json")
+                |> put_resp_header("vary", "cookie")
+                |> send_json(200, UserFederation.actor_document(user, include_fep_844e: false))
+            end
+          end
         else
           notes = Accounts.list_notes(user, limit: 20)
           followers = length(Accounts.list_follows(user, "follower", state: "accepted"))

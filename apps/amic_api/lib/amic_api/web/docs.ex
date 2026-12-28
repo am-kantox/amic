@@ -434,11 +434,11 @@ defmodule AmicApi.Web.Docs do
     </div>
     <div class="endpoint">
       <div class="ep-head"><span class="method get">GET</span><code>/actor</code></div>
-      <p>Returns the <code>amic:Aggregator</code> ActivityPub actor document, including <code>amic:queryEndpoint</code>, <code>amic:supportedLanguages</code>, <code>amic:supportedSubjects</code>, <code>amic:vocabularyRevision</code>, FEP-844e <code>generator.implements</code>, and <code>publicKey</code>.</p>
+      <p>Returns the <code>amic:Aggregator</code> ActivityPub actor document, including <code>amic:queryEndpoint</code>, <code>amic:supportedLanguages</code>, <code>amic:supportedSubjects</code>, <code>amic:vocabularyRevision</code>, and <code>publicKey</code>. FEP-844e <code>generator.implements</code> is included for signed-in sessions; rate-limited.</p>
     </div>
     <div class="endpoint">
       <div class="ep-head"><span class="method get">GET</span><code>/.well-known/nodeinfo</code> &amp; <code>/nodeinfo/2.1</code></div>
-      <p>NodeInfo 2.1 (FEP-f1d5) server discovery: advertises software metadata, <code>activitypub</code> protocol support, usage counts, supported FEPs, and links to <code>/actor</code>, <code>/v1/suggestions</code>, <code>/openapi.json</code>, and <code>/swagger</code>.</p>
+      <p>NodeInfo 2.1 (FEP-f1d5) server discovery (requires login, rate-limited): advertises software metadata, <code>activitypub</code> protocol support, usage counts, supported FEPs, and links to <code>/actor</code>, <code>/v1/suggestions</code>, <code>/openapi.json</code>, and <code>/swagger</code>.</p>
     </div>
     <div class="endpoint">
       <div class="ep-head"><span class="method get">GET</span><code>/.well-known/webfinger?resource=acct:amic@#{escape_html(host)}</code></div>

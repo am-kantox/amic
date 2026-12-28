@@ -306,8 +306,11 @@ defmodule AmicApi.Web.Pages do
 
       function show(el, kind, msg) { el.className = 'status show ' + kind; el.textContent = msg; }
 
-      var errParam = new URLSearchParams(window.location.search).get('error');
+      var searchParams = new URLSearchParams(window.location.search);
+      var errParam = searchParams.get('error');
       if (errParam) { show(fediStatus, 'err', errParam); }
+      var rawReturnTo = searchParams.get('return_to') || '';
+      var safeReturnTo = (rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//')) ? rawReturnTo : '';
 
       fediForm.addEventListener('submit', function (e) {
         e.preventDefault();
@@ -318,7 +321,7 @@ defmodule AmicApi.Web.Pages do
           headers: { 'content-type': 'application/json', accept: 'application/json' },
           body: JSON.stringify({
             instance: document.getElementById('fedi-instance').value.trim(),
-            return_to: '/account'
+            return_to: safeReturnTo || '/account'
           })
         })
           .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
@@ -351,7 +354,7 @@ defmodule AmicApi.Web.Pages do
           .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
           .then(function (r) {
             if (r.s === 200) {
-              window.location.href = (r.b.user && r.b.user.role === 'admin') ? '/admin' : '/account';
+              window.location.href = safeReturnTo || ((r.b.user && r.b.user.role === 'admin') ? '/admin' : '/account');
             } else {
               show(status, r.s === 403 ? 'warn' : 'err', (r.b && r.b.message) || 'Sign in failed.');
             }

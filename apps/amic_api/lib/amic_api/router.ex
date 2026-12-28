@@ -42,7 +42,7 @@ defmodule AmicApi.Router do
     Suggestions
   }
 
-  alias AmicApi.Plugs.{Authorize, Session, VerifySignature}
+  alias AmicApi.Plugs.{Authorize, Session, Throttle, VerifySignature}
   alias AmicCore.{Request, Suggestion}
 
   plug(Plug.Static,
@@ -105,6 +105,34 @@ defmodule AmicApi.Router do
     Plug.Conn.put_resp_content_type(conn, "application/activity+json")
   end
 
+  defp with_login_and_throttle(conn, scope, opts \\ [], fun) do
+    conn = Throttle.call(conn, Throttle.init(scope: scope))
+
+    if conn.halted do
+      conn
+    else
+      case Session.require_user(conn) do
+        {:ok, user, session} ->
+          fun.(conn, user, session)
+
+        {:error, :unauthorized} ->
+          case Keyword.get(opts, :on_unauthorized) do
+            :redirect_login ->
+              location = "/login?return_to=" <> URI.encode_www_form(conn.request_path)
+
+              conn
+              |> put_resp_header("location", location)
+              |> send_resp(302, "")
+
+            _ ->
+              conn
+              |> Plug.Conn.put_resp_content_type("application/json")
+              |> send_error(401, "unauthorized", "Sign in required.")
+          end
+      end
+    end
+  end
+
   defp db_ready? do
     match?({:ok, _}, Ecto.Adapters.SQL.query(AmicStore.Repo, "SELECT 1", [], timeout: 2_000))
   rescue
@@ -154,7 +182,24 @@ defmodule AmicApi.Router do
   end
 
   get "/actor" do
-    send_json(conn, 200, actor_document())
+    conn = Throttle.call(conn, Throttle.init(scope: :fep_844e))
+
+    if conn.halted do
+      conn
+    else
+      case Session.require_user(conn) do
+        {:ok, _user, _session} ->
+          conn
+          |> put_resp_header("cache-control", "private, no-store")
+          |> put_resp_header("vary", "cookie")
+          |> send_json(200, actor_document(include_fep_844e: true))
+
+        {:error, :unauthorized} ->
+          conn
+          |> put_resp_header("vary", "cookie")
+          |> send_json(200, actor_document(include_fep_844e: false))
+      end
+    end
   end
 
   get "/.well-known/webfinger" do
@@ -192,20 +237,26 @@ defmodule AmicApi.Router do
   end
 
   get "/.well-known/nodeinfo" do
-    conn
-    |> Plug.Conn.put_resp_content_type("application/json")
-    |> put_resp_header("cache-control", "public, max-age=300")
-    |> send_json(200, Discovery.nodeinfo_links())
+    with_login_and_throttle(conn, :nodeinfo, fn conn, _user, _session ->
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> put_resp_header("cache-control", "private, max-age=300")
+      |> put_resp_header("vary", "cookie")
+      |> send_json(200, Discovery.nodeinfo_links())
+    end)
   end
 
   get "/nodeinfo/2.1" do
-    conn
-    |> Plug.Conn.put_resp_header(
-      "content-type",
-      ~s(application/json; profile="#{Discovery.nodeinfo_schema_2_1()}#"; charset=utf-8)
-    )
-    |> put_resp_header("cache-control", "public, max-age=300")
-    |> send_json(200, Discovery.nodeinfo_2_1())
+    with_login_and_throttle(conn, :nodeinfo, fn conn, _user, _session ->
+      conn
+      |> Plug.Conn.put_resp_header(
+        "content-type",
+        ~s(application/json; profile="#{Discovery.nodeinfo_schema_2_1()}#"; charset=utf-8)
+      )
+      |> put_resp_header("cache-control", "private, max-age=300")
+      |> put_resp_header("vary", "cookie")
+      |> send_json(200, Discovery.nodeinfo_2_1())
+    end)
   end
 
   get "/actor/outbox" do
@@ -694,23 +745,37 @@ defmodule AmicApi.Router do
   end
 
   get "/swagger" do
-    conn
-    |> put_resp_content_type("text/html")
-    |> send_resp(200, AmicApi.Web.Swagger.html())
+    with_login_and_throttle(conn, :openapi, [on_unauthorized: :redirect_login], fn conn,
+                                                                                   _user,
+                                                                                   _session ->
+      conn
+      |> put_resp_content_type("text/html")
+      |> put_resp_header("cache-control", "private, no-store")
+      |> put_resp_header("vary", "cookie")
+      |> send_resp(200, AmicApi.Web.Swagger.html())
+    end)
   end
 
   get "/docs/swagger" do
-    conn
-    |> put_resp_content_type("text/html")
-    |> send_resp(200, AmicApi.Web.Swagger.html())
+    with_login_and_throttle(conn, :openapi, [on_unauthorized: :redirect_login], fn conn,
+                                                                                   _user,
+                                                                                   _session ->
+      conn
+      |> put_resp_content_type("text/html")
+      |> put_resp_header("cache-control", "private, no-store")
+      |> put_resp_header("vary", "cookie")
+      |> send_resp(200, AmicApi.Web.Swagger.html())
+    end)
   end
 
   get "/openapi.json" do
-    conn
-    |> put_resp_content_type("application/json")
-    |> put_resp_header("access-control-allow-origin", "*")
-    |> put_resp_header("cache-control", "public, max-age=300")
-    |> send_resp(200, AmicApi.OpenApi.json())
+    with_login_and_throttle(conn, :openapi, fn conn, _user, _session ->
+      conn
+      |> put_resp_content_type("application/json")
+      |> put_resp_header("cache-control", "private, max-age=300")
+      |> put_resp_header("vary", "cookie")
+      |> send_resp(200, AmicApi.OpenApi.json())
+    end)
   end
 
   get "/login" do
@@ -1108,37 +1173,55 @@ defmodule AmicApi.Router do
   end
 
   @doc """
-  The `amic:Aggregator` actor document defined by FEP-7e9f, with FEP-844e
-  capability discovery (`generator.implements`).
-  """
-  @spec actor_document() :: map()
-  def actor_document do
-    id = aggregator_id()
+  The `amic:Aggregator` actor document defined by FEP-7e9f.
 
-    put_public_key(
-      %{
-        "@context" => [
+  Pass `include_fep_844e: true` to attach FEP-844e capability discovery
+  (`@context` `implements` term and `generator.implements`). Defaults to
+  `false` so capability metadata is only served to authenticated callers.
+  """
+  @spec actor_document(keyword()) :: map()
+  def actor_document(opts \\ []) do
+    id = aggregator_id()
+    include_fep_844e? = Keyword.get(opts, :include_fep_844e, false)
+
+    context =
+      if include_fep_844e? do
+        [
           "https://www.w3.org/ns/activitystreams",
           "https://w3id.org/security/v1",
           "https://w3id.org/fep/7e9f",
           Discovery.fep_844e_context()
-        ],
-        "id" => id,
-        "type" => ["Service", "amic:Aggregator"],
-        "preferredUsername" => "amic",
-        "name" => "Amic",
-        "summary" => "<p>Federated subscription suggestions.</p>",
-        "inbox" => id <> "/inbox",
-        "outbox" => id <> "/outbox",
-        "followers" => id <> "/followers",
-        "generator" => Discovery.fep_844e_generator(),
-        "amic:queryEndpoint" => base_origin(id) <> "/v1/suggestions",
-        "amic:supportedLanguages" => AmicNlp.Language.languages(),
-        "amic:supportedSubjects" => AmicNlp.Topic.topics(),
-        "amic:vocabularyRevision" => 1
-      },
-      id
-    )
+        ]
+      else
+        [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/fep/7e9f"
+        ]
+      end
+
+    base = %{
+      "@context" => context,
+      "id" => id,
+      "type" => ["Service", "amic:Aggregator"],
+      "preferredUsername" => "amic",
+      "name" => "Amic",
+      "summary" => "<p>Federated subscription suggestions.</p>",
+      "inbox" => id <> "/inbox",
+      "outbox" => id <> "/outbox",
+      "followers" => id <> "/followers",
+      "amic:queryEndpoint" => base_origin(id) <> "/v1/suggestions",
+      "amic:supportedLanguages" => AmicNlp.Language.languages(),
+      "amic:supportedSubjects" => AmicNlp.Topic.topics(),
+      "amic:vocabularyRevision" => 1
+    }
+
+    doc =
+      if include_fep_844e?,
+        do: Map.put(base, "generator", Discovery.fep_844e_generator()),
+        else: base
+
+    put_public_key(doc, id)
   end
 
   defp base_origin(id) do

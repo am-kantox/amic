@@ -1691,7 +1691,7 @@
     },
     "/openapi.json": {
       "get": {
-        "description": "Returns this machine-readable OpenAPI 3.0.3 document with `servers[0].url` set to this node's public origin.",
+        "description": "Returns this machine-readable OpenAPI 3.0.3 document with `servers[0].url` set to this node's public origin. Requires an active login session and is rate-limited.",
         "operationId": "getOpenApiSpec",
         "responses": {
           "200": {
@@ -1703,8 +1703,19 @@
               }
             },
             "description": "OpenAPI 3.0.3 JSON specification."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "OpenAPI 3.0.3 specification",
         "tags": [
           "Health & Discovery"
@@ -2548,7 +2559,7 @@
     },
     "/.well-known/nodeinfo": {
       "get": {
-        "description": "Returns the NodeInfo JRD link pointing to this node's NodeInfo 2.1 document (`/nodeinfo/2.1`).",
+        "description": "Returns the NodeInfo JRD link pointing to this node's NodeInfo 2.1 document (`/nodeinfo/2.1`). Requires an active login session and is rate-limited.",
         "operationId": "getNodeInfoDiscovery",
         "responses": {
           "200": {
@@ -2560,8 +2571,19 @@
               }
             },
             "description": "NodeInfo discovery links."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "NodeInfo discovery links (FEP-f1d5)",
         "tags": [
           "Health & Discovery"
@@ -2607,7 +2629,7 @@
     },
     "/users/{username}": {
       "get": {
-        "description": "Send `Accept: application/activity+json` (or `application/ld+json`) to receive the ActivityPub `Person` document; browsers requesting `text/html` receive the HTML profile page.",
+        "description": "Send `Accept: application/activity+json` (or `application/ld+json`) to receive the ActivityPub `Person` document (FEP-844e `generator.implements` is included only for authenticated sessions and requests are rate-limited); browsers requesting `text/html` receive the HTML profile page.",
         "operationId": "getUserActor",
         "parameters": [
           {
@@ -2632,8 +2654,17 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         },
+        "security": [
+          {},
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "Local user ActivityPub Person actor (content-negotiated)",
         "tags": [
           "Per-User ActivityPub"
@@ -2687,7 +2718,7 @@
     },
     "/actor": {
       "get": {
-        "description": "Returns this node's ActivityPub `Service` / `amic:Aggregator` actor document, including `inbox`, `amic:queryEndpoint`, `amic:supportedLanguages`, `amic:supportedSubjects`, `amic:vocabularyRevision`, and `publicKey`.",
+        "description": "Returns this node's ActivityPub `Service` / `amic:Aggregator` actor document, including `inbox`, `amic:queryEndpoint`, `amic:supportedLanguages`, `amic:supportedSubjects`, `amic:vocabularyRevision`, and `publicKey`. FEP-844e capability discovery (`generator.implements`) is included only for authenticated sessions. Rate-limited.",
         "operationId": "getAggregatorActor",
         "responses": {
           "200": {
@@ -2699,8 +2730,17 @@
               }
             },
             "description": "The aggregator actor document."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         },
+        "security": [
+          {},
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "FEP-7e9f amic:Aggregator actor document",
         "tags": [
           "Health & Discovery"
@@ -3116,7 +3156,7 @@
     },
     "/nodeinfo/2.1": {
       "get": {
-        "description": "Returns NodeInfo 2.1 server metadata (`software`, `protocols`, `services`, `openRegistrations`, `usage`, and `metadata` with links to `/actor`, `/v1/suggestions`, `/openapi.json`, `/swagger`, and supported FEPs).",
+        "description": "Returns NodeInfo 2.1 server metadata (`software`, `protocols`, `services`, `openRegistrations`, `usage`, and `metadata` with links to `/actor`, `/v1/suggestions`, `/openapi.json`, `/swagger`, and supported FEPs). Requires an active login session and is rate-limited.",
         "operationId": "getNodeInfo21",
         "responses": {
           "200": {
@@ -3128,8 +3168,19 @@
               }
             },
             "description": "NodeInfo 2.1 document."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ],
         "summary": "NodeInfo 2.1 server metadata",
         "tags": [
           "Health & Discovery"

@@ -675,7 +675,9 @@ defmodule AmicApi.OpenApi.AccountPaths do
           "summary" => "Local user ActivityPub Person actor (content-negotiated)",
           "description" =>
             "Send `Accept: application/activity+json` (or `application/ld+json`) to receive the " <>
-              "ActivityPub `Person` document; browsers requesting `text/html` receive the HTML profile page.",
+              "ActivityPub `Person` document (FEP-844e `generator.implements` is included only for " <>
+              "authenticated sessions and requests are rate-limited); browsers requesting `text/html` receive the HTML profile page.",
+          "security" => [%{}, %{"SessionCookie" => []}],
           "parameters" => [ref_param("UsernamePath")],
           "responses" => %{
             "200" => %{
@@ -685,7 +687,8 @@ defmodule AmicApi.OpenApi.AccountPaths do
                 "text/html" => %{"schema" => %{"type" => "string"}}
               }
             },
-            "404" => ref_resp("NotFound")
+            "404" => ref_resp("NotFound"),
+            "429" => ref_resp("TooManyRequests")
           }
         }
       },

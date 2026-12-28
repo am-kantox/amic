@@ -54,12 +54,15 @@ defmodule AmicApi.OpenApi.Paths do
           "operationId" => "getOpenApiSpec",
           "summary" => "OpenAPI 3.0.3 specification",
           "description" =>
-            "Returns this machine-readable OpenAPI 3.0.3 document with `servers[0].url` set to this node's public origin.",
+            "Returns this machine-readable OpenAPI 3.0.3 document with `servers[0].url` set to this node's public origin. Requires an active login session and is rate-limited.",
+          "security" => [%{"SessionCookie" => []}],
           "responses" => %{
             "200" => %{
               "description" => "OpenAPI 3.0.3 JSON specification.",
               "content" => %{"application/json" => %{"schema" => %{"type" => "object"}}}
-            }
+            },
+            "401" => ref_resp("Unauthorized"),
+            "429" => ref_resp("TooManyRequests")
           }
         }
       },
@@ -71,9 +74,13 @@ defmodule AmicApi.OpenApi.Paths do
           "description" =>
             "Returns this node's ActivityPub `Service` / `amic:Aggregator` actor document, " <>
               "including `inbox`, `amic:queryEndpoint`, `amic:supportedLanguages`, " <>
-              "`amic:supportedSubjects`, `amic:vocabularyRevision`, and `publicKey`.",
+              "`amic:supportedSubjects`, `amic:vocabularyRevision`, and `publicKey`. " <>
+              "FEP-844e capability discovery (`generator.implements`) is included only for " <>
+              "authenticated sessions. Rate-limited.",
+          "security" => [%{}, %{"SessionCookie" => []}],
           "responses" => %{
-            "200" => json_resp("The aggregator actor document.", ref("AggregatorActor"))
+            "200" => json_resp("The aggregator actor document.", ref("AggregatorActor")),
+            "429" => ref_resp("TooManyRequests")
           }
         }
       },
@@ -112,14 +119,17 @@ defmodule AmicApi.OpenApi.Paths do
           "operationId" => "getNodeInfoDiscovery",
           "summary" => "NodeInfo discovery links (FEP-f1d5)",
           "description" =>
-            "Returns the NodeInfo JRD link pointing to this node's NodeInfo 2.1 document (`/nodeinfo/2.1`).",
+            "Returns the NodeInfo JRD link pointing to this node's NodeInfo 2.1 document (`/nodeinfo/2.1`). Requires an active login session and is rate-limited.",
+          "security" => [%{"SessionCookie" => []}],
           "responses" => %{
             "200" => %{
               "description" => "NodeInfo discovery links.",
               "content" => %{
                 "application/json" => %{"schema" => ref("NodeInfoLinks")}
               }
-            }
+            },
+            "401" => ref_resp("Unauthorized"),
+            "429" => ref_resp("TooManyRequests")
           }
         }
       },
@@ -129,14 +139,17 @@ defmodule AmicApi.OpenApi.Paths do
           "operationId" => "getNodeInfo21",
           "summary" => "NodeInfo 2.1 server metadata",
           "description" =>
-            "Returns NodeInfo 2.1 server metadata (`software`, `protocols`, `services`, `openRegistrations`, `usage`, and `metadata` with links to `/actor`, `/v1/suggestions`, `/openapi.json`, `/swagger`, and supported FEPs).",
+            "Returns NodeInfo 2.1 server metadata (`software`, `protocols`, `services`, `openRegistrations`, `usage`, and `metadata` with links to `/actor`, `/v1/suggestions`, `/openapi.json`, `/swagger`, and supported FEPs). Requires an active login session and is rate-limited.",
+          "security" => [%{"SessionCookie" => []}],
           "responses" => %{
             "200" => %{
               "description" => "NodeInfo 2.1 document.",
               "content" => %{
                 "application/json" => %{"schema" => ref("NodeInfo21")}
               }
-            }
+            },
+            "401" => ref_resp("Unauthorized"),
+            "429" => ref_resp("TooManyRequests")
           }
         }
       },
